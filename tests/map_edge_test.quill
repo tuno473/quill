@@ -1,0 +1,130 @@
+// Map edge cases: keys, tombstones, growth, clear, ownership of complex values.
+struct K {
+    a: int,
+    b: str,
+}
+
+enum E {
+    A(int),
+    B(str),
+    C,
+}
+
+fn main() {
+    // reserved / extreme integer keys
+    var m: Map[int, int] = Map.new();
+    m.set(0, 10);
+    m.set(1, 11);
+    m.set(-1, 12);
+    m.set(9223372036854775807, 13);
+    m.set(-9223372036854775807, 14);
+    assert(m[0] == 10);
+    assert(m[1] == 11);
+    assert(m[-1] == 12);
+    assert(m[9223372036854775807] == 13);
+    assert(m[-9223372036854775807] == 14);
+    assert(m.len() == 5);
+
+    // empty and long string keys, shared prefixes
+    var ms: Map[str, int] = Map.new();
+    ms.set("", 0);
+    let long = "x".repeat(10000);
+    ms.set(long, 1);
+    ms.set("x".repeat(9999), 2);
+    assert(ms[""] == 0);
+    assert(ms[long] == 1);
+    assert(ms["x".repeat(9999)] == 2);
+    ms.remove("");
+    assert(!ms.has(""));
+
+    // user-defined keys: equal values hash equal, distinct values differ
+    var mk: Map[K, str] = Map.new();
+    mk.set(K { a: 1, b: "one" }, "1");
+    mk.set(K { a: 1, b: "one" }, "uno");
+    mk.set(K { a: 2, b: "two" }, "2");
+    assert(mk.len() == 2);
+    assert(mk[K { a: 1, b: "one" }] == "uno");
+    assert(mk.has(K { a: 2, b: "two" }));
+
+    // enum keys with payloads
+    var me: Map[E, int] = Map.new();
+    me.set(E.A(1), 1);
+    me.set(E.B("b"), 2);
+    me.set(E.C, 3);
+    assert(me[E.A(1)] == 1);
+    assert(me[E.B("b")] == 2);
+    assert(me[E.C] == 3);
+    assert(me.len() == 3);
+
+    // complex values: retain/drop through insert, update, delete, clear
+    var mv: Map[int, [str]] = Map.new();
+    var i = 0;
+    while i < 2000 {
+        mv.set(i % 50, ["a".repeat(i % 7 + 1), "b"]);
+        if i % 3 == 0 {
+            mv.remove(i % 50);
+        }
+        i += 1;
+    }
+    mv.clear();
+    assert(mv.len() == 0);
+
+    // NaN and -0.0 as values keep their semantics
+    var mf: Map[int, float] = Map.new();
+    mf.set(1, -0.0);
+    assert(mf[1] == 0.0);
+    mf.set(2, 0.0 / 0.0);
+    assert(!(mf[2] == mf[2]));
+
+    // repeated grow / shrink cycles must stay consistent
+    var mg: Map[int, int] = Map.new();
+    var round = 0;
+    while round < 5 {
+        for j in 0..5000 {
+            mg.set(j, j);
+        }
+        assert(mg.len() == 5000);
+        for j in 0..5000 {
+            mg.remove(j);
+        }
+        assert(mg.len() == 0);
+        round += 1;
+    }
+
+    // has+get fusion on compound pure key expressions
+    var mfuse: Map[int, int] = Map.new();
+    for j in 0..10 {
+        mfuse.set(j, j * 100);
+    }
+    var facc = 0;
+    for j in 0..50 {
+        if mfuse.has(j % 10) {
+            facc += mfuse[j % 10];
+        }
+    }
+    assert(facc == 22500);
+
+    // mutating a variable inside a compound key must disable fusion
+    var k = 1;
+    var kacc = 0;
+    if mfuse.has(k + 1) {
+        k = 2;
+        kacc += mfuse[k + 1];
+    }
+    assert(kacc == 300);
+
+    // mutating the map inside the branch must disable fusion
+    if mfuse.has(1) {
+        mfuse.set(1, 999);
+        assert(mfuse[1] == 999);
+    }
+
+    // shadowing a variable inside a fused key must disable fusion
+    let sk = 1;
+    if mfuse.has(sk) {
+        let sk = 4;
+        assert(mfuse[sk] == 400);
+    }
+
+    println("ok");
+}

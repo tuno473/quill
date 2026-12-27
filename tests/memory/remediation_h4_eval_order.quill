@@ -1,0 +1,230 @@
+// quill-test: hir-only
+// H-4 regression: subexpressions evaluate strictly left-to-right at every
+// optimization level under GCC and Clang, exactly once, including map method
+// arguments and index reads (base before index). `&&` / `||` keep their
+// short-circuit behavior. Eager defaults (unwrap_or/get_or/ok_or) run even
+// when the primary value is present.
+
+struct Person {
+    name: str,
+    tags: [str],
+}
+
+fn mark(xs: [int], v: int) -> int {
+    xs.push(v);
+    return v;
+}
+
+fn add(a: int, b: int) -> int {
+    return a * 10 + b;
+}
+
+fn add3(a: int, b: int, c: int) -> int {
+    return a * 100 + b * 10 + c;
+}
+
+fn first_bool(a: bool, b: int) -> bool {
+    return a;
+}
+
+fn get_arr(log: [int]) -> [int] {
+    log.push(1);
+    return [7, 8];
+}
+
+fn get_map(log: [int]) -> Map[str, int] {
+    log.push(1);
+    var m: Map[str, int] = Map.new();
+    m["k"] = 42;
+    return m;
+}
+
+fn get_str(log: [int]) -> str {
+    log.push(1);
+    return "abc";
+}
+
+fn from_log(log: [int]) -> int {
+    log.push(1);
+    return 0;
+}
+
+fn to_log(log: [int]) -> int {
+    log.push(2);
+    return 2;
+}
+
+fn main() {
+    // Two function arguments.
+    var xs: [int] = [];
+    let r = add(mark(xs, 1), mark(xs, 2));
+    assert(r == 12);
+    assert(xs.len() == 2);
+    assert(xs[0] == 1 && xs[1] == 2);
+
+    // Three function arguments.
+    var ys: [int] = [];
+    let r3 = add3(mark(ys, 1), mark(ys, 2), mark(ys, 3));
+    assert(r3 == 123);
+    assert(ys.len() == 3);
+    assert(ys[0] == 1 && ys[1] == 2 && ys[2] == 3);
+
+    // Non-short-circuit binary operands.
+    var bs: [int] = [];
+    let rb = mark(bs, 1) * 10 + mark(bs, 2);
+    assert(rb == 12);
+    assert(bs.len() == 2 && bs[0] == 1 && bs[1] == 2);
+
+    // Builtins with multiple non-owned arguments.
+    var cs: [int] = [];
+    let mn = min(mark(cs, 3), mark(cs, 1));
+    assert(mn == 1);
+    assert(cs.len() == 2 && cs[0] == 3 && cs[1] == 1);
+
+    var ds: [int] = [];
+    let mx = max(mark(ds, 3), mark(ds, 4));
+    assert(mx == 4);
+    assert(ds.len() == 2 && ds[0] == 3 && ds[1] == 4);
+
+    // Nested calls: each inner call completes left-to-right.
+    var es: [int] = [];
+    let rn = add(add(mark(es, 1), mark(es, 2)), add(mark(es, 3), mark(es, 4)));
+    assert(rn == 154);
+    assert(es.len() == 4);
+    assert(es[0] == 1 && es[1] == 2 && es[2] == 3 && es[3] == 4);
+
+    // Short-circuit && / || must not evaluate the skipped operand.
+    var fs: [int] = [];
+    let a_false = mark(fs, 0) > 5 && mark(fs, 99) > 0;
+    assert(!a_false);
+    assert(fs.len() == 1 && fs[0] == 0);
+    let a_true = mark(fs, 6) > 5 || mark(fs, 99) > 0;
+    assert(a_true);
+    assert(fs.len() == 2 && fs[0] == 0 && fs[1] == 6);
+
+    // Comparison operands in an if condition.
+    var gs: [int] = [];
+    if mark(gs, 1) < mark(gs, 2) {
+        assert(gs.len() == 2 && gs[0] == 1 && gs[1] == 2);
+    } else {
+        assert(false);
+    }
+
+    // For-range: `from` is evaluated before `to`.
+    var lr: [int] = [];
+    var total = 0;
+    for i in from_log(lr)..to_log(lr) {
+        total += i;
+    }
+    assert(lr.len() == 2 && lr[0] == 1 && lr[1] == 2);
+    assert(total == 1);
+
+    // Map method `set`: key captured before the value argument rebinds k.
+    var k = "key".repeat(3);
+    var m: Map[str, str] = Map.new();
+    m.set(k, { k = "other".repeat(3); "x".repeat(2) });
+    assert(m.len() == 1);
+    assert(m.has("keykeykey") && !m.has("otherotherother"));
+    assert(m["keykeykey"] == "xx");
+
+    // Map method `set`: receiver is captured before the value clears the map
+    // and rebinds the key.
+    var kc = "key".repeat(3);
+    var mc: Map[str, str] = Map.new();
+    mc.set(kc, "old".repeat(2));
+    mc.set(kc, { mc.clear(); kc = "other".repeat(3); "y".repeat(2) });
+    assert(mc.len() == 1);
+    assert(mc.has("keykeykey") && !mc.has("otherotherother"));
+    assert(mc["keykeykey"] == "yy");
+
+    // Map method `get_or` hit: key captured before the eagerly evaluated
+    // default rebinds k.
+    var kg = "key".repeat(3);
+    var mg: Map[str, str] = Map.new();
+    mg.set(kg, "val".repeat(3));
+    assert(mg.get_or(kg, { kg = "other".repeat(3); "def".repeat(2) }) == "valvalval");
+    var kg2 = "key".repeat(3);
+    assert(mg.get_or(kg2, { "def".repeat(2) }) == "valvalval");
+
+    // Map `has` and `remove` are ordered before a later argument that rebinds
+    // the key local (first_bool materializes its first argument).
+    var kh = "key".repeat(3);
+    var mh: Map[str, str] = Map.new();
+    mh.set(kh, "val".repeat(2));
+    let had = first_bool(mh.has(kh), { kh = "other".repeat(3); 0 });
+    assert(had);
+    var kh2 = "key".repeat(3);
+    let removed = first_bool(mh.remove(kh2), { kh2 = "other".repeat(3); 0 });
+    assert(removed);
+    assert(mh.len() == 0);
+
+    // Eager defaults: unwrap_or / ok_or / get_or defaults run even on the
+    // present/hit path, left-to-right with the receiver/primary value.
+    var log: [int] = [];
+    let o: Option[int] = Some(9);
+    assert(o.unwrap_or({ log.push(1); 3 }) == 9);
+    assert(log.len() == 1 && log[0] == 1);
+    let ores = o.ok_or({ log.push(2); "e".repeat(2) });
+    assert(ores.unwrap() == 9);
+    assert(log.len() == 2 && log[1] == 2);
+    var mk: Map[str, int] = Map.new();
+    mk["k"] = 5;
+    assert(mk.get_or("k", { log.push(3); 7 }) == 5);
+    assert(log.len() == 3 && log[2] == 3);
+
+    // Index reads: base is evaluated before the index, each exactly once.
+    var la: [int] = [];
+    assert(get_arr(la)[mark(la, 0)] == 7);
+    assert(la.len() == 2 && la[0] == 1 && la[1] == 0);
+
+    var lm: [int] = [];
+    assert(get_map(lm)[{ lm.push(2); "k" }] == 42);
+    assert(lm.len() == 2 && lm[0] == 1 && lm[1] == 2);
+
+    var ls: [int] = [];
+    assert(get_str(ls)[mark(ls, 1)] == "b");
+    assert(ls.len() == 2 && ls[0] == 1 && ls[1] == 1);
+
+    // Index reads: the base is snapshotted before the index runs, so an index
+    // block that reassigns the base local still reads the OLD container.
+    var mr: Map[str, int] = Map.new();
+    mr["a"] = 1;
+    let rmap = mr[{ mr = Map.new(); "a" }];
+    assert(rmap == 1);
+    assert(mr.len() == 0);
+
+    var ar: [int] = [5];
+    let rarr = ar[{ ar = [9]; 0 }];
+    assert(rarr == 5);
+    assert(ar.len() == 1 && ar[0] == 9);
+
+    var sr = "abc".repeat(2);
+    let rstr = sr[{ sr = "zzz".repeat(2); 1 }];
+    assert(rstr == "b");
+    assert(sr == "zzzzzz");
+
+    // Map read whose index block rebinds the key local and yields the key.
+    var kr = "k".repeat(2);
+    var mkr: Map[str, int] = Map.new();
+    mkr[kr] = 7;
+    let rkey = mkr[{ kr = "other".repeat(2); "kk" }];
+    assert(rkey == 7);
+
+    // Chained / nested reads.
+    var nested: [[int]] = [[1, 2], [3, 4]];
+    assert(nested[1][0] == 3);
+    var n0: [int] = nested[0];
+    assert(n0[1] == 2);
+
+    var mm: Map[str, Map[str, int]] = Map.new();
+    var inner: Map[str, int] = Map.new();
+    inner["b"] = 9;
+    mm["a"] = inner;
+    assert(mm["a"]["b"] == 9);
+    var k1 = "a".repeat(1);
+    let k2 = "b".repeat(1);
+    assert(mm[k1][k2] == 9);
+    assert(mm[{ k1 = "z".repeat(1); "a" }][k2] == 9);
+
+    println("ok");
+}

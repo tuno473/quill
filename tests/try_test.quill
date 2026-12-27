@@ -1,0 +1,394 @@
+// quill-test: hir-only
+// Phase 10B M6: postfix `?` propagation for Option[T] and Result[T, E].
+
+import try_helper_mod;
+
+fn half(n: int) -> Result[int, str] {
+    if n % 2 == 0 { return Ok(n / 2); }
+    return Err("odd");
+}
+
+fn chain(n: int) -> Result[int, str] {
+    let a = half(n)?;
+    let b = half(a)?;
+    return Ok(b + 10);
+}
+
+fn first_pair(xs: [Option[int]]) -> Option[int] {
+    let a = xs[0]?;
+    let b = xs[1]?;
+    return Some(a + b);
+}
+
+fn nested(xs: [Option[Option[int]]]) -> Option[int] {
+    let y = xs[0]??;
+    return Some(y + 1);
+}
+
+fn maybe_double(n: int) -> Option[int] {
+    if n >= 0 { return Some(n * 2); }
+    return None;
+}
+
+fn via_match(x: Option[int]) -> Option[int] {
+    match x {
+        Some(v) => {
+            let d = maybe_double(v)?;
+            return Some(d);
+        }
+        None => { return None; }
+    }
+}
+
+fn loop_first(xs: [Option[int]]) -> Option[int] {
+    var i = 0;
+    while i < xs.len() {
+        let v = xs[i]?;
+        if v > 5 { return Some(v); }
+        i += 1;
+    }
+    return None;
+}
+
+fn iter_first(xs: [Option[int]]) -> Option[int] {
+    for x in xs {
+        let v = x?;
+        if v > 5 { return Some(v); }
+    }
+    return None;
+}
+
+fn guarded_match(x: Option[int]) -> Option[int] {
+    match x {
+        Some(v) if maybe_double(v)? > 0 => { return Some(v); }
+        Some(_) => { return Some(-1); }
+        None => { return None; }
+    }
+}
+
+fn and_try(x: Option[bool], y: Option[int]) -> Option[int] {
+    if x? && y? > 0 { return Some(1); }
+    return Some(0);
+}
+
+fn or_try(x: Option[bool], y: Option[int]) -> Option[int] {
+    if x? || y? > 0 { return Some(1); }
+    return Some(0);
+}
+
+fn chained_none() -> Option[Option[int]] {
+    let y = None??;
+    return Some(y);
+}
+
+fn chained_err() -> Result[(), str] {
+    Err("x")??;
+    return Ok(());
+}
+
+fn chained_err_value() -> Result[Result[int, str], str] {
+    let y = Err("x")??;
+    return Ok(y);
+}
+
+fn discard_none() -> Option[()] {
+    None?;
+    return Some(());
+}
+
+fn discard_err() -> Result[(), str] {
+    Err("x")?;
+    return Ok(());
+}
+
+fn test_option_and_result_propagation() {
+    assert(chain(8).unwrap() == 12);
+    assert(chain(4).unwrap() == 11);
+    assert(chain(6).unwrap_err() == "odd");
+
+    let a: [Option[int]] = [Some(1), Some(2)];
+    let b: [Option[int]] = [Some(1), None];
+    assert(first_pair(a).unwrap() == 3);
+    assert(first_pair(b).is_none());
+
+    let n1: [Option[Option[int]]] = [Some(Some(5))];
+    let n2: [Option[Option[int]]] = [Some(None)];
+    let n3: [Option[Option[int]]] = [None];
+    assert(nested(n1).unwrap() == 6);
+    assert(nested(n2).is_none());
+    assert(nested(n3).is_none());
+
+    assert(via_match(Some(3)).unwrap() == 6);
+    assert(via_match(Some(-2)).is_none());
+    assert(via_match(None).is_none());
+
+    let l1: [Option[int]] = [Some(2), Some(9)];
+    let l2: [Option[int]] = [Some(2), None, Some(9)];
+    assert(loop_first(l1).unwrap() == 9);
+    assert(loop_first(l2).is_none());
+    assert(iter_first(l1).unwrap() == 9);
+    assert(iter_first(l2).is_none());
+
+    assert(guarded_match(Some(3)).unwrap() == 3);
+    assert(guarded_match(Some(0)).unwrap() == -1);
+    assert(guarded_match(Some(-2)).is_none());
+    assert(guarded_match(None).is_none());
+    assert(and_try(Some(true), Some(2)).unwrap() == 1);
+    assert(and_try(Some(true), None).is_none());
+    assert(and_try(Some(false), None).unwrap() == 0);
+    assert(or_try(Some(true), None).unwrap() == 1);
+    assert(or_try(Some(false), None).is_none());
+
+    assert(chained_none().is_none());
+    assert(chained_err().unwrap_err() == "x");
+    assert(chained_err_value().unwrap_err() == "x");
+
+    assert(discard_none().is_none());
+    assert(discard_err().unwrap_err() == "x");
+}
+
+struct TryRec { a: str, b: str }
+
+fn mk(prefix: str, n: int) -> str {
+    return prefix + ":" + n.to_str();
+}
+
+fn opt_str(ok: bool) -> Option[str] {
+    if ok { return Some(mk("s", 1)); }
+    return None;
+}
+
+fn res_str(ok: bool) -> Result[str, str] {
+    if ok { return Ok(mk("ok", 2)); }
+    return Err(mk("err", 3));
+}
+
+fn res_int(ok: bool) -> Result[int, str] {
+    if ok { return Ok(2); }
+    return Err(mk("n", 0));
+}
+
+fn take(a: str, b: str) -> str {
+    return a + ":" + b;
+}
+
+fn keep_local(ok: bool) -> Result[str, str] {
+    let r: Result[str, str] = res_str(ok);
+    let s = r?;
+    assert(r.is_ok());
+    assert(r.unwrap() == s);
+    return Ok(s);
+}
+
+fn with_args(ok: bool) -> Result[str, str] {
+    let out = take(mk("left", 1), res_str(ok)?);
+    return Ok(out);
+}
+
+fn with_method(ok: bool) -> Result[str, str] {
+    let base = mk("recv", 1);
+    let out = base.replace("recv", res_str(ok)?);
+    return Ok(out);
+}
+
+fn make_rec(ok: bool) -> Result[TryRec, str] {
+    let r = TryRec { a: mk("a", 1), b: res_str(ok)? };
+    return Ok(r);
+}
+
+fn make_arr(ok: bool) -> Result[[str], str] {
+    let arr: [str] = [mk("a", 1), res_str(ok)?];
+    return Ok(arr);
+}
+
+fn repeat_arr(ok: bool) -> Result[[str], str] {
+    let arr = [mk("x", 1); res_int(ok)?];
+    return Ok(arr);
+}
+
+fn test_owned_payloads_and_args() {
+    assert(opt_str(true).unwrap() == "s:1");
+    assert(opt_str(false).is_none());
+    assert(res_str(false).unwrap_err() == "err:3");
+    assert(keep_local(true).unwrap() == "ok:2");
+    assert(keep_local(false).unwrap_err() == "err:3");
+    assert(with_args(true).unwrap() == "left:1:ok:2");
+    assert(with_args(false).unwrap_err() == "err:3");
+    assert(with_method(true).unwrap() == "ok:2:1");
+    assert(with_method(false).unwrap_err() == "err:3");
+    assert(make_rec(true).unwrap().b == "ok:2");
+    assert(make_rec(false).unwrap_err() == "err:3");
+    let arr_ok = make_arr(true).unwrap();
+    assert(arr_ok.len() == 2);
+    assert(arr_ok[0] == "a:1");
+    assert(arr_ok[1] == "ok:2");
+    assert(make_arr(false).unwrap_err() == "err:3");
+    let rep_ok = repeat_arr(true).unwrap();
+    assert(rep_ok.len() == 2);
+    assert(rep_ok[0] == "x:1");
+    assert(rep_ok[1] == "x:1");
+    assert(repeat_arr(false).unwrap_err() == "n:0");
+}
+
+fn arr_plus(ok: bool) -> Result[(), str] {
+    var arr: [str] = [mk("v", 1)];
+    arr[0] += res_str(ok)?;
+    assert(arr[0] == "v:1ok:2");
+    return Ok(());
+}
+
+fn arr_numeric(ok: bool) -> Result[(), str] {
+    var arr: [int] = [10];
+    arr[0] += res_int(ok)?;
+    assert(arr[0] == 12);
+    return Ok(());
+}
+
+fn map_plus(ok: bool) -> Result[(), str] {
+    var m: Map[str, str] = Map.new();
+    m["k"] = mk("m", 1);
+    m["k"] += res_str(ok)?;
+    assert(m["k"] == "m:1ok:2");
+    return Ok(());
+}
+
+fn map_numeric(ok: bool) -> Result[(), str] {
+    var m: Map[str, int] = Map.new();
+    m["k"] = 10;
+    m["k"] += res_int(ok)?;
+    assert(m["k"] == 12);
+    return Ok(());
+}
+
+fn test_compound_assignment_propagation() {
+    assert(arr_plus(true).is_ok());
+    assert(arr_plus(false).unwrap_err() == "err:3");
+    assert(arr_numeric(true).unwrap() == ());
+    assert(arr_numeric(false).unwrap_err() == "n:0");
+    assert(map_plus(true).is_ok());
+    assert(map_plus(false).unwrap_err() == "err:3");
+    assert(map_numeric(true).unwrap() == ());
+    assert(map_numeric(false).unwrap_err() == "n:0");
+}
+
+fn ensures_opt(x: Option[int]) -> Option[int]
+    ensures { result.is_none() || result.unwrap() > 0 }
+{
+    let v = x?;
+    Some(v)
+}
+
+fn ensures_inline(x: Option[int]) -> Option[int]
+    ensures { result.is_none() || marker == 7 }
+{
+    let marker = 7;
+    let v = x?;
+    Some(v)
+}
+
+fn ensures_res(x: Result[int, str]) -> Result[int, str]
+    ensures { result.is_err() || result.unwrap() > 0 }
+{
+    let v = x?;
+    Ok(v)
+}
+
+fn test_ensures_on_early_try_return() {
+    assert(ensures_opt(Some(4)).unwrap() == 4);
+    assert(ensures_opt(None).is_none());
+    assert(ensures_inline(Some(2)).unwrap() == 2);
+    assert(ensures_inline(None).is_none());
+    let e: Result[int, str] = Err("bad");
+    assert(ensures_res(e).unwrap_err() == "bad");
+    assert(ensures_res(Ok(3)).unwrap() == 3);
+}
+
+// @m5f-try-interactions: exact-value coverage for `?` in less obvious places.
+fn opt_index(ok: bool) -> Option[int] {
+    if ok { return Some(1); }
+    return None;
+}
+
+fn module_opt(ok: bool) -> Option[int] {
+    let v = try_helper_mod.maybe_opt(ok)?;
+    return Some(v + 1);
+}
+
+fn module_res(ok: bool) -> Result[int, str] {
+    let v = try_helper_mod.maybe_res(ok)?;
+    return Ok(v + 1);
+}
+
+fn try_loop_bound(ok: bool) -> Result[int, str] {
+    var total = 0;
+    for i in 0..res_int(ok)? {
+        total += i;
+    }
+    return Ok(total);
+}
+
+fn try_index(ok: bool) -> Option[int] {
+    let xs: [int] = [10, 20, 30];
+    let v = xs[opt_index(ok)?];
+    return Some(v);
+}
+
+fn try_match_scrutinee(ok: bool) -> Result[int, str] {
+    match res_int(ok)? {
+        2 => { return Ok(20); }
+        _ => { return Ok(0); }
+    }
+}
+
+fn try_binary_operands(ok: bool) -> Result[int, str] {
+    let v = 1 + res_int(ok)?;
+    return Ok(v);
+}
+
+fn try_in_ok(ok: bool) -> Result[int, str] {
+    return Ok(res_int(ok)?);
+}
+
+fn try_chain_ok() -> Result[int, str] {
+    let r: Result[Result[int, str], str] = Ok(Ok(7));
+    let v = r??;
+    return Ok(v + 1);
+}
+
+fn result_test_pass() -> Result[int, str] {
+    let a = half(8)?;
+    let b = half(a)?;
+    return Ok(b + 1);
+}
+
+fn test_try_interactions() {
+    assert(module_opt(true).unwrap() == 42);
+    assert(module_opt(false).is_none());
+    assert(module_res(true).unwrap() == 42);
+    assert(module_res(false).unwrap_err() == "mod-fail");
+
+    assert(try_loop_bound(true).unwrap() == 1);
+    assert(try_loop_bound(false).unwrap_err() == "n:0");
+
+    assert(try_index(true).unwrap() == 20);
+    assert(try_index(false).is_none());
+
+    assert(try_match_scrutinee(true).unwrap() == 20);
+    assert(try_match_scrutinee(false).unwrap_err() == "n:0");
+
+    assert(try_binary_operands(true).unwrap() == 3);
+    assert(try_binary_operands(false).unwrap_err() == "n:0");
+
+    assert(try_in_ok(true).unwrap() == 2);
+    assert(try_in_ok(false).unwrap_err() == "n:0");
+
+    assert(try_chain_ok().unwrap() == 8);
+}
+
+fn test_try_in_result_returning_test() -> Result[(), str] {
+    let v = half(8)?;
+    assert(v == 4);
+    let w = result_test_pass()?;
+    assert(w == 3);
+    return Ok(());
+}

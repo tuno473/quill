@@ -1,0 +1,47 @@
+// Memory-safety suite: identity fast paths for string operations must preserve
+// alias/ownership semantics (run with scripts/check_memory.sh).
+fn main() {
+    var i = 0;
+    while i < 2000 {
+        // repeat(1) shares the source value; later in-place append must copy.
+        var base = "abcdef".repeat(1);
+        let same = base.repeat(1);
+        base = base + "X";
+        assert(base == "abcdefX");
+        assert(same == "abcdef");
+        base = base + "";
+        assert(base == "abcdefX");
+
+        // Full slice / no-op trim share the source; mutating one copy must not
+        // affect the other while both are alive.
+        var src = "hello".repeat(2);
+        let whole = src.slice(0, src.len());
+        let trimmed = "  mid".trim();
+        let no_op = "plain".repeat(1).trim();
+        assert(whole == "hellohello");
+        assert(trimmed == "mid");
+        assert(no_op == "plain");
+        src = src + "!";
+        assert(src == "hellohello!");
+        assert(whole == "hellohello");
+        var cut = whole;
+        cut = cut.slice(0, cut.len()) + "?";
+        assert(cut == "hellohello?");
+        assert(no_op == "plain");
+
+        // Empty concatenations on both sides.
+        let e = "".repeat(3);
+        assert((e + "x".repeat(2)) == "xx");
+        assert(("y".repeat(2) + e) == "yy");
+        assert((e + e).len() == 0);
+
+        // Changed trim/slice still allocate independent values.
+        let padded = "  z  ".repeat(1);
+        let z = padded.trim();
+        assert(z == "z");
+        let part = z.slice(0, 1);
+        assert(part == "z");
+        i += 1;
+    }
+    println("ok");
+}

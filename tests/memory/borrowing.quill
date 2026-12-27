@@ -1,0 +1,72 @@
+// Memory-safety suite: borrowed values must stay valid while in use.
+import json;
+
+struct P {
+    name: str,
+}
+
+fn take(m: Map[str, [int]]) -> int {
+    m.remove("a");
+    return 3;
+}
+
+fn evict(m: Map[str, str]) -> str {
+    m.remove("k");
+    return "x";
+}
+
+fn main() {
+    var i = 0;
+    while i < 2000 {
+        // map self-assignment
+        var m: Map[str, str] = Map.new();
+        m.set("a", "hello".repeat(10));
+        m["a"] = m["a"];
+        assert(m["a"].len() == 50);
+        // json get_or with a temporary default
+        let j = json.parse("{\"a\": 1}");
+        let alt = j.get_or("missing", json.int(99));
+        assert(alt.as_int() == 99);
+        // for binding survives container mutation
+        var a: [str] = ["abcdefgh".repeat(10)];
+        for s in a {
+            a.clear();
+            assert(s.len() == 80);
+        }
+        // array self-assignment
+        var b: [str] = ["hello".repeat(10)];
+        b[0] = b[0];
+        assert(b[0].len() == 50);
+        // ownership out of pop/remove of user types
+        var xs: [P] = [P { name: "p".repeat(5) }];
+        let popped = xs.pop();
+        assert(popped.name.len() == 5);
+        var ys: [P] = [P { name: "q".repeat(5) }, P { name: "r".repeat(5) }];
+        let removed = ys.remove(0);
+        assert(removed.name.len() == 5);
+        // get_or hit path releases its default
+        var m: Map[str, P] = Map.new();
+        m.set("k", P { name: "s".repeat(5) });
+        let hit = m.get_or("k", P { name: "d".repeat(5) });
+        assert(hit.name.len() == 5);
+        let jhit = j.get_or("a", json.int(5));
+        assert(jhit.as_int() == 1);
+        eprint(42);
+        assert("42".to_int() == 42);
+        // a borrowed receiver stays alive while its arguments mutate the container
+        var mm: Map[str, [int]] = Map.new();
+        mm.set("a", [1, 2]);
+        mm["a"].push(take(mm));
+        // binary and compound-assign operands must survive mutation on the other side
+        var mb: Map[str, str] = Map.new();
+        mb.set("k", "hello".repeat(10));
+        let joined = mb["k"] + evict(mb);
+        assert(joined.len() == 51);
+        var mc: Map[str, str] = Map.new();
+        mc.set("k", "hello".repeat(10));
+        mc["k"] += evict(mc);
+        assert(mc["k"].len() == 51);
+        i += 1;
+    }
+    println("ok");
+}

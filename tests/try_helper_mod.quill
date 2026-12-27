@@ -1,0 +1,11 @@
+// Helper module for try_test.quill: cross-module `?` propagation.
+
+fn maybe_opt(ok: bool) -> Option[int] {
+    if ok { return Some(41); }
+    return None;
+}
+
+fn maybe_res(ok: bool) -> Result[int, str] {
+    if ok { return Ok(41); }
+    return Err("mod-fail");
+}

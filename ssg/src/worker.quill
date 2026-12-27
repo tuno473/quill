@@ -1,0 +1,126 @@
+import json;
+import util;
+import markdown;
+import template;
+
+// ---------------------------------------------------------------------------
+// Page render job: runs Markdown + template and writes one output file.
+// Shared by the inline path (jobs=1) and the worker threads (jobs>1).
+// ---------------------------------------------------------------------------
+
+fn extract_line_after(msg: str, marker: str) -> int {
+    let i = msg.find(marker);
+    if i < 0 { return 0; }
+    let rest = msg.slice(i + marker.len(), msg.len());
+    var digits = "";
+    for ch in rest.chars() {
+        if ch >= "0" && ch <= "9" {
+            digits += ch;
+        } else if digits.len() > 0 {
+            break;
+        } else if ch == " " || ch == ":" || ch == "(" {
+            continue;
+        } else {
+            break;
+        }
+    }
+    if digits.len() == 0 { return 0; }
+    return digits.to_int();
+}
+
+fn fail_result(id: int, code: str, file: str, line: int, message: str) -> Json {
+    let o = json.object();
+    o.set("id", json.int(id));
+    o.set("ok", json.bool(false));
+    o.set("code", json.str(code));
+    o.set("file", json.str(file));
+    o.set("line", json.int(line));
+    o.set("message", json.str(message));
+    return o;
+}
+
+fn render_job(job: Json, tpl_cache: Map[str, str]) -> Json {
+    let id = job.get("id").as_int();
+    let file = job.get("file").as_str();
+    let body = job.get("body").as_str();
+    let body_start = job.get("body_start_line").as_int();
+    let output = job.get("output").as_str();
+    let templates_dir = job.get("templates_dir").as_str();
+    let tpl_name = job.get("template").as_str();
+
+    let md = markdown.render_markdown(body);
+    if md.is_err() {
+        let msg = md.unwrap_err();
+        let rel_line = extract_line_after(msg, "starting at line ");
+        let line = if rel_line > 0 { body_start + rel_line - 1 } else { body_start };
+        return fail_result(id, "E206", file, line, "markdown: " + msg);
+    }
+    let html = md.unwrap();
+
+    if !tpl_cache.has(tpl_name) {
+        let tpl_path = util.join_path(templates_dir, tpl_name);
+        let tr = util.read_template_file(templates_dir, tpl_name);
+        if tr.is_err() {
+            return fail_result(id, "E208", tpl_path, 0, tr.unwrap_err());
+        }
+        tpl_cache.set(tpl_name, tr.unwrap());
+    }
+    let tpl_text = tpl_cache.get(tpl_name);
+    let ctx = job.get("context");
+    ctx.set("content", json.str(html));
+
+    let rendered = template.render_template(tpl_text, ctx, templates_dir);
+    if rendered.is_err() {
+        let msg = rendered.unwrap_err();
+        let line = extract_line_after(msg, "at line ");
+        let tpl_path = util.join_path(templates_dir, tpl_name);
+        return fail_result(id, "E207", tpl_path, line, "template '" + tpl_name + "': " + msg);
+    }
+    let out_html = rendered.unwrap();
+    // Do not write here: the builder commits outputs only after every job
+    // (single-threaded and worker pool alike) succeeded, so a build with any
+    // error diagnostic never leaves partial or attacker-influenced files.
+    let okr = json.object();
+    okr.set("id", json.int(id));
+    okr.set("ok", json.bool(true));
+    okr.set("output", json.str(output));
+    okr.set("html", json.str(out_html));
+    okr.set("bytes", json.int(out_html.len()));
+    return okr;
+}
+
+fn run_worker(dir: str) {
+    let jobs_path = util.join_path(dir, "jobs.jsonl");
+    let results_path = util.join_path(dir, "results.json");
+    var results = json.array();
+    if fs.is_symlink(jobs_path) {
+        let _ignored = util.write_text(results_path, results.stringify());
+        return;
+    }
+    let jr = util.read_text(jobs_path);
+    if jr.is_ok() {
+        let text = jr.unwrap();
+        var cache: Map[str, str] = Map.new();
+        for line in text.split("\n") {
+            if line.len() == 0 { continue; }
+            let parsed = json.try_parse(line);
+            if parsed.is_ok() {
+                let job = parsed.unwrap();
+                let res = render_job(job, cache);
+                results.push(res);
+            }
+        }
+    }
+    let _ignored = util.write_text(results_path, results.stringify());
+}
+
+// Worker entry points. thread.spawn closures take no parameters or captures,
+// so each worker reads its fixed directory under the current working dir.
+fn worker0() { run_worker(".quill-ssg-work/w0"); }
+fn worker1() { run_worker(".quill-ssg-work/w1"); }
+fn worker2() { run_worker(".quill-ssg-work/w2"); }
+fn worker3() { run_worker(".quill-ssg-work/w3"); }
+fn worker4() { run_worker(".quill-ssg-work/w4"); }
+fn worker5() { run_worker(".quill-ssg-work/w5"); }
+fn worker6() { run_worker(".quill-ssg-work/w6"); }
+fn worker7() { run_worker(".quill-ssg-work/w7"); }

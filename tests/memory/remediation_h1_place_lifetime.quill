@@ -1,0 +1,101 @@
+// quill-test: hir-only
+// H-1 regression: assignment destination (array/map place, local and field)
+// components are captured left-to-right BEFORE the RHS runs, and owned
+// snapshots stay alive until the write completes.
+//
+// Settled semantics: when the RHS reassigns the base variable, the write goes
+// to the captured OLD container and the variable now holds the NEW object, so
+// the new base does NOT receive the write. Compound assignment (local, field,
+// index) reads the old value at place-evaluation time, before the RHS.
+
+struct Person {
+    name: str,
+    tags: [str],
+}
+
+fn main() {
+    // Simple array index: RHS rebinds the base to a fresh array. The write
+    // lands in the old container; the new base must remain untouched.
+    var a: [str] = ["old".repeat(2)];
+    a[0] = { a = ["new".repeat(2)]; "rhs".repeat(2) };
+    assert(a.len() == 1);
+    assert(a[0] == "newnew");
+
+    // Compound array index: RHS rebinds the base. The old value is read from
+    // the captured old container before the RHS; the result is written there.
+    // The new base keeps its own value.
+    var b: [str] = ["a".repeat(2)];
+    b[0] += { b = ["q".repeat(2)]; "r".repeat(2) };
+    assert(b.len() == 1);
+    assert(b[0] == "qq");
+
+    // Map base reassigned inside RHS: new map must NOT receive the write.
+    var m: Map[str, str] = Map.new();
+    m["k"] = "v".repeat(2);
+    m["k"] = { m = Map.new(); "rhs".repeat(2) };
+    assert(m.len() == 0);
+    assert(!m.has("k"));
+
+    // Compound map base reassigned inside RHS.
+    var m2: Map[str, str] = Map.new();
+    m2["k"] = "v".repeat(2);
+    m2["k"] += { m2 = Map.new(); "r".repeat(2) };
+    assert(m2.len() == 0);
+
+    // RHS mutates the same array (push may reallocate the element buffer); the
+    // element pointer must be resolved after the RHS.
+    var c: [str] = ["orig".repeat(2)];
+    c[0] = { c.push("extra".repeat(2)); "rhs".repeat(2) };
+    assert(c.len() == 2);
+    assert(c[0] == "rhsrhs");
+    assert(c[1] == "extraextra");
+
+    // Local compound assignment reads the old value before the RHS reassigns
+    // the local.
+    var x = 10;
+    x += { x = 5; 3 };
+    assert(x == 13);
+
+    // String local compound assignment keeps the old snapshot alive even when
+    // the RHS releases and replaces the local.
+    var s = "a".repeat(2);
+    s += { s = "q".repeat(2); "r".repeat(2) };
+    assert(s == "aarr");
+
+    // FieldAccess simple assignment re-resolves the root local after the RHS
+    // (the stack address is stable), so the write lands in the CURRENT struct.
+    var p = Person { name: "a".repeat(2), tags: ["t"] };
+    p.name = { p = Person { name: "q".repeat(2), tags: ["u"] }; "z".repeat(2) };
+    assert(p.name == "zz");
+    assert(p.tags.len() == 1 && p.tags[0] == "u");
+
+    // FieldAccess compound assignment: old field value captured before RHS,
+    // result written to the current struct's field after the RHS.
+    var q = Person { name: "a".repeat(2), tags: ["t"] };
+    q.name += { q = Person { name: "q".repeat(2), tags: ["u"] }; "r".repeat(2) };
+    assert(q.name == "aarr");
+
+    // FieldAccess compound assignment where the RHS mutates the same field.
+    var f = Person { name: "a".repeat(2), tags: ["t"] };
+    f.name += { f.name = "x".repeat(2); "y".repeat(2) };
+    assert(f.name == "aayy");
+
+    // Repetition to make allocator reuse/free patterns reproducible.
+    var i = 0;
+    while i < 200 {
+        var d: [str] = ["a".repeat(2)];
+        d[0] = { d = ["q".repeat(2)]; "r".repeat(2) };
+        assert(d.len() == 1);
+        assert(d[0] == "qq");
+
+        var e = Person { name: "e".repeat(2), tags: ["t"] };
+        e.name += { e = Person { name: "n".repeat(2), tags: ["u"] }; "m".repeat(2) };
+        assert(e.name == "eemm");
+
+        var z = 4;
+        z += { z = 100; 6 };
+        assert(z == 10);
+        i += 1;
+    }
+    println("ok");
+}

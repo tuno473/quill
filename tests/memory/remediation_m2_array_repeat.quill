@@ -1,0 +1,71 @@
+// quill-test: hir-only
+// M-2 regression: `[value; count]` must evaluate the value expression exactly
+// once, before evaluating count, and must run the value even when a `?` in
+// count fails. (H-4 overlap: skipped side effect after a later `?`.)
+
+fn tick(log: [int], tag: int) -> int {
+    log.push(tag);
+    return 5;
+}
+
+fn count_of(log: [int], n: int) -> int {
+    log.push(2);
+    return n;
+}
+
+fn make_str(log: [int], tag: int) -> str {
+    log.push(tag);
+    return "x".repeat(2);
+}
+
+fn get(ok: bool) -> Option[int] {
+    if ok { return Some(2); }
+    return None;
+}
+
+fn build(log: [int], ok: bool) -> Option[[int]] {
+    let xs = [tick(log, 1); get(ok)?];
+    return Some(xs);
+}
+
+fn main() {
+    // Value once; value is evaluated before count.
+    var log: [int] = [];
+    let xs = [tick(log, 1); 3];
+    assert(log.len() == 1 && log[0] == 1);
+    assert(xs.len() == 3);
+    assert(xs[0] == 5 && xs[1] == 5 && xs[2] == 5);
+
+    var log2: [int] = [];
+    let ys = [tick(log2, 1); count_of(log2, 2)];
+    assert(log2.len() == 2);
+    assert(log2[0] == 1 && log2[1] == 2);
+    assert(ys.len() == 2 && ys[0] == 5 && ys[1] == 5);
+
+    // Owned value expression: evaluated once, in order, and each repeated
+    // element is an independent owned string (no sharing/leak).
+    var log4: [int] = [];
+    let ss = [make_str(log4, 1); count_of(log4, 3)];
+    assert(log4.len() == 2 && log4[0] == 1 && log4[1] == 2);
+    assert(ss.len() == 3);
+    assert(ss[0] == "xx" && ss[1] == "xx" && ss[2] == "xx");
+
+    // `?` failure in count: value side effect happened exactly once.
+    var log3: [int] = [];
+    assert(build(log3, false).is_none());
+    assert(log3.len() == 1 && log3[0] == 1);
+    assert(build(log3, true).unwrap().len() == 2);
+    assert(log3.len() == 2 && log3[0] == 1 && log3[1] == 1);
+
+    var i = 0;
+    while i < 100 {
+        var l: [int] = [];
+        let z = [tick(l, 1); 3];
+        assert(l.len() == 1 && z.len() == 3);
+        var l2: [int] = [];
+        let z2 = [make_str(l2, 3); 2];
+        assert(l2.len() == 1 && z2.len() == 2 && z2[0] == "xx" && z2[1] == "xx");
+        i += 1;
+    }
+    println("ok");
+}

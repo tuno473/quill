@@ -1,0 +1,9 @@
+{{> partials/head.html}}{{> partials/nav.html}}<main>
+  <article>
+    <h1>{{ page.title }}</h1>
+    {{#if page.date}}<p class="meta"><time>{{ page.date }}</time></p>{{/if}}
+    {{{ content }}}
+    {{#if page.tags}}<ul class="tags">{{#each page.tags}}<li>{{ this }}</li>{{/each}}</ul>{{/if}}
+  </article>
+</main>
+{{> partials/footer.html}}

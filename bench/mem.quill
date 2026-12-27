@@ -1,0 +1,14 @@
+fn main() {
+    var a: [str] = [];
+    let base = "abcdefghij".repeat(4);
+    var i = 0;
+    while i < 3000000 {
+        if a.len() >= 8 {
+            a.pop();
+        } else {
+            a.push(base);
+        }
+        i += 1;
+    }
+    println(a.len());
+}

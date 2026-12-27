@@ -1,0 +1,41 @@
+// U1: arithmetic edge cases that must stay free of undefined behavior under
+// ASan/UBSan/LSan (scripts/check_memory.sh). Panic paths are exercised by
+// scripts/test_arith_panics.sh.
+
+fn fib(n: int) -> int {
+    if n < 2 { return n; }
+    return fib(n - 1) + fib(n - 2);
+}
+
+fn main() {
+    let lo = -9223372036854775808;
+    let hi = 9223372036854775807;
+    var s = 0;
+    for i in 0..2000 {
+        s += i * 17 - 3;
+    }
+    assert(s != 0);
+    assert(fib(20) == 6765);
+    assert(lo + 1 == -9223372036854775807);
+    assert(hi - 1 == 9223372036854775806);
+    assert(lo / 2 == -4611686018427387904);
+    assert(lo % 2 == 0);
+    assert(hi.wrapping_add(1) == lo);
+    assert(hi.saturating_add(1) == hi);
+    assert(lo.saturating_mul(-1) == hi);
+    assert((1.5).to_int() == 1);
+    assert(((-9223372036854775808.0) as int) == lo);
+    var x = 1;
+    x += 2;
+    x *= 3;
+    x -= 4;
+    x /= 5;
+    assert(x == 1);
+    let text = "ok";
+    assert(text.len() == 2);
+    var n = 0;
+    for i in 9223372036854775806..=9223372036854775807 {
+        n += 1;
+    }
+    assert(n == 2);
+}

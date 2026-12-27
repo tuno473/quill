@@ -1,0 +1,474 @@
+import fs;
+import os;
+import json;
+
+// ---------------------------------------------------------------------------
+// Quill SSG - shared utilities: diagnostics, paths, filesystem, escaping, JSON
+// ---------------------------------------------------------------------------
+
+struct Diag {
+    severity: str,
+    code: str,
+    file: str,
+    line: int,
+    message: str,
+}
+
+struct WalkResult {
+    files: [str],
+    errors: [str],
+}
+
+fn diag_error(code: str, file: str, line: int, message: str) -> Diag {
+    return Diag { severity: "error", code: code, file: file, line: line, message: message };
+}
+
+fn diag_warning(code: str, file: str, line: int, message: str) -> Diag {
+    return Diag { severity: "warning", code: code, file: file, line: line, message: message };
+}
+
+fn format_diag(d: Diag) -> str {
+    let loc = if d.line > 0 { d.file + ":" + d.line.to_str() } else { d.file };
+    return d.severity + "[" + d.code + "] " + loc + ": " + d.message;
+}
+
+fn print_diags(diags: [Diag]) {
+    for d in diags {
+        eprint(format_diag(d), "\n");
+    }
+}
+
+fn count_errors(diags: [Diag]) -> int {
+    var n = 0;
+    for d in diags {
+        if d.severity == "error" { n += 1; }
+    }
+    return n;
+}
+
+fn count_warnings(diags: [Diag]) -> int {
+    var n = 0;
+    for d in diags {
+        if d.severity == "warning" { n += 1; }
+    }
+    return n;
+}
+
+// ---------------------------------------------------------------------------
+// Paths (all portable "/" separators)
+// ---------------------------------------------------------------------------
+
+fn is_windows_platform() -> bool {
+    return os.platform() == "windows";
+}
+
+fn normalize_path(p: str) -> str {
+    // Only Windows treats backslash as a separator. On POSIX a backslash is
+    // an ordinary filename character: rewriting it to '/' would let a literal
+    // directory name such as "a\\..\\..\\escaped" become a traversal.
+    var s = if is_windows_platform() { p.replace("\\", "/") } else { p };
+    let absolute = s.starts_with("/");
+    var changed = true;
+    while changed {
+        let before = s;
+        while s.starts_with("./") {
+            s = s.slice(2, s.len());
+        }
+        while s.contains("//") {
+            s = s.replace("//", "/");
+        }
+        while s.contains("/./") {
+            s = s.replace("/./", "/");
+        }
+        while s.len() > 1 && s.ends_with("/") {
+            s = s.slice(0, s.len() - 1);
+        }
+        if s.ends_with("/.") { s = s.slice(0, s.len() - 2); }
+        if s == "." { s = ""; }
+        if s == before { changed = false; }
+    }
+    if s.len() == 0 && absolute { return "/"; }
+    return s;
+}
+
+fn join_path(a: str, b: str) -> str {
+    let x = if a.len() == 0 || a == "." { "" } else { a };
+    let y = if b.starts_with("/") { b.slice(1, b.len()) } else { b };
+    if x.len() == 0 { return y; }
+    if y.len() == 0 { return x; }
+    if x.ends_with("/") { return x + y; }
+    return x + "/" + y;
+}
+
+fn rfind_index(s: str, needle: str) -> int {
+    if needle.len() == 0 { return -1; }
+    let parts = s.split(needle);
+    if parts.len() <= 1 { return -1; }
+    var pos = 0;
+    for i in 0 .. parts.len() - 1 {
+        pos += parts[i].len() + needle.len();
+    }
+    return pos - needle.len();
+}
+
+fn dir_name(path: str) -> str {
+    let p = normalize_path(path);
+    let i = rfind_index(p, "/");
+    if i < 0 { return ""; }
+    if i == 0 { return "/"; }
+    return p.slice(0, i);
+}
+
+fn file_name(path: str) -> str {
+    let p = normalize_path(path);
+    let i = rfind_index(p, "/");
+    if i < 0 { return p; }
+    return p.slice(i + 1, p.len());
+}
+
+fn strip_last_ext(name: str) -> str {
+    let i = rfind_index(name, ".");
+    if i <= 0 { return name; }
+    return name.slice(0, i);
+}
+
+fn has_ext(name: str, ext: str) -> bool {
+    return name.lower().ends_with(ext.lower());
+}
+
+// A safe relative path stays inside its base directory: non-empty, not
+// absolute, no drive prefix, and no '..', '.' or empty segment after
+// portable normalization.
+fn is_safe_rel_path(p: str) -> bool {
+    let n = normalize_path(p);
+    if n.len() == 0 || n == "." || n.starts_with("/") { return false; }
+    if n.len() >= 2 && n.char_at(1) == ":" { return false; }
+    for seg in n.split("/") {
+        if seg.len() == 0 || seg == "." || seg == ".." { return false; }
+    }
+    return true;
+}
+
+// Lexically validate rel and check every component under base (including base
+// itself) with lstat-style symlink detection before a caller reads or writes.
+// Returns the joined path on success so callers cannot accidentally use the
+// unchecked string.
+fn resolve_confined(base: str, rel: str) -> Result[str, str] {
+    if !is_safe_rel_path(rel) {
+        return Err("path is not a safe relative path: '" + rel + "'");
+    }
+    let base_n = normalize_path(base);
+    if base_n.len() > 0 && base_n != "." && fs.is_symlink(base_n) {
+        return Err("symbolic link is not allowed: '" + base + "'");
+    }
+    var cur = if base_n == "." { "" } else { base_n };
+    for seg in normalize_path(rel).split("/") {
+        if seg.len() == 0 { continue; }
+        cur = join_path(cur, seg);
+        if fs.is_symlink(cur) {
+            return Err("symbolic link is not allowed: '" + rel + "'");
+        }
+    }
+    return Ok(cur);
+}
+
+fn tree_contains_symlink(path: str, depth: int) -> bool {
+    if depth > 64 { return true; }
+    if fs.is_symlink(path) { return true; }
+    if !fs.is_dir(path) { return false; }
+    for name in fs.list_dir(path) {
+        if tree_contains_symlink(join_path(path, name), depth + 1) { return true; }
+    }
+    return false;
+}
+
+fn ensure_dir(path: str) -> bool {
+    let p = normalize_path(path);
+    if p.len() == 0 || p == "." { return true; }
+    if fs.exists(p) { return fs.is_dir(p); }
+    let parent = dir_name(p);
+    if parent.len() > 0 && parent != p && !ensure_dir(parent) { return false; }
+    if fs.mkdir(p) { return true; }
+    return fs.is_dir(p);
+}
+
+fn exists_file(path: str) -> bool {
+    return fs.exists(path) && !fs.is_dir(path);
+}
+
+// Template and partial names are paths relative to templates_dir: letters,
+// digits, '_', '-', '/', '.' only, with no empty, '.' or '..' segments and no
+// leading slash or dot. Shared by config validation, page frontmatter and
+// template partial lookup so no template path can escape the project.
+fn valid_template_name(name: str) -> bool {
+    if name.len() == 0 || name.starts_with("/") || name.starts_with(".") { return false; }
+    if name.contains("\\") { return false; }
+    for seg in name.split("/") {
+        if seg.len() == 0 || seg == "." || seg == ".." { return false; }
+    }
+    for ch in name.chars() {
+        if is_ascii_alnum(ch) || ch == "_" || ch == "-" || ch == "/" || ch == "." { continue; }
+        return false;
+    }
+    return true;
+}
+
+fn read_text(path: str) -> Result[str, str] {
+    let r = fs.try_read(path);
+    if r.is_ok() { return Ok(r.unwrap()); }
+    return Err("cannot read '" + path + "': " + r.unwrap_err());
+}
+
+// Read a template or partial only after validating its name and confirming
+// that templates_dir and every component of name are real (not symlinks).
+fn read_template_file(templates_dir: str, name: str) -> Result[str, str] {
+    if !valid_template_name(name) {
+        return Err("invalid template name '" + name + "'");
+    }
+    let resolved = resolve_confined(templates_dir, name);
+    if resolved.is_err() { return Err(resolved.unwrap_err()); }
+    return read_text(resolved.unwrap());
+}
+
+fn write_text(path: str, data: str) -> Result[(), str] {
+    // Never follow a symlink at the destination file. Parent components are
+    // checked by callers via resolve_confined before rendering/writing.
+    if fs.is_symlink(path) {
+        return Err("refusing to write through symbolic link '" + path + "'");
+    }
+    let parent = dir_name(path);
+    if parent.len() > 0 && parent != "." {
+        if !ensure_dir(parent) { return Err("cannot create directory '" + parent + "'"); }
+        if fs.is_symlink(parent) {
+            return Err("refusing to write through symbolic link '" + parent + "'");
+        }
+    }
+    if fs.write(path, data) { return Ok(()); }
+    return Err("cannot write '" + path + "'");
+}
+
+fn remove_tree(path: str) -> bool {
+    // Refuse symlinks outright (including nested linked directories) instead
+    // of deleting or following them. Callers clean/validate the output root
+    // before invoking this function.
+    if fs.is_symlink(path) { return false; }
+    if fs.remove(path) { return true; }
+    if !fs.exists(path) { return true; }
+    if !fs.is_dir(path) { return false; }
+    var ok = true;
+    for name in fs.list_dir(path) {
+        if !remove_tree(join_path(path, name)) { ok = false; }
+    }
+    if !ok { return false; }
+    return fs.remove(path);
+}
+
+fn list_sorted(dir: str) -> [str] {
+    var xs = fs.list_dir(dir);
+    xs.sort();
+    return xs;
+}
+
+fn walk_files_rec(dir: str, prefix: str, depth: int, files: [str], errors: [str]) {
+    if depth > 32 {
+        errors.push("directory nesting exceeds 32 levels at '" + prefix + "'");
+        return;
+    }
+    let entries = list_sorted(dir);
+    for name in entries {
+        let full = join_path(dir, name);
+        let rel = join_path(prefix, name);
+        // Do not follow links: a symlink inside content/, templates/ or
+        // static/ could pull in files outside the project root.
+        if fs.is_symlink(full) {
+            errors.push("symbolic link is not allowed: '" + rel + "'");
+            continue;
+        }
+        if fs.is_dir(full) {
+            walk_files_rec(full, rel, depth + 1, files, errors);
+        } else {
+            files.push(rel);
+        }
+    }
+}
+
+fn walk_files(dir: str) -> WalkResult {
+    var files: [str] = [];
+    var errors: [str] = [];
+    if fs.is_symlink(dir) {
+        errors.push("symbolic link is not allowed: '" + dir + "'");
+        return WalkResult { files: files, errors: errors };
+    }
+    if !fs.exists(dir) {
+        errors.push("directory does not exist: '" + dir + "'");
+        return WalkResult { files: files, errors: errors };
+    }
+    if !fs.is_dir(dir) {
+        errors.push("not a directory: '" + dir + "'");
+        return WalkResult { files: files, errors: errors };
+    }
+    walk_files_rec(dir, "", 0, files, errors);
+    return WalkResult { files: files, errors: errors };
+}
+
+// ---------------------------------------------------------------------------
+// Text, HTML and URLs
+// ---------------------------------------------------------------------------
+
+fn html_escape(s: str) -> str {
+    var out = "";
+    for ch in s.chars() {
+        if ch == "&" { out += "&amp;"; }
+        else if ch == "<" { out += "&lt;"; }
+        else if ch == ">" { out += "&gt;"; }
+        else if ch == "\"" { out += "&quot;"; }
+        else if ch == "'" { out += "&#39;"; }
+        else { out += ch; }
+    }
+    return out;
+}
+
+fn is_ascii_alnum(ch: str) -> bool {
+    return (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9");
+}
+
+fn sanitize_slug(text: str) -> str {
+    var out = "";
+    var last_dash = false;
+    for ch in text.trim().lower().chars() {
+        let keep = is_ascii_alnum(ch) || ch == "_" || (ch != "" && ch.len() > 1);
+        if keep {
+            out += ch;
+            last_dash = false;
+        } else if !last_dash && out.len() > 0 {
+            out += "-";
+            last_dash = true;
+        }
+    }
+    while out.ends_with("-") {
+        out = out.slice(0, out.len() - 1);
+    }
+    return out;
+}
+
+fn truncate_chars(s: str, max_chars: int) -> str {
+    if max_chars <= 0 { return ""; }
+    let chars = s.chars();
+    if chars.len() <= max_chars { return s; }
+    var out = "";
+    for i in 0 .. max_chars {
+        out += chars[i];
+    }
+    return out.trim() + "...";
+}
+
+fn count_newlines_before(s: str, pos: int) -> int {
+    let end = if pos > s.len() { s.len() } else { pos };
+    if end <= 0 { return 1; }
+    return 1 + s.slice(0, end).split("\n").len() - 1;
+}
+
+fn safe_url(url: str) -> str {
+    let u = url.trim();
+    let low = u.lower();
+    if low.starts_with("javascript:") || low.starts_with("data:") || low.starts_with("vbscript:") {
+        return "#";
+    }
+    return u;
+}
+
+fn is_safe_url(url: str) -> bool {
+    let low = url.trim().lower();
+    if low.starts_with("javascript:") || low.starts_with("data:") || low.starts_with("vbscript:") {
+        return false;
+    }
+    if low.starts_with("http://") || low.starts_with("https://") || low.starts_with("mailto:") || low.starts_with("tel:") {
+        return true;
+    }
+    let colon = low.find(":");
+    if colon < 0 { return true; }
+    let slash = low.find("/");
+    let question = low.find("?");
+    let hash = low.find("#");
+    if slash >= 0 && slash < colon { return true; }
+    if question >= 0 && question < colon { return true; }
+    if hash >= 0 && hash < colon { return true; }
+    return false;
+}
+
+fn trim_blank_lines(lines: [str]) -> [str] {
+    var a = 0;
+    var b = lines.len();
+    while a < b && lines[a].trim().len() == 0 { a += 1; }
+    while b > a && lines[b - 1].trim().len() == 0 { b -= 1; }
+    return lines.slice(a, b);
+}
+
+// ---------------------------------------------------------------------------
+// JSON helpers (never call .get without .has: missing keys yield a null pointer)
+// ---------------------------------------------------------------------------
+
+fn json_is_kind(v: Json, kind: str) -> bool {
+    return v.kind() == kind;
+}
+
+fn json_get_str(obj: Json, key: str, dflt: str) -> str {
+    if obj.kind() == "object" && obj.has(key) {
+        let v = obj.get(key);
+        if v.kind() == "str" { return v.as_str(); }
+    }
+    return dflt;
+}
+
+fn json_get_int(obj: Json, key: str, dflt: int) -> int {
+    if obj.kind() == "object" && obj.has(key) {
+        let v = obj.get(key);
+        if v.kind() == "int" { return v.as_int(); }
+    }
+    return dflt;
+}
+
+fn json_get_bool(obj: Json, key: str, dflt: bool) -> bool {
+    if obj.kind() == "object" && obj.has(key) {
+        let v = obj.get(key);
+        if v.kind() == "bool" { return v.as_bool(); }
+    }
+    return dflt;
+}
+
+fn json_get_json(obj: Json, key: str) -> Json {
+    if obj.kind() == "object" && obj.has(key) {
+        return obj.get(key);
+    }
+    return json.null();
+}
+
+fn json_str_array(xs: [str]) -> Json {
+    let a = json.array();
+    for x in xs {
+        a.push(json.str(x));
+    }
+    return a;
+}
+
+fn json_to_display(v: Json) -> str {
+    let k = v.kind();
+    if k == "str" { return v.as_str(); }
+    if k == "int" { return v.as_int().to_str(); }
+    if k == "float" { return v.as_float().to_str(); }
+    if k == "bool" { return v.as_bool().to_str(); }
+    if k == "null" { return ""; }
+    return v.stringify();
+}
+
+fn json_truthy(v: Json) -> bool {
+    let k = v.kind();
+    if k == "null" { return false; }
+    if k == "bool" { return v.as_bool(); }
+    if k == "int" { return v.as_int() != 0; }
+    if k == "float" { return v.as_float() != 0.0; }
+    if k == "str" { return v.as_str().len() > 0; }
+    if k == "array" { return v.len() > 0; }
+    if k == "object" { return v.len() > 0; }
+    return false;
+}

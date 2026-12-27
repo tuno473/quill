@@ -1,0 +1,8 @@
+// Minor semantic/ABI quirk: a generic `extern fn` (exported) silently emits a
+// mangled symbol (G2_id_int) instead of the declared name `id`; nm shows no
+// `id` symbol. Build with `quill build --emit-c` and inspect the C/nm.
+extern fn id[T](x: T) -> T { x }
+
+fn main() {
+    println(id[int](3));
+}

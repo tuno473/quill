@@ -1,0 +1,132 @@
+// Map iteration follows insertion order (set/update/remove/rehash/clear/JSON).
+import json;
+
+fn main() {
+    // Generic string-keyed map: insertion, update, middle removal, reinsert.
+    var m: Map[str, int] = Map.new();
+    m.set("c", 1);
+    m.set("a", 2);
+    m.set("b", 3);
+    m.set("a", 20); // update must not move the key
+    var ks = m.keys();
+    var vs = m.values();
+    assert(ks.len() == 3 && vs.len() == 3);
+    assert(ks[0] == "c" && ks[1] == "a" && ks[2] == "b");
+    assert(vs[0] == 1 && vs[1] == 20 && vs[2] == 3);
+
+    assert(m.remove("a"));
+    ks = m.keys();
+    assert(ks.len() == 2 && ks[0] == "c" && ks[1] == "b");
+    m.set("a", 7); // reinsertion goes to the end
+    ks = m.keys();
+    assert(ks.len() == 3 && ks[0] == "c" && ks[1] == "b" && ks[2] == "a");
+    assert(m.keys()[2] == "a");
+
+    // Map[int, int] specialized path keeps the same ordering.
+    var mi: Map[int, int] = Map.new();
+    for i in 0..10 {
+        mi.set(i, i * 10);
+    }
+    var ik = mi.keys();
+    var iv = mi.values();
+    assert(ik[0] == 0 && ik[9] == 9);
+    assert(iv[0] == 0 && iv[9] == 90);
+    assert(mi.remove(4));
+    ik = mi.keys();
+    assert(ik.len() == 9);
+    assert(ik[3] == 3 && ik[4] == 5 && ik[8] == 9);
+    mi.set(4, 40);
+    ik = mi.keys();
+    assert(ik.len() == 10 && ik[8] == 9 && ik[9] == 4);
+    // Update existing after deletions still keeps its slot in the order.
+    mi.set(0, 999);
+    assert(mi.keys()[0] == 0);
+    assert(mi.values()[0] == 999);
+
+    // Growth past several rehashes preserves insertion order.
+    var mg: Map[int, int] = Map.new();
+    for i in 0..2000 {
+        mg.set(i, i);
+    }
+    ik = mg.keys();
+    assert(ik.len() == 2000);
+    assert(ik[0] == 0 && ik[17] == 17 && ik[1999] == 1999);
+    // Delete a run and verify the remaining order.
+    var d = 0;
+    while d < 1000 {
+        mg.remove(d);
+        d += 1;
+    }
+    ik = mg.keys();
+    assert(ik.len() == 1000 && ik[0] == 1000 && ik[999] == 1999);
+
+    // String values are retained/dropped in order and survive growth.
+    var ms: Map[str, str] = Map.new();
+    for i in 0..200 {
+        ms.set("k" + i.to_str(), "v" + i.to_str());
+    }
+    var sk = ms.keys();
+    let sv = ms.values();
+    assert(sk[0] == "k0" && sk[199] == "k199");
+    assert(sv[0] == "v0" && sv[199] == "v199");
+    assert(ms.remove("k50"));
+    assert(ms.remove("k0"));
+    sk = ms.keys();
+    assert(sk.len() == 198 && sk[0] == "k1" && sk[197] == "k199");
+
+    // clear resets iteration order.
+    median_clear(ms);
+    assert(ms.len() == 0 && ms.keys().len() == 0);
+    ms.set("z", "1");
+    ms.set("y", "2");
+    assert(ms.keys()[0] == "z" && ms.keys()[1] == "y");
+
+    // 1-byte -> 4-byte link transition (cap 128 -> 256) with deletions.
+    var mb: Map[str, int] = Map.new();
+    for i in 0..120 {
+        mb.set("b" + i.to_str(), i);
+    }
+    var bi = 0;
+    while bi < 120 {
+        if bi % 3 == 1 {
+            assert(mb.remove("b" + bi.to_str()));
+        }
+        bi += 1;
+    }
+    var bks = mb.keys();
+    assert(bks.len() == 80);
+    var expect = 0;
+    for i in 0..120 {
+        if i % 3 != 1 {
+            assert(bks[expect] == "b" + i.to_str());
+            expect += 1;
+        }
+    }
+    mb.set("b1", 111);
+    bks = mb.keys();
+    assert(bks.len() == 81 && bks[80] == "b1");
+    assert(mb.get("b1") == 111);
+
+    // Large JSON object keeps insertion order across rehash.
+    var jobj = json.object();
+    for i in 0..140 {
+        jobj.set("f" + i.to_str(), json.int(i));
+    }
+    let s = jobj.stringify();
+    assert(s.starts_with("{\"f0\":0,\"f1\":1,\"f2\":2,"));
+    assert(s.ends_with(",\"f138\":138,\"f139\":139}"));
+    assert(jobj.len() == 140);
+
+    // JSON objects keep field order through parse, mutation and stringify.
+    let j = json.parse("{\"z\":1,\"a\":2,\"m\":3}");
+    assert(j.stringify() == "{\"z\":1,\"a\":2,\"m\":3}");
+    j.set("a", json.int(9));
+    assert(j.stringify() == "{\"z\":1,\"a\":9,\"m\":3}");
+    j.set("b", json.int(4));
+    assert(j.stringify() == "{\"z\":1,\"a\":9,\"m\":3,\"b\":4}");
+    assert(j.pretty() == "{\n  \"z\": 1,\n  \"a\": 9,\n  \"m\": 3,\n  \"b\": 4\n}");
+}
+
+fn median_clear(ms: Map[str, str]) {
+    ms.clear();
+}

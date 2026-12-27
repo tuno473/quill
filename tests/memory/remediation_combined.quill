@@ -1,0 +1,86 @@
+// quill-test: hir-only
+// Combined cross-finding regressions. Each function is independently sensitive
+// to more than one finding, so a partial fix still fails this file:
+//   combo_place_contract    -> H-1 (place write to old base) then H-3 (valid-zero ensures)
+//   combo_key_order         -> H-2 (key lifetime in set) then H-4 (argument order)
+//   combo_effects_contract  -> H-4 (earlier side effect before `?`) then H-3 (early-exit ensures)
+
+struct Person {
+    name: str,
+    tags: [str],
+}
+
+fn mark(xs: [int], v: int) -> int {
+    xs.push(v);
+    return v;
+}
+
+fn add(a: int, b: int) -> int {
+    return a * 10 + b;
+}
+
+fn note(xs: [int], v: int) -> int {
+    xs.push(v);
+    return v;
+}
+
+fn get(ok: bool) -> Option[int] {
+    if ok { return Some(1); }
+    return None;
+}
+
+// H-1: write goes to the captured old array; new base keeps "qq".
+// H-3: early `?` exit must evaluate ensures on valid zeros.
+fn combo_place_contract(x: int) -> Option[int]
+    ensures { p.name.len() == 0 || x > 0 }
+{
+    var a: [str] = ["a".repeat(2)];
+    a[0] = { a = ["q".repeat(2)]; "r".repeat(2) };
+    assert(a.len() == 1);
+    assert(a[0] == "qq");
+    let v = None?;
+    let p = Person { name: "bob", tags: ["a"] };
+    return Some(v);
+}
+
+// H-2: key captured before RHS rebinds k; H-4: arguments ordered, so the
+// map write and the xs mark both happen in source order.
+fn keyed(m_in: Map[str, str], v: str) -> int {
+    var m = m_in;
+    var k = "key".repeat(3);
+    m[k] = { k = "other".repeat(3); v };
+    assert(m.has("keykeykey") && !m.has("otherotherother"));
+    return m.len();
+}
+
+fn combo_key_order(xs: [int]) -> int {
+    var m: Map[str, str] = Map.new();
+    let r = add(keyed(m, "x".repeat(2)), mark(xs, 2));
+    assert(m.len() == 1);
+    assert(m["keykeykey"] == "xx");
+    return r;
+}
+
+// H-4: `note` runs before the `?` failure; H-3: ensures sees valid zeros.
+fn combo_effects_contract(xs: [int], ok: bool) -> Option[int]
+    ensures { p.name.len() > 0 || !ok }
+{
+    let x = add(note(xs, 7), get(ok)?);
+    let p = Person { name: "bob", tags: ["a"] };
+    return Some(x);
+}
+
+fn main() {
+    assert(combo_place_contract(1).is_none());
+
+    var xs: [int] = [];
+    assert(combo_key_order(xs) == 12);
+    assert(xs.len() == 1 && xs[0] == 2);
+
+    var ys: [int] = [];
+    assert(combo_effects_contract(ys, false).is_none());
+    assert(ys.len() == 1 && ys[0] == 7);
+    assert(combo_effects_contract(ys, true).unwrap() == 71);
+
+    println("ok");
+}

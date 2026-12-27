@@ -1,0 +1,123 @@
+import os;
+import json;
+import util;
+import frontmatter;
+import markdown;
+import template;
+
+// Deterministic fuzzer for quill-ssg parsers. Failures (panics) abort the
+// process; the last case is written to a file for reproduction.
+// Usage: fuzz [--seed N] [--iters N] [--last FILE]
+
+fn usage_text() -> str {
+    return "fuzz - deterministic fuzz driver for quill-ssg parsers\n\nUSAGE:\n  fuzz [--seed N] [--iters N] [--last FILE]\n\nOPTIONS:\n  --seed N      PRNG seed (default 1)\n  --iters N     iterations (default 2000)\n  --last FILE   write the current case before each parser call\n  -h, --help    show help\n";
+}
+
+fn parse_nonneg(raw: str) -> int {
+    let s = raw.trim();
+    if s.len() == 0 || s.len() > 9 { return -1; }
+    var ok = true;
+    for ch in s.chars() {
+        if ch < "0" || ch > "9" { ok = false; }
+    }
+    if !ok { return -1; }
+    return s.to_int();
+}
+
+fn rnd(i: int, salt: int, seed: int, n: int) -> int {
+    let x = (i + 1) * 7919 + (salt + 1) * 104729 + seed * 15485863;
+    return x % n;
+}
+
+fn tokens() -> [str] {
+    return ["#", "##", "*", "**", "_", "`", "```", "~", "[", "]", "(", ")", "!", "<", ">", "&", "\"", "'", "{", "}", "{{", "}}", "{{{", "}}}", "{{#if", "{{/if}}", "{{#each", "{{/each}}", "{{else}}", "{{>", "{{/with", "{{/unless}}", "---", "\n", " ", ":", "|", "-", "\\", "á", "日本語", "\t", "x", "1.", "> ", "http://", "javascript:", "a", "b", "{{page.title}}", "{{@index}}", "../", "items", "page", "title", "null", "true", "\r"];
+}
+
+fn gen_case(i: int, seed: int, salt: int, min_tokens: int, max_tokens: int) -> str {
+    let toks = tokens();
+    let span = max_tokens - min_tokens + 1;
+    let count = min_tokens + rnd(i, salt + 1000, seed, span);
+    var out = "";
+    var k = 0;
+    while k < count {
+        let t = toks[rnd(i, salt + 2000 + k, seed, toks.len())];
+        out += t;
+        k += 1;
+    }
+    return out;
+}
+
+fn save_last(path: str, iter: int, seed: int, tag: str, text: str) {
+    if path.len() == 0 { return; }
+    let _r = util.write_text(path, "iter=" + iter.to_str() + " seed=" + seed.to_str() + " kind=" + tag + "\n---CASE---\n" + text + "\n---END---\n");
+}
+
+fn main() {
+    let args = os.args();
+    var seed = 1;
+    var iters = 2000;
+    var last = "/tmp/quill-ssg-fuzz-last.txt";
+    var i = 1;
+    while i < args.len() {
+        let a = args[i];
+        if a == "-h" || a == "--help" {
+            println(usage_text());
+            exit(0);
+        } else if a == "--seed" {
+            i += 1;
+            if i >= args.len() { eprint("fuzz: --seed requires a number\n"); exit(2); }
+            let v = parse_nonneg(args[i]);
+            if v < 0 { eprint("fuzz: --seed must be a non-negative integer\n"); exit(2); }
+            seed = v;
+        } else if a == "--iters" {
+            i += 1;
+            if i >= args.len() { eprint("fuzz: --iters requires a number\n"); exit(2); }
+            let v = parse_nonneg(args[i]);
+            if v < 0 { eprint("fuzz: --iters must be a non-negative integer\n"); exit(2); }
+            iters = v;
+        } else if a == "--last" {
+            i += 1;
+            if i >= args.len() { eprint("fuzz: --last requires a path\n"); exit(2); }
+            last = args[i];
+        } else {
+            eprint("fuzz: unknown option '" + a + "'\n" + usage_text());
+            exit(2);
+        }
+        i += 1;
+    }
+    let root = json.parse("{\"page\":{\"title\":\"Fuzz\"},\"items\":[],\"nested\":{\"k\":\"v\"},\"site\":{\"title\":\"S\",\"show\":true}}");
+    var k = 0;
+    while k < iters {
+        // Frontmatter: sometimes wrap random content in delimiters.
+        var fm_text = gen_case(k, seed, 1, 0, 60);
+        if rnd(k, 2, seed, 3) == 0 {
+            fm_text = "---\n" + fm_text + "\n---\n" + gen_case(k, seed, 3, 0, 20);
+        }
+        save_last(last, k, seed, "frontmatter", fm_text);
+        let fmt = frontmatter.parse_frontmatter(fm_text, "fuzz.md");
+        let _nd = fmt.diags.len();
+
+        // Markdown.
+        let md_text = gen_case(k, seed, 4, 1, 120);
+        save_last(last, k, seed, "markdown", md_text);
+        let mdr = markdown.render_markdown(md_text);
+        if mdr.is_ok() {
+            let _h = mdr.unwrap();
+        } else {
+            let _e = mdr.unwrap_err();
+        }
+
+        // Template (empty items array avoids exponential #each expansion).
+        let tpl_text = gen_case(k, seed, 5, 1, 80);
+        save_last(last, k, seed, "template", tpl_text);
+        let tr = template.render_template(tpl_text, root, "ssg/.fuzz-no-templates");
+        if tr.is_ok() {
+            let _h = tr.unwrap();
+        } else {
+            let _e = tr.unwrap_err();
+        }
+        k += 1;
+    }
+    if iters > 0 { let _rm = fs.remove(last); }
+    println("fuzz ok: iters=" + iters.to_str() + " seed=" + seed.to_str());
+}

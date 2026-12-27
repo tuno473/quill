@@ -1,0 +1,10 @@
+{{> partials/head.html}}{{> partials/nav.html}}<section class="hero">
+  <h1>{{ page.title }}</h1>
+  {{#if page.description}}<p class="lead">{{ page.description }}</p>{{/if}}
+  {{{ content }}}
+</section>
+<ul class="pages">
+{{#each pages}}<li><a href="{{ url }}">{{ title }}</a> <small>{{ date }}</small><p>{{ excerpt }}</p></li>
+{{else}}<li>No pages yet.</li>{{/each}}
+</ul>
+{{> partials/footer.html}}

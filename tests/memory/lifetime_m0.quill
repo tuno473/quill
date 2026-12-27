@@ -1,0 +1,125 @@
+// Phase 10B M0: temporary-lifetime / cleanup regression suite.
+// Run under ASan+UBSan+LSan by scripts/check_memory.sh. Every path below
+// returns, breaks or continues while owned temporaries and locals are live.
+
+struct Box { name: str, tags: [str] }
+
+fn mk(n: int) -> str { return "ab".repeat(n); }
+fn use2(s: str, n: int) -> int { return s.len() + n; }
+fn use3(a: str, b: str, c: str) -> int { return a.len() + b.len() + c.len(); }
+fn mkbox(n: int) -> Box { return Box { name: mk(n), tags: [mk(1), mk(2)] }; }
+fn mkarr(n: int) -> [str] {
+    var out: [str] = [];
+    var i = 0;
+    while i < n { out.push(mk(i + 1)); i += 1; }
+    return out;
+}
+
+// early return with live call-argument temporaries and owned locals
+fn early(c: bool, n: int) -> int {
+    let keep = mk(n);
+    if c { return use2(mk(3), keep.len()); }
+    let other = mkbox(n);
+    if n > 4 { return use3(mk(2), other.name, keep); }
+    return use2(mk(1), other.tags.len());
+}
+
+// multiple return paths + nested scopes + owned container locals
+fn nested(n: int) -> int {
+    let a = mkarr(n);
+    var total = 0;
+    var i = 0;
+    while i < n {
+        let inner = mk(i + 1);
+        let b = mkbox(i);
+        if i == 3 { return total + use2(mk(2), a.len()); }
+        if i % 2 == 0 {
+            let deeper = mk(i);
+            total += use2(deeper, inner.len() + b.tags.len());
+        } else {
+            total += use3(mk(1), inner, b.name);
+        }
+        i += 1;
+    }
+    return total;
+}
+
+// break / continue with temporaries and iterated owned values
+fn loops(n: int) -> int {
+    var t = 0;
+    var i = 0;
+    while i < n {
+        i += 1;
+        let s = mk(i);
+        if i % 3 == 0 { continue; }
+        for x in mkarr(i) {
+            let y = mk(x.len());
+            if y.len() > 6 { break; }
+            if y.len() == 4 { continue; }
+            t += use2(y, x.len());
+        }
+        if i > 8 { break; }
+        t += use2(mk(i), s.len());
+    }
+    loop {
+        t += use2(mk(2), 1);
+        if t > 0 { break; }
+    }
+    return t;
+}
+
+// short-circuit with owned temporaries on both sides, inside a returning fn
+fn sc(n: int) -> int {
+    if mk(n).len() > 2 && use2(mk(2), n) > 3 { return use2(mk(n), 1); }
+    if mk(1).len() > 99 || use2(mk(3), n) > 100 { return 1; }
+    return use3(mk(1), mk(2), mk(3));
+}
+
+// conditional-expression returns and block-valued lets
+fn cond(c: bool, n: int) -> str {
+    let r: str = if c { mk(n) } else { mk(n + 1) };
+    let m: str = match n { 0 => mk(1), 1 => mk(2), _ => { let t = mk(3); t } };
+    if c { return r + m; }
+    return m;
+}
+
+// ensures on every return path
+fn ens(c: bool, n: int) -> str
+    ensures { result.len() > 0 }
+{
+    let keep = mk(n + 1);
+    if c { return keep + mk(2); }
+    if n > 2 { return mk(n); }
+    return keep;
+}
+
+fn ens_int(n: int) -> int
+    ensures { result >= 0 }
+{
+    let s = mk(n);
+    if n > 5 { return use2(mk(2), s.len()); }
+    return use2(s, 0);
+}
+
+fn main() {
+    var k = 0;
+    while k < 60 {
+        assert(early(true, 2) == 10);
+        assert(early(false, 5) == 2 * 2 + 10 + 10);
+        assert(early(false, 1) == 2 + 2);
+        assert(nested(10) == nested(10));
+        assert(nested(2) > 0);
+        assert(loops(12) > 0);
+        assert(sc(2) > 0);
+        assert(sc(1) > 0);
+        assert(cond(true, 2).len() > 0);
+        assert(cond(false, 0).len() == 2);
+        assert(ens(true, 1).len() == 8);
+        assert(ens(false, 3).len() == 6);
+        assert(ens(false, 1).len() == 4);
+        assert(ens_int(7) > 0);
+        assert(ens_int(2) > 0);
+        k += 1;
+    }
+    println("ok");
+}

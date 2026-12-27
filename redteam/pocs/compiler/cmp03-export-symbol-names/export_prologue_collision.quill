@@ -1,0 +1,4 @@
+// CMP-03: exported extern fn name collides with a generated runtime helper
+// in the fixed C prologue (q_add_i), producing invalid C.
+extern fn q_add_i(a: int, b: int) -> int { return 0; }
+fn main() { println(1 + 2); }

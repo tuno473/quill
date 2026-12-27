@@ -1,0 +1,9 @@
+// Generic struct in a field position is rejected with E101 unknown type,
+// although Box[int] works in fn parameters/returns/let annotations.
+struct Box[T] { v: T }
+struct Wrap { b: Box[int] }
+
+fn main() {
+    let w = Wrap { b: Box[int] { v: 1 } };
+    println(w.b.v);
+}

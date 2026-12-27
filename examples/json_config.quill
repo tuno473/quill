@@ -1,0 +1,19 @@
+import json;
+import fs;
+
+fn main() {
+    let raw = "{\"name\":\"quill-app\",\"port\":8080,\"debug\":false,\"tags\":[\"cli\",\"json\"]}";
+    let cfg = json.parse(raw);
+    println("app: ", cfg.get("name").as_str());
+    println("port: ", cfg.get("port").as_int());
+    println("debug: ", cfg.get("debug").as_bool());
+    let tags = cfg.get("tags");
+    var list: [str] = [];
+    for i in 0..tags.len() {
+        list.push(tags.at(i).as_str());
+    }
+    cfg.set("tags", json.str(list.join(",")));
+    cfg.set("version", json.float(0.2));
+    fs.write("config_out.json", json.stringify(cfg) + "\n");
+    println("saved: ", json.parse(fs.read("config_out.json")).get("tags").as_str());
+}

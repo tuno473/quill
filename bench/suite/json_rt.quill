@@ -1,0 +1,14 @@
+import json;
+
+fn main() {
+    let doc = "{\"name\":\"quill\",\"version\":1,\"items\":[1,2,3,4,5],\"meta\":{\"ok\":true,\"tags\":[\"sys\",\"ai\"]}}";
+    var total = 0;
+    var last_len = 0;
+    for i in 0..10000 {
+        let j = json.parse(doc);
+        total += j.get("version").as_int() + j.get("items").len();
+        let enc = json.stringify(j);
+        last_len = enc.len();
+    }
+    println(total, " ", last_len);
+}

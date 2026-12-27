@@ -1,0 +1,10 @@
+{
+  "title": "Problems",
+  "content_dir": "content",
+  "templates_dir": "templates",
+  "static_dir": "static",
+  "output_dir": "dist",
+  "default_template": "page.html",
+  "index_template": "index.html",
+  "jobs": 2
+}

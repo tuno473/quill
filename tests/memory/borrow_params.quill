@@ -1,0 +1,85 @@
+// Memory-safety suite: conservative escape analysis for borrowed parameters.
+// Run with scripts/check_memory.sh (ASan + UBSan + LSan).
+struct P {
+    name: str,
+    n: int,
+}
+
+// Read-only parameter: borrowed by the callee.
+fn plen(p: P) -> int {
+    return p.name.len() + p.n;
+}
+
+fn slen(s: str) -> int {
+    return s.len();
+}
+
+// Escaping parameter: returned by value, must stay owned by the callee.
+fn id(s: str) -> str {
+    return s;
+}
+
+// Tail-expression return also escapes and must keep ownership.
+fn id_tail(s: str) -> str {
+    s
+}
+
+// Default argument of get_or is retained on hit even when borrowed.
+fn default_of(s: str, m: Map[str, str]) -> str {
+    return m.get_or("none", s);
+}
+
+// The callee clears `xs`; the caller must keep `xs[0]` alive while `slen`
+// reads it (the call-site guard for a container-borrowed argument).
+fn clear_then_len(xs: [str], s: str) -> int {
+    xs.clear();
+    return slen(s);
+}
+
+fn checked(s: str) -> int
+    ensures { s.len() == 3 && result == 3 }
+{
+    return s.len();
+}
+
+fn main() {
+    var i = 0;
+    while i < 2000 {
+        // Struct field read through a borrowed parameter.
+        let p = P { name: "ab".repeat(2), n: 1 };
+        assert(plen(p) == 5);
+        assert(p.name == "abab");
+
+        // Identity keeps ownership; caller and result stay valid.
+        let a = "xyz".repeat(2);
+        let b = id(a);
+        assert(a == "xyzxyz" && b == "xyzxyz");
+        let c_tail = id_tail(a);
+        assert(a == "xyzxyz" && c_tail == "xyzxyz");
+
+        // Borrowed argument passed from a temporary or literal.
+        assert(slen("ab".repeat(1)) == 2);
+        assert(slen("hello".repeat(1)) == 5);
+
+        // Borrowed default argument behind get_or (hit and miss).
+        var m: Map[str, str] = Map.new();
+        m.set("k", "val".repeat(2));
+        let dflt = "def".repeat(1);
+        assert(default_of(dflt, m) == "def");
+        assert(dflt == "def");
+        assert(m.get_or("k", dflt) == "valval");
+        assert(dflt == "def");
+
+        // Clearing the container during the call must not dangle `s`.
+        var xs: [str] = ["a".repeat(4), "b".repeat(4)];
+        assert(clear_then_len(xs, xs[0]) == 4);
+        assert(xs.len() == 0);
+
+        // Guarantees observe borrowed parameters safely.
+        let c = "abc".repeat(1);
+        assert(checked(c) == 3);
+        assert(c == "abc");
+        i += 1;
+    }
+    println("ok");
+}

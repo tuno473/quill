@@ -1,0 +1,361 @@
+// quill-test: hir-only
+// Deterministic evaluation-order, place-snapshot, and `?` regression tests
+// (H-1, H-2, H-3, H-4, M-2). Run by `quill test tests/`: the harness
+// auto-generates a main calling each zero-argument `test_*` function; a
+// failure aborts on the failing assertion.
+
+struct Person {
+    name: str,
+    tags: [str],
+}
+
+fn mark(xs: [int], v: int) -> int {
+    xs.push(v);
+    return v;
+}
+
+fn add(a: int, b: int) -> int {
+    return a * 10 + b;
+}
+
+fn add3(a: int, b: int, c: int) -> int {
+    return a * 100 + b * 10 + c;
+}
+
+fn note(xs: [int], v: int) -> int {
+    xs.push(v);
+    return v;
+}
+
+fn get(ok: bool) -> Option[int] {
+    if ok { return Some(1); }
+    return None;
+}
+
+fn combine(a: int, b: int) -> int {
+    return a * 10 + b;
+}
+
+fn combine3(a: int, b: int, c: int) -> int {
+    return a * 100 + b * 10 + c;
+}
+
+fn take(a: str, b: int) -> int {
+    return a.len() + b;
+}
+
+fn first_bool(a: bool, b: int) -> bool {
+    return a;
+}
+
+fn get_arr(log: [int]) -> [int] {
+    log.push(1);
+    return [7, 8];
+}
+
+fn get_map(log: [int]) -> Map[str, int] {
+    log.push(1);
+    var m: Map[str, int] = Map.new();
+    m["k"] = 42;
+    return m;
+}
+
+fn get_str(log: [int]) -> str {
+    log.push(1);
+    return "abc";
+}
+
+fn from_log(log: [int]) -> int {
+    log.push(1);
+    return 0;
+}
+
+fn to_log(log: [int]) -> int {
+    log.push(2);
+    return 2;
+}
+
+fn count_of(log: [int], n: int) -> int {
+    log.push(2);
+    return n;
+}
+
+fn run_combine(xs: [int], ok: bool) -> Option[int] {
+    let x = combine(note(xs, 7), get(ok)?);
+    return Some(x);
+}
+
+fn run_combine3(xs: [int], ok: bool) -> Option[int] {
+    let x = combine3(note(xs, 1), get(ok)?, note(xs, 3));
+    return Some(x);
+}
+
+fn run_binary_try(xs: [int], ok: bool) -> Option[int] {
+    let x = note(xs, 3) + get(ok)?;
+    return Some(x);
+}
+
+fn run_owned_try(ok: bool) -> Option[int] {
+    let x = take("owned".repeat(5), get(ok)?);
+    return Some(x);
+}
+
+fn build_repeat(log: [int], ok: bool) -> Option[[int]] {
+    let xs = [mark(log, 7); get(ok)?];
+    return Some(xs);
+}
+
+fn test_argument_order_exact() {
+    var xs: [int] = [];
+    let r = add(mark(xs, 1), mark(xs, 2));
+    assert(r == 12);
+    assert(xs.len() == 2 && xs[0] == 1 && xs[1] == 2);
+
+    var ys: [int] = [];
+    let r3 = add3(mark(ys, 1), mark(ys, 2), mark(ys, 3));
+    assert(r3 == 123);
+    assert(ys.len() == 3 && ys[0] == 1 && ys[1] == 2 && ys[2] == 3);
+
+    var zs: [int] = [];
+    let rn = add(add(mark(zs, 1), mark(zs, 2)), add(mark(zs, 3), mark(zs, 4)));
+    assert(rn == 154);
+    assert(zs.len() == 4 && zs[0] == 1 && zs[1] == 2 && zs[2] == 3 && zs[3] == 4);
+}
+
+fn test_binary_and_builtin_order_exact() {
+    var bs: [int] = [];
+    let rb = mark(bs, 1) * 10 + mark(bs, 2);
+    assert(rb == 12);
+    assert(bs.len() == 2 && bs[0] == 1 && bs[1] == 2);
+
+    var cs: [int] = [];
+    assert(min(mark(cs, 3), mark(cs, 1)) == 1);
+    assert(cs.len() == 2 && cs[0] == 3 && cs[1] == 1);
+
+    var ds: [int] = [];
+    assert(max(mark(ds, 3), mark(ds, 4)) == 4);
+    assert(ds.len() == 2 && ds[0] == 3 && ds[1] == 4);
+}
+
+fn test_short_circuit_skips_rhs() {
+    var fs: [int] = [];
+    assert(!(mark(fs, 0) > 5 && mark(fs, 99) > 0));
+    assert(fs.len() == 1 && fs[0] == 0);
+    assert(mark(fs, 6) > 5 || mark(fs, 99) > 0);
+    assert(fs.len() == 2 && fs[0] == 0 && fs[1] == 6);
+}
+
+fn test_try_failure_in_arguments_exact() {
+    var xs: [int] = [];
+    let r = run_combine(xs, false);
+    assert(r.is_none());
+    assert(xs.len() == 1 && xs[0] == 7);
+    assert(run_combine(xs, true).unwrap() == 71);
+    assert(xs.len() == 2 && xs[0] == 7 && xs[1] == 7);
+
+    var a3: [int] = [];
+    let q = run_combine3(a3, false);
+    assert(q.is_none());
+    assert(a3.len() == 1 && a3[0] == 1);
+    assert(run_combine3(a3, true).unwrap() == 113);
+
+    var bs: [int] = [];
+    assert(run_binary_try(bs, false).is_none());
+    assert(bs.len() == 1 && bs[0] == 3);
+
+    var i = 0;
+    while i < 50 {
+        assert(run_owned_try(false).is_none());
+        i += 1;
+    }
+}
+
+fn test_array_repeat_single_evaluation() {
+    var log: [int] = [];
+    let xs = [mark(log, 1); 3];
+    assert(log.len() == 1 && log[0] == 1);
+    assert(xs.len() == 3);
+    assert(xs[0] == 1 && xs[1] == 1 && xs[2] == 1);
+
+    var log2: [int] = [];
+    let ys = [mark(log2, 5); count_of(log2, 2)];
+    assert(log2.len() == 2 && log2[0] == 5 && log2[1] == 2);
+    assert(ys.len() == 2 && ys[0] == 5 && ys[1] == 5);
+
+    var log3: [int] = [];
+    assert(build_repeat(log3, false).is_none());
+    assert(log3.len() == 1 && log3[0] == 7);
+}
+
+fn test_map_method_key_capture_exact() {
+    // set: key captured before the value argument rebinds the key local.
+    var k = "key".repeat(3);
+    var m: Map[str, str] = Map.new();
+    m.set(k, { k = "other".repeat(3); "x".repeat(2) });
+    assert(m.len() == 1);
+    assert(m.has("keykeykey") && !m.has("otherotherother"));
+    assert(m["keykeykey"] == "xx");
+
+    // set: receiver captured when the value clears the map and rebinds k.
+    var kc = "key".repeat(3);
+    var mc: Map[str, str] = Map.new();
+    mc.set(kc, "old".repeat(2));
+    mc.set(kc, { mc.clear(); kc = "other".repeat(3); "y".repeat(2) });
+    assert(mc.len() == 1);
+    assert(mc.has("keykeykey") && mc["keykeykey"] == "yy");
+
+    // get_or: hit still finds the old key when the default rebinds k.
+    var kg = "key".repeat(3);
+    var mg: Map[str, str] = Map.new();
+    mg.set(kg, "val".repeat(3));
+    assert(mg.get_or(kg, { kg = "other".repeat(3); "def".repeat(2) }) == "valvalval");
+    var kg2 = "key".repeat(3);
+    assert(mg.get_or(kg2, { "def".repeat(2) }) == "valvalval");
+
+    // get_or miss returns the default and adds nothing.
+    var km = "key".repeat(3);
+    var mm: Map[str, str] = Map.new();
+    assert(mm.get_or(km, { km = "other".repeat(3); "def".repeat(2) }) == "defdef");
+    assert(mm.len() == 0);
+
+    // has/remove ordered before a later argument rebinds the key local.
+    var kh = "key".repeat(3);
+    var mh: Map[str, str] = Map.new();
+    mh.set(kh, "val".repeat(2));
+    assert(first_bool(mh.has(kh), { kh = "other".repeat(3); 0 }));
+    assert(mh.has("keykeykey"));
+    var kh2 = "key".repeat(3);
+    assert(first_bool(mh.remove(kh2), { kh2 = "other".repeat(3); 0 }));
+    assert(mh.len() == 0);
+}
+
+fn test_eager_defaults_exact() {
+    var log: [int] = [];
+    let o: Option[int] = Some(9);
+    assert(o.unwrap_or({ log.push(1); 3 }) == 9);
+    assert(log.len() == 1 && log[0] == 1);
+    let r = o.ok_or({ log.push(2); "e".repeat(2) });
+    assert(r.unwrap() == 9);
+    assert(log.len() == 2 && log[1] == 2);
+
+    var m: Map[str, int] = Map.new();
+    m["k"] = 5;
+    assert(m.get_or("k", { log.push(3); 7 }) == 5);
+    assert(log.len() == 3 && log[2] == 3);
+}
+
+fn test_index_read_order_exact() {
+    var la: [int] = [];
+    assert(get_arr(la)[mark(la, 0)] == 7);
+    assert(la.len() == 2 && la[0] == 1 && la[1] == 0);
+
+    var lm: [int] = [];
+    assert(get_map(lm)[{ lm.push(2); "k" }] == 42);
+    assert(lm.len() == 2 && lm[0] == 1 && lm[1] == 2);
+
+    var ls: [int] = [];
+    assert(get_str(ls)[mark(ls, 1)] == "b");
+    assert(ls.len() == 2 && ls[0] == 1 && ls[1] == 1);
+}
+
+fn test_index_read_base_snapshot_exact() {
+    // The base is snapshotted before the index runs; reassigning the base
+    // local inside the index still reads the OLD container.
+    var mr: Map[str, int] = Map.new();
+    mr["a"] = 1;
+    assert(mr[{ mr = Map.new(); "a" }] == 1);
+    assert(mr.len() == 0);
+
+    var ar: [int] = [5];
+    assert(ar[{ ar = [9]; 0 }] == 5);
+    assert(ar.len() == 1 && ar[0] == 9);
+
+    var sr = "abc".repeat(2);
+    assert(sr[{ sr = "zzz".repeat(2); 1 }] == "b");
+    assert(sr == "zzzzzz");
+
+    // Index block rebinds the key local and yields the key to look up.
+    var kr = "k".repeat(2);
+    var mk: Map[str, int] = Map.new();
+    mk[kr] = 7;
+    assert(mk[{ kr = "other".repeat(2); "kk" }] == 7);
+}
+
+fn test_nested_reads_exact() {
+    var nested: [[int]] = [[1, 2], [3, 4]];
+    assert(nested[1][0] == 3);
+    assert(nested[0][1] == 2);
+
+    var mm: Map[str, Map[str, int]] = Map.new();
+    var inner: Map[str, int] = Map.new();
+    inner["b"] = 9;
+    mm["a"] = inner;
+    assert(mm["a"]["b"] == 9);
+    var k1 = "a".repeat(1);
+    let k2 = "b".repeat(1);
+    assert(mm[k1][k2] == 9);
+    assert(mm[{ k1 = "z".repeat(1); "a" }][k2] == 9);
+}
+
+fn test_for_range_order_exact() {
+    var log: [int] = [];
+    var total = 0;
+    for i in from_log(log)..to_log(log) {
+        total += i;
+    }
+    assert(log.len() == 2 && log[0] == 1 && log[1] == 2);
+    assert(total == 1);
+}
+
+fn test_place_base_reassignment_exact() {
+    // Array index: write to the captured old container; new base untouched.
+    var a: [str] = ["old".repeat(2)];
+    a[0] = { a = ["new".repeat(2)]; "rhs".repeat(2) };
+    assert(a.len() == 1 && a[0] == "newnew");
+
+    // Compound index reads the old value before the RHS reassigns the base.
+    var b: [str] = ["a".repeat(2)];
+    b[0] += { b = ["q".repeat(2)]; "r".repeat(2) };
+    assert(b.len() == 1 && b[0] == "qq");
+
+    // Map: new base does not receive the write.
+    var m: Map[str, str] = Map.new();
+    m["k"] = "v".repeat(2);
+    m["k"] = { m = Map.new(); "rhs".repeat(2) };
+    assert(m.len() == 0 && !m.has("k"));
+
+    var m2: Map[str, str] = Map.new();
+    m2["k"] = "v".repeat(2);
+    m2["k"] += { m2 = Map.new(); "r".repeat(2) };
+    assert(m2.len() == 0);
+
+    // Local compound reads old before RHS reassigns the local.
+    var x = 10;
+    x += { x = 5; 3 };
+    assert(x == 13);
+    var s = "a".repeat(2);
+    s += { s = "q".repeat(2); "r".repeat(2) };
+    assert(s == "aarr");
+
+    // Field simple assignment targets the current struct after the RHS.
+    var p = Person { name: "a".repeat(2), tags: ["t"] };
+    p.name = { p = Person { name: "q".repeat(2), tags: ["u"] }; "z".repeat(2) };
+    assert(p.name == "zz");
+
+    // Field compound captures the old field value before the RHS reassigns
+    // the root local and writes the result into the current struct.
+    var q = Person { name: "a".repeat(2), tags: ["t"] };
+    q.name += { q = Person { name: "q".repeat(2), tags: ["u"] }; "r".repeat(2) };
+    assert(q.name == "aarr");
+
+    // Field compound where the RHS mutates the same field.
+    var f = Person { name: "a".repeat(2), tags: ["t"] };
+    f.name += { f.name = "x".repeat(2); "y".repeat(2) };
+    assert(f.name == "aayy");
+
+    // Map key captured before RHS rebinds it; write lands under old key.
+    var k = "key".repeat(3);
+    var mk: Map[str, str] = Map.new();
+    mk[k] = { k = "other".repeat(3); "x".repeat(2) };
+    assert(mk.len() == 1 && mk.has("keykeykey") && !mk.has("otherotherother"));
+}

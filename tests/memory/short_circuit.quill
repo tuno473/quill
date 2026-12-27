@@ -1,0 +1,30 @@
+// Memory-safety regression test for BUG-01:
+// Short-circuit && / || must not flush outer call-argument temporaries.
+
+fn use_both(s: str, b: bool) -> int {
+    if b { return s.len(); }
+    return 0;
+}
+
+fn use_two(a: str, b: bool, c: str) -> int {
+    if b { return a.len() + c.len(); }
+    return a.len();
+}
+
+fn main() {
+    var i = 0;
+    while i < 200 {
+        assert(use_both("hello".repeat(3), true && "world".repeat(2).len() > 0) == 15);
+        assert(use_both("hello".repeat(3), false && "world".repeat(2).len() > 0) == 0);
+        assert(use_both("hello".repeat(3), false || "world".repeat(2).len() > 0) == 15);
+        assert(use_both("hello".repeat(3), true || "world".repeat(2).len() > 0) == 15);
+        let n = use_two(
+            "abc".repeat(4),
+            ("x".repeat(3).len() == 3) && ("y".repeat(4).len() == 4 || "z".repeat(2).len() == 99),
+            "def".repeat(5),
+        );
+        assert(n == 27);
+        i += 1;
+    }
+    println("ok");
+}

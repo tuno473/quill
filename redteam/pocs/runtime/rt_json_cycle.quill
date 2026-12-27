@@ -1,0 +1,12 @@
+import json;
+
+fn main() {
+    let a = json.array();
+    let b = json.array();
+    a.push(b);
+    let b2 = a.at(0);
+    b2.push(a);
+    println("cycle-built");
+    let s = b2.stringify();
+    println(s);
+}

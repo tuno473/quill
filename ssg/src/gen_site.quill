@@ -1,0 +1,267 @@
+import os;
+import fs;
+import util;
+
+// Deterministic demo / benchmark site generator for quill-ssg.
+// Usage: gen_site <out_dir> [count] [--seed N] [--problems] [--force] [--title "Name"]
+
+fn usage_text() -> str {
+    return "gen_site - generate a demo site for quill-ssg\n\nUSAGE:\n  gen_site <out_dir> [count] [options]\n\nOPTIONS:\n  --seed N         deterministic content seed (default 7)\n  --problems       add malformed entries and templates (build exits 1)\n  --force          remove out_dir if it already exists\n  --title NAME     site title (default 'Quill Demo')\n  -h, --help       show help\n";
+}
+
+fn die(msg: str, code: int) {
+    eprint("gen_site: " + msg + "\n");
+    exit(code);
+}
+
+fn pad_n(n: int, width: int) -> str {
+    var s = n.to_str();
+    while s.len() < width { s = "0" + s; }
+    return s;
+}
+
+fn norm_seed(raw: int) -> int {
+    var x = raw;
+    if x < 0 { x = 0 - x; }
+    return x % 1000003;
+}
+
+// Small deterministic hash: enough variety, no global state needed.
+fn rnd(i: int, salt: int, seed: int, n: int) -> int {
+    let x = (i + 1) * 7919 + (salt + 1) * 104729 + seed * 15485863;
+    return x % n;
+}
+
+fn parse_int_arg(raw: str) -> int {
+    let s = raw.trim();
+    if s.len() == 0 || s.len() > 9 { return -1; }
+    var ok = true;
+    for ch in s.chars() {
+        if ch < "0" || ch > "9" { ok = false; }
+    }
+    if !ok { return -1; }
+    return s.to_int();
+}
+
+fn pick_str(xs: [str], k: int) -> str {
+    if xs.len() == 0 { return ""; }
+    return xs[k % xs.len()];
+}
+
+fn save(path: str, data: str) {
+    let r = util.write_text(path, data);
+    if r.is_err() {
+        die("cannot write '" + path + "': " + r.unwrap_err(), 1);
+    }
+}
+
+fn topics() -> [str] {
+    return ["incremental builds", "template partials", "markdown rendering", "deterministic output", "worker threads", "cache invalidation", "static assets", "pretty urls", "frontmatter parsing", "diagnostic codes", "unicode text", "clean cli design", "safe output paths", "reproducible builds", "content sections"];
+}
+
+fn adjs() -> [str] {
+    return ["Practical", "Focused", "Compact", "Reliable", "Fast", "Clear", "Modular", "Robust", "Simple", "Honest"];
+}
+
+fn tags_line(i: int, salt: int, seed: int) -> str {
+    let tags = ["quill", "ssg", "static", "markdown", "templates", "performance", "unicode", "cli", "caching", "html"];
+    let a = pick_str(tags, rnd(i, 20 + salt, seed, tags.len()));
+    var b = pick_str(tags, rnd(i, 21 + salt, seed, tags.len()));
+    if b == a { b = pick_str(tags, (rnd(i, 22 + salt, seed, tags.len()) + 1) % tags.len()); }
+    if rnd(i, 23 + salt, seed, 3) == 0 {
+        let c = pick_str(tags, rnd(i, 24 + salt, seed, tags.len()));
+        return "[" + a + ", " + b + ", " + c + "]";
+    }
+    return "[" + a + ", " + b + "]";
+}
+
+fn make_date(i: int, salt: int, seed: int) -> str {
+    let year = 2024 + rnd(i, 10 + salt, seed, 3);
+    let month = 1 + rnd(i, 11 + salt, seed, 12);
+    let day = 1 + rnd(i, 12 + salt, seed, 28);
+    return year.to_str() + "-" + pad_n(month, 2) + "-" + pad_n(day, 2);
+}
+
+fn make_title(i: int, salt: int, seed: int, prefix: str) -> str {
+    let t = pick_str(topics(), rnd(i, 1 + salt, seed, 1000));
+    let a = pick_str(adjs(), rnd(i, 2 + salt, seed, 1000));
+    if prefix.len() > 0 {
+        return prefix + " " + (i + 1).to_str() + " - " + a + " " + t;
+    }
+    return a + " " + t + " " + (i + 1).to_str();
+}
+
+fn make_body(kind: str, i: int, salt: int, seed: int) -> str {
+    var out = "";
+    let topic = pick_str(topics(), rnd(i, 3 + salt, seed, 1000));
+    let adj = pick_str(adjs(), rnd(i, 4 + salt, seed, 1000));
+    out += "This " + kind + " covers **" + topic + "** from a " + adj.lower() + " angle. ";
+    out += "It links to the [guides](/guides/) and the [blog](/blog/), and mentions café, ñandú and 日本語.\n\n";
+    let style = rnd(i, 5 + salt, seed, 6);
+    if style == 0 {
+        out += "| Feature | Value |\n|:--|--:|\n| Pages | " + (i + 1).to_str() + " |\n| Workers | " + (1 + rnd(i, 6 + salt, seed, 4)).to_str() + " |\n| Mode | incremental |\n\n";
+    } else if style == 1 {
+        out += "- deterministic output\n- incremental caching\n- parallel rendering\n- readable diagnostics\n\n";
+    } else if style == 2 {
+        out += "1. Write Markdown\n2. Render templates\n3. Publish static HTML\n\n";
+    } else if style == 3 {
+        out += "> Static sites are fast, portable and easy to audit. Every page is a plain HTML file.\n\n";
+    } else if style == 4 {
+        out += "A paragraph with **strong text**, *emphasis*, ~~deleted text~~ and inline code `cache.json` for good measure.\n\n";
+    } else {
+        out += "Short notes are useful: keep pages small, link related pages and let the generator handle navigation.\n\n";
+    }
+    if rnd(i, 7 + salt, seed, 3) == 0 {
+        out += "```quill\nfn greet(name: str) -> str {\n    return \"Hello, \" + name;\n}\n```\n\n";
+    }
+    if rnd(i, 8 + salt, seed, 5) == 0 {
+        out += "---\n\n";
+    }
+    if rnd(i, 9 + salt, seed, 4) == 0 {
+        out += "See also [about this site](/about/) and [the home page](/) for more.\n";
+    }
+    return out;
+}
+
+fn make_doc(kind: str, i: int, salt: int, seed: int, template: str) -> str {
+    var fm = "---\n";
+    fm += "title: " + make_title(i, salt, seed, kind) + "\n";
+    fm += "date: " + make_date(i, salt, seed) + "\n";
+    fm += "description: A generated " + kind.to_lower() + " about " + pick_str(topics(), rnd(i, 30 + salt, seed, 1000)) + ".\n";
+    fm += "tags: " + tags_line(i, salt, seed) + "\n";
+    if rnd(i, 31 + salt, seed, 3) == 0 {
+        fm += "order: " + (i + 1).to_str() + "\n";
+    }
+    if template.len() > 0 {
+        fm += "template: " + template + "\n";
+    }
+    fm += "---\n";
+    return fm + make_body(kind, i, salt, seed);
+}
+
+fn write_core(root: str, title: str, count: int, seed: int, problems: bool) {
+    let head = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{{ page.title }} - {{ site.title }}</title>\n<meta name=\"description\" content=\"{{ page.description }}\">\n<link rel=\"stylesheet\" href=\"/style.css\">\n</head>\n<body>\n";
+    let nav = "<header class=\"site-header\">\n  <a class=\"brand\" href=\"/\">{{ site.title }}</a>\n  <nav>{{#each nav}}<a href=\"{{ url }}\">{{ title }}</a>{{/each}}</nav>\n</header>\n<main>\n";
+    let footer = "</main>\n<footer>\n  <p>{{ site.title }} &middot; {{ site.params.author }} &middot; generated by quill-ssg</p>\n</footer>\n</body>\n</html>\n";
+    let page_tpl = "{{> partials/head.html}}{{> partials/nav.html}}<article>\n  <h1>{{ page.title }}</h1>\n  {{#if page.date}}<p class=\"meta\"><time>{{ page.date }}</time></p>{{/if}}\n  {{{ content }}}\n  {{#if page.tags}}<ul class=\"tags\">{{#each page.tags}}<li>{{ this }}</li>{{/each}}</ul>{{/if}}\n</article>\n{{> partials/footer.html}}";
+    let ref_tpl = "{{> partials/head.html}}{{> partials/nav.html}}<article>\n  <p class=\"badge\">{{ section.title }} &middot; reference</p>\n  <h1>{{ page.title }}</h1>\n  {{#if page.date}}<p class=\"meta\"><time>{{ page.date }}</time></p>{{/if}}\n  {{{ content }}}\n  {{#if page.tags}}<ul class=\"tags\">{{#each page.tags}}<li>{{ this }}</li>{{/each}}</ul>{{/if}}\n</article>\n{{> partials/footer.html}}";
+    let index_tpl = "{{> partials/head.html}}{{> partials/nav.html}}<section class=\"hero\">\n  <h1>{{ page.title }}</h1>\n  {{#if page.description}}<p class=\"lead\">{{ page.description }}</p>{{/if}}\n  {{{ content }}}\n</section>\n<ul class=\"pages\">\n{{#each pages}}<li><a href=\"{{ url }}\">{{ title }}</a> <small>{{ date }}</small><p>{{ excerpt }}</p></li>\n{{else}}<li>No pages yet.</li>{{/each}}\n</ul>\n{{> partials/footer.html}}";
+    let css = "body { font-family: Georgia, serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; line-height: 1.55; color: #1f2328; background: #fdfdfb; }\n.site-header { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; border-bottom: 1px solid #d0d7de; margin-bottom: 2rem; padding-bottom: .6rem; flex-wrap: wrap; }\n.brand { font-weight: bold; text-decoration: none; color: #1f2328; }\nnav a { margin-left: .9rem; text-decoration: none; color: #0b5cad; }\n.hero .lead { font-size: 1.1rem; color: #444; }\nh1 { line-height: 1.2; }\ncode { background: #f0f0ee; padding: 0 .2rem; border-radius: 3px; }\npre { background: #f4f4f1; padding: 1rem; overflow-x: auto; border-radius: 4px; }\npre code { background: none; padding: 0; }\ntable { border-collapse: collapse; margin: 1rem 0; }\nth, td { border: 1px solid #ccc; padding: .3rem .6rem; }\nblockquote { border-left: 3px solid #c8c8c2; margin-left: 0; padding-left: 1rem; color: #444; }\n.tags { list-style: none; padding: 0; display: flex; gap: .5rem; flex-wrap: wrap; }\n.tags li { background: #eef2f7; color: #26415e; padding: .1rem .5rem; border-radius: 999px; font-size: .85rem; }\n.badge { text-transform: uppercase; letter-spacing: .06em; font-size: .75rem; color: #7a4b00; }\n.pages li { margin-bottom: .8rem; }\nfooter { margin-top: 3rem; border-top: 1px solid #d0d7de; padding-top: 1rem; color: #666; }\n";
+    let site_json = "{\n  \"title\": \"" + title + "\",\n  \"description\": \"A generated demo site for quill-ssg\",\n  \"base_url\": \"/\",\n  \"content_dir\": \"content\",\n  \"templates_dir\": \"templates\",\n  \"static_dir\": \"static\",\n  \"output_dir\": \"dist\",\n  \"default_template\": \"page.html\",\n  \"index_template\": \"index.html\",\n  \"pretty_urls\": true,\n  \"incremental\": true,\n  \"jobs\": 2,\n  \"nav\": [],\n  \"params\": {\n    \"author\": \"Quill Team\"\n  },\n  \"section_titles\": {\n    \"blog\": \"Blog\",\n    \"guides\": \"Guides\",\n    \"notes\": \"Notes\",\n    \"reference\": \"Reference\"\n  }\n}\n";
+    save(root + "/site.json", site_json);
+    save(root + "/templates/partials/head.html", head);
+    save(root + "/templates/partials/nav.html", nav);
+    save(root + "/templates/partials/footer.html", footer);
+    save(root + "/templates/page.html", page_tpl);
+    save(root + "/templates/reference.html", ref_tpl);
+    save(root + "/templates/index.html", index_tpl);
+    save(root + "/static/style.css", css);
+
+    save(root + "/content/index.md", "---\ntitle: " + title + "\ndescription: A generated demo site for quill-ssg.\n---\nA multi-section site generated by **gen_site**, written entirely in Quill. It has blog posts, guides, notes and reference pages, with explicit and automatic section indexes.\n");
+    save(root + "/content/about.md", "---\ntitle: About\ndate: 2026-01-01\ntags: [quill, ssg]\ndescription: About this generated demo.\n---\nThis site exists to exercise **quill-ssg** at scale: Markdown rendering, template partials, section indexes, incremental builds and parallel workers.\n\n- Generated deterministically\n- Clean output for benchmarks\n- Optional problem entries with `--problems`\n");
+    save(root + "/content/blog/index.md", "---\ntitle: Blog\ndescription: Posts about building static sites with Quill.\n---\nNotes on static site generation, caching and the Quill language.\n");
+    save(root + "/content/guides/index.md", "---\ntitle: Guides\ndescription: Step by step guides for quill-ssg.\n---\nPractical guides for writing content, templates and configuration.\n");
+
+    let n = if count < 0 { 0 } else { count };
+    let n_blog = n * 2 / 5;
+    let n_guides = n * 3 / 10;
+    let n_ref = n / 5;
+    let n_notes = n - n_blog - n_guides - n_ref;
+    var i = 0;
+    while i < n_blog {
+        save(root + "/content/blog/post-" + pad_n(i + 1, 4) + ".md", make_doc("Post", i, 0, seed, ""));
+        i += 1;
+    }
+    i = 0;
+    while i < n_guides {
+        save(root + "/content/guides/guide-" + pad_n(i + 1, 4) + ".md", make_doc("Guide", i, 1, seed, ""));
+        i += 1;
+    }
+    i = 0;
+    while i < n_ref {
+        save(root + "/content/reference/ref-" + pad_n(i + 1, 4) + ".md", make_doc("Reference", i, 2, seed, "reference.html"));
+        i += 1;
+    }
+    i = 0;
+    while i < n_notes {
+        save(root + "/content/notes/note-" + pad_n(i + 1, 4) + ".md", make_doc("Note", i, 3, seed, ""));
+        i += 1;
+    }
+    // One hidden draft exercises draft skipping in every generated site.
+    save(root + "/content/notes/work-in-progress.md", "---\ntitle: Work in progress\ndate: 2026-12-01\ndraft: true\ntags: [quill]\n---\nThis draft is skipped unless `--drafts` is passed.\n");
+
+    if problems {
+        save(root + "/templates/broken.html", "<!doctype html><html><body>{{#if page.title}}<p>unclosed block</body></html>\n");
+        save(root + "/content/broken-frontmatter.md", "---\ntitle: Broken frontmatter\n# no closing delimiter\n");
+        save(root + "/content/bad-slug.md", "---\ntitle: Bad slug\nslug: \"bad slug\"\n---\nBad slug.\n");
+        save(root + "/content/bad-draft.md", "---\ntitle: Bad draft\ndraft: maybe\n---\nBad draft.\n");
+        save(root + "/content/dup-a.md", "---\ntitle: Dup A\nslug: duplicate-slug\n---\nFirst duplicate.\n");
+        save(root + "/content/dup-b.md", "---\ntitle: Dup B\nslug: duplicate-slug\n---\nSecond duplicate.\n");
+        save(root + "/content/missing-template.md", "---\ntitle: Missing template\ntemplate: does-not-exist.html\n---\nMissing template.\n");
+        save(root + "/content/broken-template.md", "---\ntitle: Broken template\ntemplate: broken.html\n---\nBroken template.\n");
+        save(root + "/content/unclosed-fence.md", "---\ntitle: Unclosed fence\n---\nText before code.\n\n```quill\nfn main() {\n");
+    }
+}
+
+fn main() {
+    let args = os.args();
+    var out_dir = "";
+    var count = 24;
+    var count_set = false;
+    var seed = 7;
+    var problems = false;
+    var force = false;
+    var title = "Quill Demo";
+    var i = 1;
+    while i < args.len() {
+        let a = args[i];
+        if a == "-h" || a == "--help" {
+            println(usage_text());
+            exit(0);
+        } else if a == "--seed" {
+            i += 1;
+            if i >= args.len() { die("--seed requires a number", 2); }
+            let v = parse_int_arg(args[i]);
+            if v < 0 { die("--seed must be a non-negative integer", 2); }
+            seed = v;
+        } else if a == "--problems" {
+            problems = true;
+        } else if a == "--force" {
+            force = true;
+        } else if a == "--title" {
+            i += 1;
+            if i >= args.len() { die("--title requires a value", 2); }
+            title = args[i];
+        } else if a.starts_with("-") {
+            die("unknown option '" + a + "' (try --help)", 2);
+        } else if out_dir.len() == 0 {
+            out_dir = a;
+        } else if !count_set {
+            let v = parse_int_arg(a);
+            if v < 0 { die("count must be a non-negative integer", 2); }
+            count = v;
+            count_set = true;
+        } else {
+            die("unexpected argument '" + a + "'", 2);
+        }
+        i += 1;
+    }
+    if out_dir.len() == 0 {
+        eprint(usage_text());
+        exit(2);
+    }
+    if title.contains("\"") || title.contains("\\") {
+        die("title must not contain quotes or backslashes", 2);
+    }
+    if fs.exists(out_dir) {
+        if !force { die("output directory already exists: '" + out_dir + "' (use --force)", 2); }
+        if !util.remove_tree(out_dir) { die("cannot remove existing directory '" + out_dir + "'", 1); }
+    }
+    let s = norm_seed(seed);
+    write_core(out_dir, title, count, s, problems);
+    let n_blog = count * 2 / 5;
+    let n_guides = count * 3 / 10;
+    let n_ref = count / 5;
+    let n_notes = count - n_blog - n_guides - n_ref;
+    println("generated site at " + out_dir + ": " + count.to_str() + " docs (" + n_blog.to_str() + " blog, " + n_guides.to_str() + " guides, " + n_ref.to_str() + " reference, " + n_notes.to_str() + " notes), 1 draft, seed=" + s.to_str() + (if problems { ", problems=on" } else { ", problems=off" }));
+}

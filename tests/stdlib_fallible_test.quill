@@ -1,0 +1,120 @@
+// quill-test: hir-only
+// Fallible stdlib producers: fs.try_read and json.try_parse must report
+// failures through Result without aborting the process, releasing partials.
+
+import json;
+import fs;
+
+fn read_chain(path: str) -> Result[str, str] {
+    let data = fs.try_read(path)?;
+    return Ok("got:" + data);
+}
+
+fn read_or_default(path: str, dflt: str) -> str {
+    let r = fs.try_read(path);
+    if r.is_ok() { return r.unwrap(); }
+    return dflt;
+}
+
+fn parse_count(s: str) -> Result[int, str] {
+    let j = json.try_parse(s)?;
+    return Ok(j.len());
+}
+
+fn test_fs_try_read() {
+    let path = "quill_fallible_test.tmp";
+    assert(fs.write(path, "hello\nworld\n"));
+    let r = fs.try_read(path);
+    assert(r.is_ok());
+    assert(r.unwrap() == "hello\nworld\n");
+    let r2 = fs.try_read(path);
+    assert(r2.is_ok());
+    assert(r2.unwrap().len() == 12);
+    assert(fs.remove(path));
+
+    let missing = fs.try_read("/definitely/not/here/quill");
+    assert(missing.is_err());
+    let msg = missing.unwrap_err();
+    assert(msg.len() > 0);
+
+    // A directory opens with fopen but fails on read: error, not empty success.
+    let dir = fs.try_read("/");
+    assert(dir.is_err());
+    assert(dir.unwrap_err().len() > 0);
+
+    // `?` propagation and default handling.
+    assert(read_chain("/definitely/not/here/quill").is_err());
+    assert(fs.write(path, "ok"));
+    assert(read_chain(path).unwrap() == "got:ok");
+    assert(read_or_default(path, "fallback") == "ok");
+    assert(fs.remove(path));
+    assert(read_or_default("/definitely/not/here/quill", "fallback") == "fallback");
+}
+
+fn test_json_try_parse() {
+    let ok = json.try_parse("{\"a\": [1, true, null, \"ñ\"], \"b\": -2.5e2}");
+    assert(ok.is_ok());
+    let j = ok.unwrap();
+    assert(j.kind() == "object");
+    assert(j.get("a").at(3).as_str() == "ñ");
+    assert(j.get("b").as_int() == -250);
+    assert(json.try_parse("null").unwrap().is_null());
+    assert(json.try_parse(" \"x\\u00f1\" ").unwrap().as_str() == "xñ");
+    assert(json.try_parse("[1,2,3]").unwrap().len() == 3);
+
+    let bads: [str] = [
+        "",
+        "   ",
+        "{",
+        "[1,]",
+        "{\"a\":1,}",
+        "01",
+        "+1",
+        "1.",
+        "1e",
+        "1e999",
+        "-",
+        "\"unterminated",
+        "\"bad\\q\"",
+        "true false",
+        "123abc",
+        "9223372036854775808",
+        "-9223372036854775809",
+        "NaN",
+        "[1,2,",
+        "{\"a\": [1, 2}",
+    ];
+    for s in bads {
+        let r = json.try_parse(s);
+        assert(r.is_err());
+        let e = r.unwrap_err();
+        assert(e.contains("invalid JSON at offset"));
+    }
+
+    // Deep nesting is rejected cleanly instead of overflowing the stack.
+    let deep = "[".repeat(500) + "]".repeat(500);
+    let dr = json.try_parse(deep);
+    assert(dr.is_err());
+    assert(dr.unwrap_err().contains("nesting too deep"));
+
+    // `?` propagation.
+    assert(parse_count("[1,2,3]").unwrap() == 3);
+    let bad = parse_count("[1,");
+    assert(bad.is_err());
+    assert(bad.unwrap_err().contains("invalid JSON at offset"));
+
+    // Repeated failures must not keep growing memory (pool reuse + release).
+    var i = 0;
+    while i < 200 {
+        let r = json.try_parse("{\"a\":[1,2,{\"b\":");
+        assert(r.is_err());
+        i += 1;
+    }
+}
+
+fn test_eprint_variadic() {
+    eprint();
+    eprint("eprint-one");
+    eprint("eprint", "-", 42, "-", true, "-", 1.5);
+    assert(true);
+}

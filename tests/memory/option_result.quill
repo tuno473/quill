@@ -1,0 +1,220 @@
+// quill-test: hir-only
+// Phase 10B M5 memory/RC coverage for Option[T] and Result[T, E] under
+// ASan + UBSan + LSan (scripts/check_memory.sh).
+
+fn mk_opt(s: str) -> Option[str] {
+    if s.len() == 0 { return None; }
+    return Some(s + "?");
+}
+
+fn mk_res(n: int) -> Result[str, str] {
+    if n < 0 { return Err("neg" + "ative"); }
+    return Ok("v" + n.to_str());
+}
+
+fn map_ops() {
+    var m: Map[Option[str], Result[int, str]] = Map.new();
+    m[None] = Ok(0);
+    m[Some("a")] = Ok(1);
+    m[Some("b")] = Err("bad");
+    assert(m.has(None));
+    assert(m.has(Some("a")));
+    let r = m[Some("b")];
+    assert(r.is_err());
+    assert(r.unwrap_err() == "bad");
+    m[Some("a")] = Err("changed".upper());
+    assert(m[Some("a")].unwrap_err() == "CHANGED");
+    m[Some("owned".upper())] = Err("value".upper());
+    assert(m[Some("OWNED")].unwrap_err() == "VALUE");
+    let keys = m.keys();
+    assert(keys.len() == 4);
+    m = Map.new();
+    assert(m.len() == 0);
+}
+
+fn nested_ops() {
+    let a: Option[Option[str]] = Some(Some("deep".upper()));
+    let b: Option[Option[str]] = Some(None);
+    let c: Option[Option[str]] = None;
+    assert(a.unwrap().unwrap() == "DEEP");
+    assert(b.unwrap().is_none());
+    assert(c.is_none());
+
+    var arr: [Option[str]] = [Some("one".upper()), None, Some("three".upper())];
+    var i = 0;
+    var total = 0;
+    while i < arr.len() {
+        let v = arr[i].unwrap_or("default".upper());
+        total += v.len();
+        i += 1;
+    }
+    assert(total > 0);
+    arr[1] = Some("two");
+    assert(arr[1].unwrap() == "two");
+    arr = [];
+    assert(arr.len() == 0);
+}
+
+fn rc_moves() {
+    // Owned temporary receivers.
+    assert(mk_opt("ab").unwrap() == "ab?");
+    assert(mk_opt("").unwrap_or("fallback".upper()) == "FALLBACK");
+    assert(mk_res(1).unwrap() == "v1");
+    assert(mk_res(-1).unwrap_err() == "negative");
+    assert(mk_res(2).ok().unwrap() == "v2");
+    assert(mk_res(-2).err().unwrap() == "negative");
+
+    // Borrowed receivers retain payloads without double free.
+    let owned = mk_opt("xy");
+    assert(owned.unwrap() == "xy?");
+    assert(owned.unwrap_or("d") == "xy?");
+    assert(owned.expect("msg") == "xy?");
+    let mapped = owned.ok_or("missing".upper());
+    assert(mapped.unwrap() == "xy?");
+    assert(owned.unwrap() == "xy?");
+
+    // Pattern bindings on a borrowed scrutinee.
+    match owned {
+        Some(v) => { assert(v == "xy?"); }
+        None => { assert(false); }
+    }
+    assert(owned.unwrap() == "xy?");
+
+    let result = mk_res(5);
+    match result {
+        Ok(v) => { assert(v == "v5"); }
+        Err(_) => { assert(false); }
+    }
+    assert(result.ok().unwrap() == "v5");
+    assert(result.unwrap() == "v5");
+}
+
+fn unwrap_or_self_alias() {
+    // Fallback expression and receiver share the same local/string storage.
+    let s = "alias".upper();
+    let o: Option[str] = Some(s);
+    let x = o.unwrap_or(s);
+    assert(x == "ALIAS");
+    assert(s == "ALIAS");
+    assert(o.unwrap() == "ALIAS");
+
+    var slot: Option[str] = None;
+    slot = Some(s);
+    let y = slot.unwrap_or(s);
+    assert(y == "ALIAS");
+
+    // Reassigning through a self-referential expression must not UAF.
+    var cur: Option[str] = None;
+    cur = Some(cur.unwrap_or("seed".upper()));
+    assert(cur.unwrap() == "SEED");
+    cur = Some(cur.unwrap_or("other".upper()));
+    assert(cur.unwrap() == "SEED");
+    cur = None;
+    let d = cur.unwrap_or("done".upper());
+    assert(d == "DONE");
+
+    let r: Result[str, str] = Err("err".upper());
+    let rv = r.unwrap_or("fb".upper());
+    assert(rv == "FB");
+    assert(r.unwrap_err() == "ERR");
+    let r2: Result[str, str] = Ok("yes".upper());
+    assert(r2.unwrap_or("no".upper()) == "YES");
+    assert(r2.err().is_none());
+    assert(r2.ok().unwrap() == "YES");
+}
+
+fn unit_payloads() {
+    let a: Option[()] = Some(());
+    assert(a.is_some());
+    assert(a.unwrap() == ());
+    let b: Option[()] = None;
+    assert(b.unwrap_or(()) == ());
+    let c: Result[(), str] = Ok(());
+    assert(c.is_ok());
+    assert(c.unwrap() == ());
+    let d: Result[(), str] = Err("failed".upper());
+    assert(d.is_err());
+    assert(d.ok().is_none());
+    assert(d.err().unwrap() == "FAILED");
+    let e: Result[int, ()] = Ok(3);
+    assert(e.unwrap_or(0) == 3);
+    let f: Result[int, ()] = Err(());
+    assert(f.unwrap_or(4) == 4);
+    assert(f.unwrap_err() == ());
+}
+
+struct Holder {
+    o: Option[str],
+    r: Result[str, str],
+}
+
+fn take_opt(o: Option[str]) -> Option[str] {
+    return o;
+}
+
+fn unwrap_or_param(o: Option[str], d: str) -> str {
+    return o.unwrap_or(d);
+}
+
+fn struct_fields() {
+    let h = Holder { o: Some("field".upper()), r: Ok("res".upper()) };
+    assert(h.o.unwrap() == "FIELD");
+    assert(h.o.unwrap() == "FIELD");
+    assert(h.r.unwrap() == "RES");
+    assert(h.r.ok().unwrap() == "RES");
+    let copied = h.o;
+    assert(copied.unwrap() == "FIELD");
+    let back = take_opt(h.o);
+    assert(back.unwrap() == "FIELD");
+    assert(unwrap_or_param(h.o, "d".upper()) == "FIELD");
+    let empty: Option[str] = None;
+    assert(unwrap_or_param(empty, "fallback".upper()) == "FALLBACK");
+    let bad: Result[str, str] = Err("E".upper());
+    assert(bad.unwrap_err() == "E");
+    assert(bad.err().unwrap() == "E");
+    assert(bad.unwrap_or("d") == "d");
+}
+
+fn receiver_snapshot_on_arg_eval() {
+    // Argument expressions mutate the receiver while the method snapshots it;
+    // owned payloads must stay valid (no UAF/double free) and the receiver's
+    // post-call value must reflect the argument's mutation.
+    var o: Option[str] = Some("snap".upper());
+    let x = o.unwrap_or({ o = None; "def".upper() });
+    assert(x == "SNAP");
+    assert(o.is_none());
+
+    var p: Option[str] = Some("keep".upper());
+    let r = p.ok_or({ p = None; "err".upper() });
+    assert(r.is_ok());
+    assert(r.unwrap() == "KEEP");
+    assert(p.is_none());
+
+    var q: Option[str] = Some("hold".upper());
+    let v = q.expect({ q = None; "msg".upper() });
+    assert(v == "HOLD");
+    assert(q.is_none());
+
+    var s: Result[str, str] = Ok("ok".upper());
+    let y = s.unwrap_or({ s = Err("bad".upper()); "fb".upper() });
+    assert(y == "OK");
+    assert(s.is_err());
+    assert(s.unwrap_err() == "BAD");
+
+    var t: Result[str, str] = Ok("fine".upper());
+    let w = t.expect({ t = Err("nope".upper()); "boom".upper() });
+    assert(w == "FINE");
+    assert(t.is_err());
+    assert(t.unwrap_err() == "NOPE");
+}
+
+fn main() -> Result[(), str] {
+    receiver_snapshot_on_arg_eval();
+    map_ops();
+    nested_ops();
+    rc_moves();
+    unwrap_or_self_alias();
+    unit_payloads();
+    struct_fields();
+    return Ok(());
+}

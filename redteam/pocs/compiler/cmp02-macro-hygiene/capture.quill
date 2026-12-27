@@ -1,0 +1,8 @@
+// CMP-02: macro body binder captures the caller's identifier because macro
+// substitution is by-value without alpha-renaming.
+// Expected (hygienic macros): pick=7. Actual: pick=100.
+macro pick(x) { { let y = 100; x } }
+fn main() {
+    let y = 7;
+    println("pick=", pick!(y));
+}

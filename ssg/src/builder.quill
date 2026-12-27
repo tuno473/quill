@@ -1,0 +1,1061 @@
+import fs;
+import os;
+import time;
+import thread;
+import json;
+import util;
+import config;
+import pages;
+import markdown;
+import template;
+import worker;
+
+// ---------------------------------------------------------------------------
+// Build orchestration: build / check / clean
+// ---------------------------------------------------------------------------
+
+struct Task {
+    id: int,
+    doc_idx: int,
+    section_idx: int,
+    output_rel: str,
+    template: str,
+    job: Json,
+}
+
+fn pad10(n: int) -> str {
+    var s = n.to_str();
+    while s.len() < 10 { s = "0" + s; }
+    return s;
+}
+
+fn validate_output(cfg: SiteConfig, opt: Options) -> Result[(), str] {
+    if opt.out_override.len() > 0 {
+        let n = util.normalize_path(opt.out_override);
+        if !config.is_safe_rel_path(n) {
+            return Err("--out must be a relative path inside the project (not '.' or absolute)");
+        }
+        if config.paths_overlap(n, cfg.content_dir) || config.paths_overlap(n, cfg.templates_dir) || config.paths_overlap(n, cfg.static_dir) {
+            return Err("--out must not overlap content_dir, templates_dir or static_dir");
+        }
+    }
+    // The output directory and every ancestor component under the project
+    // root must be real directories, never symlinks (including --clean).
+    let out_rel = config.output_rel(cfg, opt);
+    let confined = util.resolve_confined(cfg.root, out_rel);
+    if confined.is_err() {
+        return Err("output directory is unsafe: " + confined.unwrap_err());
+    }
+    return Ok(());
+}
+
+fn fresh_cache() -> Json {
+    let c = json.object();
+    c.set("version", json.int(1));
+    c.set("global", json.str(""));
+    c.set("docs", json.object());
+    c.set("outputs", json.array());
+    return c;
+}
+
+fn cache_path(cfg: SiteConfig) -> str {
+    return util.join_path(util.join_path(cfg.root, ".quill-ssg"), "cache.json");
+}
+
+fn load_cache(cfg: SiteConfig, diags: [Diag]) -> Json {
+    let path = cache_path(cfg);
+    if !fs.exists(path) { return fresh_cache(); }
+    let r = util.read_text(path);
+    if r.is_err() {
+        diags.push(util.diag_warning("W202", path, 0, "ignoring unreadable cache: " + r.unwrap_err()));
+        return fresh_cache();
+    }
+    let parsed = json.try_parse(r.unwrap());
+    if parsed.is_err() {
+        diags.push(util.diag_warning("W202", path, 0, "ignoring corrupt cache JSON: " + parsed.unwrap_err()));
+        return fresh_cache();
+    }
+    let obj = parsed.unwrap();
+    if obj.kind() != "object" { return fresh_cache(); }
+    if !obj.has("version") || obj.get("version").kind() != "int" || obj.get("version").as_int() != 1 {
+        return fresh_cache();
+    }
+    if !obj.has("docs") || obj.get("docs").kind() != "object" { return fresh_cache(); }
+    if !obj.has("global") || obj.get("global").kind() != "str" { return fresh_cache(); }
+    if !obj.has("outputs") || obj.get("outputs").kind() != "array" { obj.set("outputs", json.array()); }
+    return obj;
+}
+
+fn cache_prev_docs(cache: Json) -> Json {
+    return cache.get("docs");
+}
+
+fn cache_prev_global(cache: Json) -> str {
+    return cache.get("global").as_str();
+}
+
+fn cache_prev_outputs(cache: Json) -> Map[str, bool] {
+    var m: Map[str, bool] = Map.new();
+    let arr = cache.get("outputs");
+    if arr.kind() == "array" {
+        var i = 0;
+        while i < arr.len() {
+            if arr.at(i).kind() == "str" { m.set(arr.at(i).as_str(), true); }
+            i += 1;
+        }
+    }
+    return m;
+}
+
+fn templates_bundle(templates_abs: str, diags: [Diag]) -> str {
+    let walk = util.walk_files(templates_abs);
+    for e in walk.errors {
+        diags.push(util.diag_error("E208", templates_abs, 0, "templates: " + e));
+    }
+    let files = walk.files;
+    files.sort();
+    var bundle = "";
+    for rel in files {
+        let full = util.join_path(templates_abs, rel);
+        let r = util.read_text(full);
+        if r.is_err() {
+            diags.push(util.diag_error("E208", full, 0, r.unwrap_err()));
+            continue;
+        }
+        bundle += rel + "\n" + r.unwrap() + "\n===\n";
+    }
+    return bundle;
+}
+
+fn collect_template_names(cfg: SiteConfig, pr: PagesResult) -> Map[str, bool] {
+    var names: Map[str, bool] = Map.new();
+    var i = 0;
+    while i < pr.docs.len() {
+        let d = pr.docs[i];
+        if d.valid { names.set(d.template, true); }
+        i += 1;
+    }
+    for sec in pr.sections {
+        if sec.index_doc < 0 { names.set(cfg.index_template, true); }
+    }
+    return names;
+}
+
+fn validate_templates(cfg: SiteConfig, pr: PagesResult, templates_abs: str, diags: [Diag]) -> Map[str, bool] {
+    var bad: Map[str, bool] = Map.new();
+    let names = collect_template_names(cfg, pr);
+    let keys = names.keys();
+    keys.sort();
+    for name in keys {
+        if !util.valid_template_name(name) {
+            diags.push(util.diag_error("E208", name, 0, "invalid template name '" + name + "'"));
+            bad.set(name, true);
+            continue;
+        }
+        let path = util.join_path(templates_abs, name);
+        let resolved = util.resolve_confined(templates_abs, name);
+        if resolved.is_err() {
+            diags.push(util.diag_error("E208", path, 0, resolved.unwrap_err()));
+            bad.set(name, true);
+            continue;
+        }
+        let safe_path = resolved.unwrap();
+        if !util.exists_file(safe_path) {
+            diags.push(util.diag_error("E208", safe_path, 0, "template not found: '" + name + "'"));
+            bad.set(name, true);
+            continue;
+        }
+        let r = util.read_text(safe_path);
+        if r.is_err() {
+            diags.push(util.diag_error("E208", safe_path, 0, r.unwrap_err()));
+            bad.set(name, true);
+            continue;
+        }
+        let v = template.validate_template(r.unwrap(), templates_abs);
+        if v.is_err() {
+            let msg = v.unwrap_err();
+            let line = worker.extract_line_after(msg, "at line ");
+            diags.push(util.diag_error("E209", safe_path, line, "template '" + name + "': " + msg));
+            bad.set(name, true);
+        }
+    }
+    return bad;
+}
+
+fn section_of_doc(pr: PagesResult, doc_idx: int) -> int {
+    var si = 0;
+    while si < pr.sections.len() {
+        if pr.sections[si].index_doc == doc_idx { return si; }
+        si += 1;
+    }
+    return -1;
+}
+
+fn section_info_json(sec: Section) -> Json {
+    let o = json.object();
+    o.set("dir", json.str(sec.dir));
+    o.set("title", json.str(sec.title));
+    o.set("url", json.str(sec.url));
+    o.set("output", json.str(sec.output_rel));
+    return o;
+}
+
+fn build_context(cfg: SiteConfig, pr: PagesResult, site_ctx: Json, page_obj: Json, sec: Section, pages_json: Json) -> Json {
+    let ctx = json.object();
+    ctx.set("site", site_ctx);
+    ctx.set("nav", pr.nav);
+    ctx.set("sections", pages.sections_list(pr.sections));
+    ctx.set("section", section_info_json(sec));
+    ctx.set("page", page_obj);
+    ctx.set("pages", pages_json);
+    ctx.set("params", cfg.params);
+    ctx.set("content", json.str(""));
+    return ctx;
+}
+
+fn make_doc_job(id: int, doc_idx: int, cfg: SiteConfig, pr: PagesResult, site_ctx: Json, out_abs: str, templates_abs: str, si: int) -> Json {
+    let d = pr.docs[doc_idx];
+    let sec = pr.sections[si];
+    let pages_json = if d.is_index { pages.pages_list(pr.docs, sec.pages) } else { json.array() };
+    let ctx = build_context(cfg, pr, site_ctx, pages.page_json(d), sec, pages_json);
+    let job = json.object();
+    job.set("id", json.int(id));
+    job.set("file", json.str(d.source_path));
+    job.set("body", json.str(d.body));
+    job.set("body_start_line", json.int(d.body_start_line));
+    job.set("output", json.str(util.join_path(out_abs, d.output_rel)));
+    job.set("templates_dir", json.str(templates_abs));
+    job.set("template", json.str(d.template));
+    job.set("context", ctx);
+    return job;
+}
+
+fn make_auto_index_job(id: int, cfg: SiteConfig, pr: PagesResult, site_ctx: Json, out_abs: str, templates_abs: str, si: int) -> Json {
+    let sec = pr.sections[si];
+    let page_obj = json.object();
+    page_obj.set("title", json.str(sec.title));
+    page_obj.set("date", json.str(""));
+    page_obj.set("description", json.str(""));
+    page_obj.set("excerpt", json.str(""));
+    page_obj.set("tags", json.array());
+    page_obj.set("order", json.int(0));
+    page_obj.set("draft", json.bool(false));
+    page_obj.set("template", json.str(cfg.index_template));
+    page_obj.set("slug", json.str(""));
+    page_obj.set("url", json.str(sec.url));
+    page_obj.set("output", json.str(sec.output_rel));
+    page_obj.set("source", json.str(""));
+    page_obj.set("section", json.str(sec.dir));
+    page_obj.set("is_index", json.bool(true));
+    let pages_json = pages.pages_list(pr.docs, sec.pages);
+    let ctx = build_context(cfg, pr, site_ctx, page_obj, sec, pages_json);
+    let job = json.object();
+    job.set("id", json.int(id));
+    job.set("file", json.str("(auto index " + sec.url + ")"));
+    job.set("body", json.str(""));
+    job.set("body_start_line", json.int(1));
+    job.set("output", json.str(util.join_path(out_abs, sec.output_rel)));
+    job.set("templates_dir", json.str(templates_abs));
+    job.set("template", json.str(cfg.index_template));
+    job.set("context", ctx);
+    return job;
+}
+
+fn copy_static(cfg: SiteConfig, out_abs: str, diags: [Diag], doc_outputs: Map[str, bool]) -> int {
+    var copied = 0;
+    if !cfg.has_static { return copied; }
+    let static_r = util.resolve_confined(cfg.root, cfg.static_dir);
+    if static_r.is_err() {
+        diags.push(util.diag_error("E210", cfg.static_dir, 0, static_r.unwrap_err()));
+        return copied;
+    }
+    let static_abs = static_r.unwrap();
+    let walk = util.walk_files(static_abs);
+    for e in walk.errors {
+        diags.push(util.diag_error("E210", static_abs, 0, "static: " + e));
+    }
+    let files = walk.files;
+    files.sort();
+    for rel in files {
+        let src = util.join_path(static_abs, rel);
+        let dst = util.join_path(out_abs, rel);
+        if doc_outputs.has(rel) {
+            diags.push(util.diag_warning("W210", src, 0, "static file '" + rel + "' overwrites a generated page output"));
+        }
+        let rr = fs.try_read(src);
+        if rr.is_err() {
+            diags.push(util.diag_error("E210", src, 0, "cannot read static file: " + rr.unwrap_err()));
+            continue;
+        }
+        let wr = util.write_text(dst, rr.unwrap());
+        if wr.is_err() {
+            diags.push(util.diag_error("E210", dst, 0, wr.unwrap_err()));
+            continue;
+        }
+        copied += 1;
+    }
+    return copied;
+}
+
+fn static_rel_list(cfg: SiteConfig, diags: [Diag]) -> [str] {
+    var out: [str] = [];
+    if !cfg.has_static { return out; }
+    let static_r = util.resolve_confined(cfg.root, cfg.static_dir);
+    if static_r.is_err() {
+        diags.push(util.diag_error("E210", cfg.static_dir, 0, static_r.unwrap_err()));
+        return out;
+    }
+    let static_abs = static_r.unwrap();
+    let walk = util.walk_files(static_abs);
+    for e in walk.errors {
+        diags.push(util.diag_error("E210", static_abs, 0, "static: " + e));
+    }
+    for rel in walk.files { out.push(rel); }
+    out.sort();
+    return out;
+}
+
+fn prune_dir(dir: str, depth: int) {
+    if depth > 64 || !fs.is_dir(dir) || fs.is_symlink(dir) { return; }
+    for name in util.list_sorted(dir) {
+        let full = util.join_path(dir, name);
+        if !fs.is_symlink(full) && fs.is_dir(full) { prune_dir(full, depth + 1); }
+    }
+    if !fs.is_symlink(dir) && fs.list_dir(dir).len() == 0 {
+        let _ignored = fs.remove(dir);
+    }
+}
+
+fn prune_output_dirs(out_abs: str) {
+    if !fs.is_dir(out_abs) || fs.is_symlink(out_abs) { return; }
+    for name in util.list_sorted(out_abs) {
+        let full = util.join_path(out_abs, name);
+        if !fs.is_symlink(full) && fs.is_dir(full) { prune_dir(full, 0); }
+    }
+}
+
+// Workers cannot capture the project root, so each one re-derives it from
+// argv exactly as main did. The work tree must follow the project root, not
+// the process working directory: otherwise a build started from another cwd
+// writes its work files under the wrong tree.
+fn derive_work_root() -> str {
+    let raw = os.args();
+    var args: [str] = [];
+    var i = 1;
+    while i < raw.len() {
+        args.push(raw[i]);
+        i += 1;
+    }
+    let opt_r = config.parse_options(args);
+    if opt_r.is_err() { return ".quill-ssg-work"; }
+    let opt = opt_r.unwrap();
+    let cfg_r = config.load_config(opt.config_path);
+    if cfg_r.is_err() { return ".quill-ssg-work"; }
+    return util.join_path(cfg_r.unwrap().root, ".quill-ssg-work");
+}
+
+fn do_worker0() { worker.run_worker(util.join_path(derive_work_root(), "w0")); }
+fn do_worker1() { worker.run_worker(util.join_path(derive_work_root(), "w1")); }
+fn do_worker2() { worker.run_worker(util.join_path(derive_work_root(), "w2")); }
+fn do_worker3() { worker.run_worker(util.join_path(derive_work_root(), "w3")); }
+fn do_worker4() { worker.run_worker(util.join_path(derive_work_root(), "w4")); }
+fn do_worker5() { worker.run_worker(util.join_path(derive_work_root(), "w5")); }
+fn do_worker6() { worker.run_worker(util.join_path(derive_work_root(), "w6")); }
+fn do_worker7() { worker.run_worker(util.join_path(derive_work_root(), "w7")); }
+
+fn spawn_pool(n: int) -> [int] {
+    var hs: [int] = [];
+    if n > 0 { hs.push(thread.spawn(|| { do_worker0(); })); }
+    if n > 1 { hs.push(thread.spawn(|| { do_worker1(); })); }
+    if n > 2 { hs.push(thread.spawn(|| { do_worker2(); })); }
+    if n > 3 { hs.push(thread.spawn(|| { do_worker3(); })); }
+    if n > 4 { hs.push(thread.spawn(|| { do_worker4(); })); }
+    if n > 5 { hs.push(thread.spawn(|| { do_worker5(); })); }
+    if n > 6 { hs.push(thread.spawn(|| { do_worker6(); })); }
+    if n > 7 { hs.push(thread.spawn(|| { do_worker7(); })); }
+    return hs;
+}
+
+fn cache_entry_matches(e: Json, raw: str, url: str, output: str, tpl: str) -> bool {
+    if e.kind() != "object" { return false; }
+    if !e.has("raw") || e.get("raw").kind() != "str" || e.get("raw").as_str() != raw { return false; }
+    if !e.has("url") || e.get("url").kind() != "str" || e.get("url").as_str() != url { return false; }
+    if !e.has("output") || e.get("output").kind() != "str" || e.get("output").as_str() != output { return false; }
+    if !e.has("template") || e.get("template").kind() != "str" || e.get("template").as_str() != tpl { return false; }
+    return true;
+}
+
+fn print_diags_filtered(diags: [Diag], quiet: bool) {
+    for d in diags {
+        if quiet && d.severity != "error" { continue; }
+        eprint(util.format_diag(d), "\n");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// build
+// ---------------------------------------------------------------------------
+
+// Builds write a fixed work dir (.quill-ssg-work) and the output tree, so
+// two builds of the same project cannot run at once. A lock directory makes
+// acquisition atomic; the second build waits for the first to finish.
+// The lock lives in the project root (the same base as the output tree), so
+// builds started from different working directories still serialize on the
+// shared output and work tree.
+fn acquire_build_lock(root: str) -> bool {
+    let lock = util.join_path(root, ".quill-ssg-work.lock");
+    if fs.is_symlink(lock) {
+        eprint("error[E100] refusing symlinked build lock '" + lock + "'\n");
+        return false;
+    }
+    var waited = 0;
+    while !fs.mkdir(lock) {
+        if waited >= 120000 {
+            eprint("error[E100] cannot acquire build lock '" + lock + "': another build may be running (remove it if stale)\n");
+            return false;
+        }
+        time.sleep_ms(20);
+        waited += 20;
+    }
+    return true;
+}
+
+fn release_build_lock(root: str) {
+    let _ignored = fs.remove(util.join_path(root, ".quill-ssg-work.lock"));
+}
+
+fn preflight_symlinks(cfg: SiteConfig, opt: Options) -> Result[(), str] {
+    let out_rel = config.output_rel(cfg, opt);
+    let out_abs = util.join_path(cfg.root, out_rel);
+    // Configured source roots must be reached without any symlink component
+    // under the project root (SSG-04: ancestor symlink escape).
+    let content_r = util.resolve_confined(cfg.root, cfg.content_dir);
+    if content_r.is_err() { return Err("content directory is unsafe: " + content_r.unwrap_err()); }
+    let templates_r = util.resolve_confined(cfg.root, cfg.templates_dir);
+    if templates_r.is_err() { return Err("templates directory is unsafe: " + templates_r.unwrap_err()); }
+    let static_r = util.resolve_confined(cfg.root, cfg.static_dir);
+    if static_r.is_err() { return Err("static directory is unsafe: " + static_r.unwrap_err()); }
+    let cache_r = util.resolve_confined(cfg.root, ".quill-ssg/cache.json");
+    if cache_r.is_err() { return Err(cache_r.unwrap_err()); }
+    let work_r = util.resolve_confined(cfg.root, ".quill-ssg-work");
+    if work_r.is_err() { return Err(work_r.unwrap_err()); }
+    if fs.exists(out_abs) && util.tree_contains_symlink(out_abs, 0) {
+        return Err("symbolic link is not allowed in output directory '" + out_abs + "'");
+    }
+    return Ok(());
+}
+
+fn build_site(cfg: SiteConfig, opt: Options) -> int {
+    let vo = validate_output(cfg, opt);
+    if vo.is_err() {
+        eprint("error[E100] " + vo.unwrap_err() + "\n");
+        return 2;
+    }
+    let ps = preflight_symlinks(cfg, opt);
+    if ps.is_err() {
+        eprint("error[E100] " + ps.unwrap_err() + "\n");
+        return 2;
+    }
+    if !acquire_build_lock(cfg.root) { return 2; }
+    let rc = build_site_unlocked(cfg, opt);
+    release_build_lock(cfg.root);
+    return rc;
+}
+
+fn build_site_unlocked(cfg: SiteConfig, opt: Options) -> int {
+    let t0 = time.clock_ms();
+    var diags: [Diag] = [];
+    let vo = validate_output(cfg, opt);
+    if vo.is_err() {
+        eprint("error[E100] " + vo.unwrap_err() + "\n");
+        return 2;
+    }
+    let out_rel = config.output_rel(cfg, opt);
+    let out_abs = util.join_path(cfg.root, out_rel);
+    let templates_abs_r = util.resolve_confined(cfg.root, cfg.templates_dir);
+    let content_abs_r = util.resolve_confined(cfg.root, cfg.content_dir);
+    let jobs_eff = config.effective_jobs(cfg, opt);
+    let inc = config.effective_incremental(cfg, opt);
+
+    // Refuse symlinked output/ancestor destinations and cache/work paths
+    // before any directory creation, write or deletion.
+    var aux_ok = true;
+    var aux_paths: [str] = [];
+    aux_paths.push(".quill-ssg/cache.json");
+    aux_paths.push(".quill-ssg-work");
+    // Auxiliary cache/work paths must also be symlink-free throughout, not
+    // just at the root: a pre-planted `.quill-ssg-work/w0/jobs.jsonl` symlink
+    // was otherwise ignored by remove_tree/write_text and read by the worker.
+    for p in aux_paths {
+        let r = util.resolve_confined(cfg.root, p);
+        if r.is_err() {
+            diags.push(util.diag_error("E100", util.join_path(cfg.root, p), 0, r.unwrap_err()));
+            aux_ok = false;
+        }
+    }
+    let work_abs = util.join_path(cfg.root, ".quill-ssg-work");
+    if fs.exists(work_abs) && util.tree_contains_symlink(work_abs, 0) {
+        diags.push(util.diag_error("E100", work_abs, 0, "symbolic link is not allowed in work directory"));
+        aux_ok = false;
+    }
+    if templates_abs_r.is_err() {
+        diags.push(util.diag_error("E208", cfg.templates_dir, 0, templates_abs_r.unwrap_err()));
+        aux_ok = false;
+    }
+    if content_abs_r.is_err() {
+        diags.push(util.diag_error("E200", cfg.content_dir, 0, content_abs_r.unwrap_err()));
+        aux_ok = false;
+    }
+    if fs.exists(out_abs) && util.tree_contains_symlink(out_abs, 0) {
+        diags.push(util.diag_error("E100", out_abs, 0, "symbolic link is not allowed in output directory"));
+        aux_ok = false;
+    }
+    if !aux_ok {
+        print_diags_filtered(diags, opt.quiet);
+        println("build failed: 0 pages, 0 indexes, 0 unchanged, 0 assets, 0 removed, 0 drafts skipped (" + util.count_errors(diags).to_str() + " errors, 0 warnings, jobs=1, incremental=off, " + (time.clock_ms() - t0).to_str() + " ms)");
+        return 1;
+    }
+    let templates_abs = templates_abs_r.unwrap();
+    let content_abs = content_abs_r.unwrap();
+
+    let pr = pages.build_pages(cfg, opt);
+    for d in pr.diags { diags.push(d); }
+
+    var valid_docs = 0;
+    for d in pr.docs { if d.valid { valid_docs += 1; } }
+    if valid_docs == 0 {
+        diags.push(util.diag_warning("W201", content_abs, 0, "no markdown documents found in content directory"));
+    }
+
+    // Template validation (records each bad template once).
+    let bad_tpl = validate_templates(cfg, pr, templates_abs, diags);
+
+    // Cache and global fingerprint.
+    let cache = load_cache(cfg, diags);
+    let prev_docs = cache_prev_docs(cache);
+    let prev_global = cache_prev_global(cache);
+    let prev_outputs = cache_prev_outputs(cache);
+    var bundle = templates_bundle(templates_abs, diags);
+    let site_ctx = config.site_json(cfg);
+    site_ctx.set("nav", pr.nav);
+    let global_str = "v1\n" + cfg.raw + "\nTEMPLATES\n" + bundle + "\nNAV\n" + pr.nav.stringify() + "\nSECTIONS\n" + pages.sections_list(pr.sections).stringify();
+    let global_same = inc && prev_global == global_str;
+
+    let static_rels = static_rel_list(cfg, diags);
+
+    // Validate every produced output_rel (defense in depth) and every static
+    // destination before any render or write.
+    for d in pr.docs {
+        if d.valid && !config.is_safe_rel_path(d.output_rel) {
+            diags.push(util.diag_error("E204", d.source_path, 0, "unsafe output path '" + d.output_rel + "'"));
+        }
+    }
+    for sec in pr.sections {
+        if !config.is_safe_rel_path(sec.output_rel) {
+            diags.push(util.diag_error("E204", sec.output_rel, 0, "unsafe section output path '" + sec.output_rel + "'"));
+        }
+    }
+    for rel in static_rels {
+        if !config.is_safe_rel_path(rel) {
+            diags.push(util.diag_error("E210", rel, 0, "unsafe static output path '" + rel + "'"));
+            continue;
+        }
+        let sr = util.resolve_confined(out_abs, rel);
+        if sr.is_err() {
+            diags.push(util.diag_error("E210", rel, 0, sr.unwrap_err()));
+        }
+    }
+
+    // Any content/template/static walk or validation error is fatal: abort
+    // before cleaning, rendering or writing any output. When errors already
+    // exist, also validate markdown so all diagnostics are reported together.
+    if util.count_errors(diags) > 0 {
+        for d in pr.docs {
+            if !d.valid { continue; }
+            let md = markdown.render_markdown(d.body);
+            if md.is_err() {
+                let msg = md.unwrap_err();
+                let rel_line = worker.extract_line_after(msg, "starting at line ");
+                let line = if rel_line > 0 { d.body_start_line + rel_line - 1 } else { d.body_start_line };
+                diags.push(util.diag_error("E206", d.source_path, line, "markdown: " + msg));
+            }
+        }
+        let ecount = util.count_errors(diags);
+        print_diags_filtered(diags, opt.quiet);
+        println("build failed: 0 pages, 0 indexes, 0 unchanged, 0 assets, 0 removed, " + pr.skipped_drafts.to_str() + " drafts skipped (" + ecount.to_str() + " errors, 0 warnings, jobs=1, incremental=off, " + (time.clock_ms() - t0).to_str() + " ms)");
+        return 1;
+    }
+
+    // Expected outputs (what should exist after this build).
+    var expected: Map[str, bool] = Map.new();
+    var doc_outputs: Map[str, bool] = Map.new();
+    var i = 0;
+    while i < pr.docs.len() {
+        let d = pr.docs[i];
+        if d.valid {
+            expected.set(d.output_rel, true);
+            doc_outputs.set(d.output_rel, true);
+        }
+        i += 1;
+    }
+    for sec in pr.sections { expected.set(sec.output_rel, true); }
+    for rel in static_rels { expected.set(rel, true); }
+
+    // Decide dirty docs and build task list.
+    var tasks: [Task] = [];
+    var unchanged_map: Map[int, bool] = Map.new();
+    var unchanged_count = 0;
+    i = 0;
+    while i < pr.docs.len() {
+        let d = pr.docs[i];
+        if !d.valid { i += 1; continue; }
+        if d.is_index {
+            // Index pages always regenerate: they list the section pages.
+            if !bad_tpl.has(d.template) {
+                let si = section_of_doc(pr, i);
+                let id = tasks.len();
+                if si >= 0 {
+                    let job = make_doc_job(id, i, cfg, pr, site_ctx, out_abs, templates_abs, si);
+                    tasks.push(Task { id: id, doc_idx: i, section_idx: si, output_rel: d.output_rel, template: d.template, job: job });
+                }
+            }
+            i += 1;
+            continue;
+        }
+        var dirty = true;
+        if global_same && prev_docs.has(d.source_rel) {
+            let e = prev_docs.get(d.source_rel);
+            if cache_entry_matches(e, d.raw, d.url, d.output_rel, d.template) && fs.exists(util.join_path(out_abs, d.output_rel)) {
+                dirty = false;
+            }
+        }
+        if !dirty {
+            unchanged_map.set(i, true);
+            unchanged_count += 1;
+            i += 1;
+            continue;
+        }
+        if bad_tpl.has(d.template) { i += 1; continue; }
+        var si = section_of_doc(pr, i);
+        // Non-index document: find its section (it is always registered).
+        if si < 0 {
+            var k = 0;
+            while k < pr.sections.len() && si < 0 {
+                if pr.sections[k].dir == d.section { si = k; }
+                k += 1;
+            }
+        }
+        let id = tasks.len();
+        let job = make_doc_job(id, i, cfg, pr, site_ctx, out_abs, templates_abs, si);
+        tasks.push(Task { id: id, doc_idx: i, section_idx: si, output_rel: d.output_rel, template: d.template, job: job });
+        i += 1;
+    }
+    // Auto-generated indexes for sections without an explicit index.md.
+    var si2 = 0;
+    while si2 < pr.sections.len() {
+        let sec = pr.sections[si2];
+        if sec.index_doc < 0 && !bad_tpl.has(cfg.index_template) {
+            let id = tasks.len();
+            let job = make_auto_index_job(id, cfg, pr, site_ctx, out_abs, templates_abs, si2);
+            tasks.push(Task { id: id, doc_idx: -1, section_idx: si2, output_rel: sec.output_rel, template: cfg.index_template, job: job });
+        }
+        si2 += 1;
+    }
+
+    // Validate every render destination is lexically under output_dir and
+    // that no existing component is a symlink.
+    for t in tasks {
+        let dr = util.resolve_confined(out_abs, t.output_rel);
+        if dr.is_err() {
+            diags.push(util.diag_error("E100", t.output_rel, 0, dr.unwrap_err()));
+        }
+    }
+    if util.count_errors(diags) > 0 {
+        let ecount = util.count_errors(diags);
+        print_diags_filtered(diags, opt.quiet);
+        println("build failed: 0 pages, 0 indexes, " + unchanged_count.to_str() + " unchanged, 0 assets, 0 removed, " + pr.skipped_drafts.to_str() + " drafts skipped (" + ecount.to_str() + " errors, 0 warnings, jobs=1, incremental=off, " + (time.clock_ms() - t0).to_str() + " ms)");
+        return 1;
+    }
+
+    // Clean the output tree only after preflight validation passed.
+    if opt.clean {
+        if fs.exists(out_abs) {
+            if util.tree_contains_symlink(out_abs, 0) || !util.remove_tree(out_abs) {
+                eprint("error[E100] refuse to clean output directory '" + out_abs + "' (symlink or removal failure)\n");
+                return 1;
+            }
+        }
+    }
+
+    // Execute tasks.
+    var results: [Json] = [];
+    for t in tasks { results.push(json.null()); }
+    let nworkers = if tasks.len() == 0 { 1 } else { if jobs_eff < tasks.len() { jobs_eff } else { tasks.len() } };
+
+    if tasks.len() > 0 {
+        if nworkers <= 1 {
+            var cache_tpl: Map[str, str] = Map.new();
+            var ti = 0;
+            while ti < tasks.len() {
+                let res = worker.render_job(tasks[ti].job, cache_tpl);
+                results[ti] = res;
+                ti += 1;
+            }
+        } else {
+            let work_root = util.join_path(cfg.root, ".quill-ssg-work");
+            if !util.remove_tree(work_root) {
+                diags.push(util.diag_error("E211", work_root, 0, "cannot clean work directory"));
+            }
+            // Size-aware greedy assignment: each task goes to the least loaded worker.
+            var loads: [int] = [];
+            for w in 0 .. nworkers { loads.push(0); }
+            var assign: [int] = [];
+            var ti = 0;
+            while ti < tasks.len() {
+                let body_len = tasks[ti].job.get("body").as_str().len();
+                let cost = body_len + 2048;
+                var best = 0;
+                var bw = 1;
+                while bw < nworkers {
+                    if loads[bw] < loads[best] { best = bw; }
+                    bw += 1;
+                }
+                assign.push(best);
+                loads[best] = loads[best] + cost;
+                ti += 1;
+            }
+            var w = 0;
+            while w < nworkers {
+                let wdir = util.join_path(work_root, "w" + w.to_str());
+                if !util.ensure_dir(wdir) {
+                    diags.push(util.diag_error("E211", wdir, 0, "cannot create worker directory"));
+                }
+                // JSONL: one job per line, so workers parse and release one
+                // job at a time instead of retaining the whole partition.
+                var lines: [str] = [];
+                var j = 0;
+                while j < tasks.len() {
+                    if assign[j] == w { lines.push(tasks[j].job.stringify()); }
+                    j += 1;
+                }
+                let wj = util.write_text(util.join_path(wdir, "jobs.jsonl"), lines.join("\n") + "\n");
+                if wj.is_err() {
+                    diags.push(util.diag_error("E211", wdir, 0, "cannot write worker jobs: " + wj.unwrap_err()));
+                }
+                w += 1;
+            }
+            if util.count_errors(diags) > 0 {
+                let ecount = util.count_errors(diags);
+                print_diags_filtered(diags, opt.quiet);
+                println("build failed: 0 pages, 0 indexes, 0 unchanged, 0 assets, 0 removed, " + pr.skipped_drafts.to_str() + " drafts skipped (" + ecount.to_str() + " errors, 0 warnings, jobs=" + nworkers.to_str() + ", incremental=" + (if inc { "on" } else { "off" }) + ", " + (time.clock_ms() - t0).to_str() + " ms)");
+                return 1;
+            }
+            let handles = spawn_pool(nworkers);
+            for h in handles { thread.join(h); }
+            // Collect results by worker (deterministic task ids).
+            w = 0;
+            while w < nworkers {
+                let rpath = util.join_path(util.join_path(work_root, "w" + w.to_str()), "results.json");
+                let rr = if fs.is_symlink(rpath) {
+                    Err("worker result path is a symbolic link")
+                } else {
+                    util.read_text(rpath)
+                };
+                if rr.is_err() {
+                    diags.push(util.diag_error("E211", rpath, 0, "worker " + w.to_str() + " did not produce results: " + rr.unwrap_err()));
+                } else {
+                    let parsed = json.try_parse(rr.unwrap());
+                    if parsed.is_err() {
+                        diags.push(util.diag_error("E211", rpath, 0, "worker " + w.to_str() + " produced invalid results: " + parsed.unwrap_err()));
+                    } else {
+                        let arr = parsed.unwrap();
+                        if arr.kind() == "array" {
+                            var q = 0;
+                            while q < arr.len() {
+                                let r = arr.at(q);
+                                if r.kind() == "object" && r.has("id") && r.get("id").kind() == "int" {
+                                    let rid = r.get("id").as_int();
+                                    if rid >= 0 && rid < results.len() { results[rid] = r; }
+                                }
+                                q += 1;
+                            }
+                        }
+                    }
+                }
+                w += 1;
+            }
+            let _cleanup = util.remove_tree(work_root);
+        }
+    }
+
+    // Process results into diagnostics, counters and cache entries.
+    var built_ok: Map[int, bool] = Map.new();
+    var rendered_pages = 0;
+    var rendered_indexes = 0;
+    var ti2 = 0;
+    while ti2 < tasks.len() {
+        let task = tasks[ti2];
+        let res = results[ti2];
+        if res.kind() == "null" {
+            let d = if task.doc_idx >= 0 { pr.docs[task.doc_idx].source_path } else { task.output_rel };
+            diags.push(util.diag_error("E211", d, 0, "no render result was produced for this task"));
+            ti2 += 1;
+            continue;
+        }
+        if res.has("ok") && res.get("ok").kind() == "bool" && res.get("ok").as_bool() {
+            if task.doc_idx >= 0 {
+                let d = pr.docs[task.doc_idx];
+                if d.is_index {
+                    rendered_indexes += 1;
+                } else {
+                    rendered_pages += 1;
+                    built_ok.set(task.doc_idx, true);
+                }
+            } else {
+                rendered_indexes += 1;
+            }
+        } else {
+            let code = if res.has("code") && res.get("code").kind() == "str" { res.get("code").as_str() } else { "E211" };
+            let efile = if res.has("file") && res.get("file").kind() == "str" { res.get("file").as_str() } else { task.output_rel };
+            let eline = if res.has("line") && res.get("line").kind() == "int" { res.get("line").as_int() } else { 0 };
+            let emsg = if res.has("message") && res.get("message").kind() == "str" { res.get("message").as_str() } else { "render failed" };
+            diags.push(util.diag_error(code, efile, eline, emsg));
+        }
+        ti2 += 1;
+    }
+
+    // A render error in any task (single-thread or worker pool) aborts the
+    // build before any output or static file is written.
+    if util.count_errors(diags) > 0 {
+        let ecount = util.count_errors(diags);
+        print_diags_filtered(diags, opt.quiet);
+        println("build failed: " + rendered_pages.to_str() + " pages, " + rendered_indexes.to_str() + " indexes, " + unchanged_count.to_str() + " unchanged, 0 assets, 0 removed, " + pr.skipped_drafts.to_str() + " drafts skipped (" + ecount.to_str() + " errors, 0 warnings, jobs=" + nworkers.to_str() + ", incremental=" + (if inc { "on" } else { "off" }) + ", " + (time.clock_ms() - t0).to_str() + " ms)");
+        return 1;
+    }
+
+    // Remove stale outputs from the previous build.
+    var removed = 0;
+    let old_keys = prev_outputs.keys();
+    old_keys.sort();
+    for rel in old_keys {
+        if expected.has(rel) { continue; }
+        if !config.is_safe_rel_path(rel) { continue; }
+        let full_r = util.resolve_confined(out_abs, rel);
+        if full_r.is_err() { continue; }
+        let full = full_r.unwrap();
+        if fs.exists(full) && !fs.is_dir(full) {
+            if fs.remove(full) {
+                removed += 1;
+            } else {
+                diags.push(util.diag_warning("W211", full, 0, "cannot remove stale output file"));
+            }
+        }
+    }
+    if removed > 0 && fs.exists(out_abs) { prune_output_dirs(out_abs); }
+
+    // Commit rendered outputs only after every job succeeded.
+    var ti3 = 0;
+    while ti3 < tasks.len() {
+        let task = tasks[ti3];
+        let res = results[ti3];
+        if res.kind() == "object" && res.has("html") && res.get("html").kind() == "str" {
+            let dest = util.join_path(out_abs, task.output_rel);
+            let dr = util.resolve_confined(out_abs, task.output_rel);
+            if dr.is_err() {
+                diags.push(util.diag_error("E209", dest, 0, dr.unwrap_err()));
+            } else {
+                let wr = util.write_text(dest, res.get("html").as_str());
+                if wr.is_err() {
+                    diags.push(util.diag_error("E209", dest, 0, wr.unwrap_err()));
+                }
+            }
+        }
+        ti3 += 1;
+    }
+
+    // Copy static assets (last writer wins, collision warned).
+    var assets_copied = 0;
+    if util.count_errors(diags) == 0 {
+        assets_copied = copy_static(cfg, out_abs, diags, doc_outputs);
+    }
+
+    let errors = util.count_errors(diags);
+    var warnings = util.count_warnings(diags);
+
+    // Write cache only when incremental mode is enabled and the build had no errors.
+    if errors == 0 && inc {
+        var new_docs = json.object();
+        i = 0;
+        while i < pr.docs.len() {
+            let d = pr.docs[i];
+            if d.valid && !d.is_index {
+                let kept = unchanged_map.has(i);
+                let built = built_ok.has(i);
+                if kept || built {
+                    let e = json.object();
+                    e.set("raw", json.str(d.raw));
+                    e.set("url", json.str(d.url));
+                    e.set("output", json.str(d.output_rel));
+                    e.set("template", json.str(d.template));
+                    new_docs.set(d.source_rel, e);
+                }
+            }
+            i += 1;
+        }
+        let out_keys = expected.keys();
+        out_keys.sort();
+        let out_arr = json.array();
+        for k in out_keys { out_arr.push(json.str(k)); }
+        let nc = json.object();
+        nc.set("version", json.int(1));
+        nc.set("global", json.str(global_str));
+        nc.set("docs", new_docs);
+        nc.set("outputs", out_arr);
+        let cw = util.write_text(cache_path(cfg), nc.stringify());
+        if cw.is_err() {
+            diags.push(util.diag_warning("W203", cache_path(cfg), 0, "cannot write cache: " + cw.unwrap_err()));
+            warnings += 1;
+        }
+    }
+
+    let elapsed = time.clock_ms() - t0;
+    print_diags_filtered(diags, opt.quiet);
+    let failed = errors > 0 || (opt.strict && warnings > 0);
+    let status = if failed { "build failed" } else { "build ok" };
+    let summary = status + ": " + rendered_pages.to_str() + " pages, " + rendered_indexes.to_str() + " indexes, " + unchanged_count.to_str() + " unchanged, " + assets_copied.to_str() + " assets, " + removed.to_str() + " removed, " + pr.skipped_drafts.to_str() + " drafts skipped (" + errors.to_str() + " errors, " + warnings.to_str() + " warnings" + ", jobs=" + nworkers.to_str() + ", incremental=" + (if inc { "on" } else { "off" }) + ", " + elapsed.to_str() + " ms)";
+    println(summary);
+    if failed { return 1; }
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
+// check
+// ---------------------------------------------------------------------------
+
+fn check_site(cfg: SiteConfig, opt: Options) -> int {
+    let t0 = time.clock_ms();
+    var diags: [Diag] = [];
+    let vo = validate_output(cfg, opt);
+    if vo.is_err() {
+        eprint("error[E100] " + vo.unwrap_err() + "\n");
+        return 2;
+    }
+    let templates_r = util.resolve_confined(cfg.root, cfg.templates_dir);
+    let content_abs_r = util.resolve_confined(cfg.root, cfg.content_dir);
+    var templates_ok = true;
+    if templates_r.is_err() {
+        diags.push(util.diag_error("E208", cfg.templates_dir, 0, templates_r.unwrap_err()));
+        templates_ok = false;
+    }
+    var content_ok = true;
+    if content_abs_r.is_err() {
+        diags.push(util.diag_error("E200", cfg.content_dir, 0, content_abs_r.unwrap_err()));
+        content_ok = false;
+    }
+    let content_abs = if content_ok { content_abs_r.unwrap() } else { cfg.content_dir };
+    let pr = pages.build_pages(cfg, opt);
+    for d in pr.diags { diags.push(d); }
+    if templates_ok {
+        let templates_abs = templates_r.unwrap();
+        let bad_tpl = validate_templates(cfg, pr, templates_abs, diags);
+    }
+    var valid_docs = 0;
+    var i = 0;
+    while i < pr.docs.len() {
+        let d = pr.docs[i];
+        if !d.valid { i += 1; continue; }
+        valid_docs += 1;
+        let md = markdown.render_markdown(d.body);
+        if md.is_err() {
+            let msg = md.unwrap_err();
+            let rel_line = worker.extract_line_after(msg, "starting at line ");
+            let line = if rel_line > 0 { d.body_start_line + rel_line - 1 } else { d.body_start_line };
+            diags.push(util.diag_error("E206", d.source_path, line, "markdown: " + msg));
+        }
+        i += 1;
+    }
+    if valid_docs == 0 && content_ok {
+        diags.push(util.diag_warning("W201", content_abs, 0, "no markdown documents found in content directory"));
+    }
+    let errors = util.count_errors(diags);
+    let warnings = util.count_warnings(diags);
+    let elapsed = time.clock_ms() - t0;
+    print_diags_filtered(diags, opt.quiet);
+    let failed = errors > 0 || (opt.strict && warnings > 0);
+    let status = if failed { "check failed" } else { "check ok" };
+    let summary = status + ": " + valid_docs.to_str() + " docs, " + pr.sections.len().to_str() + " sections, " + pr.skipped_drafts.to_str() + " drafts skipped (" + errors.to_str() + " errors, " + warnings.to_str() + " warnings, " + elapsed.to_str() + " ms)";
+    println(summary);
+    if failed { return 1; }
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
+// clean
+// ---------------------------------------------------------------------------
+
+fn clean_site(cfg: SiteConfig, opt: Options) -> int {
+    let vo = validate_output(cfg, opt);
+    if vo.is_err() {
+        eprint("error[E100] " + vo.unwrap_err() + "\n");
+        return 2;
+    }
+    let ps = preflight_symlinks(cfg, opt);
+    if ps.is_err() {
+        eprint("error[E100] " + ps.unwrap_err() + "\n");
+        return 2;
+    }
+    // Serialize with builds so clean cannot delete the output tree while a
+    // build is still writing into it.
+    if !acquire_build_lock(cfg.root) { return 2; }
+    let rc = clean_site_unlocked(cfg, opt);
+    release_build_lock(cfg.root);
+    return rc;
+}
+
+fn clean_site_unlocked(cfg: SiteConfig, opt: Options) -> int {
+    let out_rel = config.output_rel(cfg, opt);
+    let out_abs = util.join_path(cfg.root, out_rel);
+    // validate_output already rejected a symlinked output root or ancestor;
+    // also refuse to delete a tree containing any symlink component.
+    let confined = util.resolve_confined(cfg.root, out_rel);
+    if confined.is_err() {
+        eprint("error[E100] output directory is unsafe: " + confined.unwrap_err() + "\n");
+        return 2;
+    }
+    if fs.exists(out_abs) && util.tree_contains_symlink(out_abs, 0) {
+        eprint("error[E100] refusing to clean output directory containing symbolic links '" + out_abs + "'\n");
+        return 1;
+    }
+    if !fs.exists(out_abs) {
+        if !opt.quiet { println("nothing to clean: " + out_abs); }
+        return 0;
+    }
+    if !util.remove_tree(out_abs) {
+        eprint("error[E100] cannot remove output directory '" + out_abs + "'\n");
+        return 1;
+    }
+    if !opt.quiet { println("cleaned: " + out_abs); }
+    return 0;
+}
+
+fn run_command(opt: Options) -> int {
+    if opt.command == "help" || opt.show_help {
+        println(config.usage_text());
+        return 0;
+    }
+    if opt.command == "version" {
+        println(config.version_text());
+        return 0;
+    }
+    let cfg_r = config.load_config(opt.config_path);
+    if cfg_r.is_err() {
+        eprint("error[E001] " + cfg_r.unwrap_err() + "\n");
+        return 2;
+    }
+    let cfg = cfg_r.unwrap();
+    if opt.command == "build" { return build_site(cfg, opt); }
+    if opt.command == "check" { return check_site(cfg, opt); }
+    if opt.command == "clean" { return clean_site(cfg, opt); }
+    eprint("error[E001] unknown command '" + opt.command + "'\n");
+    return 2;
+}

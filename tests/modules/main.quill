@@ -1,0 +1,24 @@
+import b;
+import a;
+
+fn a__shared() -> int {
+    return 99;
+}
+
+fn main() {
+    let ca = a.make_a();
+    let cb = b.make_b();
+    assert(a.read_a(ca) == 1);
+    assert(b.read_b(cb) == "bee");
+    // same-named types in different modules stay distinct
+    assert(a.read_a(ca) != b.read_b(cb).len());
+    // a references a type of b, registered later in import order
+    let s = a.make();
+    assert(a.use_it(s) == 7);
+    // same function name in two modules stays independent
+    assert(a.shared() == 1);
+    assert(b.shared() == 2);
+    // U2 injective mangling: root a__shared does not collide with a.shared
+    assert(a__shared() == 99);
+    println("ok");
+}

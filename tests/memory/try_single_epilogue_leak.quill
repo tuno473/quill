@@ -1,0 +1,23 @@
+// M-1: early `?` exit must release an owned root local that is only moved
+// later on the normal path (was an LSan direct leak under SingleEpilogue).
+fn fallible(ok: bool) -> Option[int] {
+    if ok { return Some(1); }
+    return None;
+}
+
+fn leaky(ok: bool) -> Option[int]
+    ensures { result.is_none() || result.unwrap() > 0 }
+{
+    let a = "leak".repeat(5);
+    let x = fallible(ok)?;
+    let b = a;
+    b.len();
+    Some(x)
+}
+
+fn main() {
+    let a = leaky(false);
+    let b = leaky(true);
+    if !a.is_none() { panic("expected None"); }
+    if b.unwrap() != 1 { panic("expected 1"); }
+}

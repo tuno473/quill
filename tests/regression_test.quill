@@ -1,0 +1,452 @@
+// Regressions for defects found in the architecture audit (docs/AUDIT.md).
+// Every check here failed or misbehaved before its fix.
+
+import json;
+import fs;
+import os;
+
+// User declarations that used to collide with compiler-generated names:
+// closures generate a struct __Closure_<params>_<ret>, and thread closures
+// generate wrapper functions __thread_fn_N.
+struct __Closure_int_to_int {
+    x: int,
+}
+
+fn __thread_fn_0() -> int {
+    return 99;
+}
+
+fn id_gen[T](x: T) -> T {
+    return x;
+}
+
+struct P {
+    name: str,
+    tags: [str],
+}
+
+enum E {
+    S(str),
+    Pair { a: str, b: int },
+    N,
+}
+
+fn sum(xs: [int]) -> int {
+    var t = 0;
+    for x in xs {
+        t += x;
+    }
+    return t;
+}
+
+fn pick(e: E) -> str {
+    return match e {
+        E.S(s) => s,
+        E.Pair { a, .. } => a,
+        E.N => "none",
+    };
+}
+
+extern fn c_double(a: int) -> int { return a * 2; }
+
+fn test_array_repeat_as_expression() {
+    assert(sum([7; 3]) == 21);
+}
+
+fn test_range_for_with_temporary_bound() {
+    var total = 0;
+    for i in 0.."abc".repeat(2).len() {
+        total += i;
+    }
+    assert(total == 15);
+}
+
+fn test_float_fmt_long_output() {
+    assert((1e300).fmt(2).len() == 127);
+}
+
+fn test_json_get_or_default_ownership() {
+    let j = json.parse("{\"a\": 1}");
+    let alt = j.get_or("missing", json.int(99));
+    assert(alt.as_int() == 99);
+    let hit = j.get_or("a", json.int(0));
+    assert(hit.as_int() == 1);
+}
+
+fn test_map_self_assign() {
+    var m: Map[str, str] = Map.new();
+    m.set("a", "hello".repeat(10));
+    m["a"] = m["a"];
+    assert(m["a"].len() == 50);
+}
+
+fn test_map_keys_values() {
+    var m: Map[str, int] = Map.new();
+    for i in 0..100 {
+        m.set(i.to_str(), i);
+    }
+    let ks = m.keys();
+    let vs = m.values();
+    assert(ks.len() == 100);
+    assert(vs.len() == 100);
+}
+
+fn test_struct_field_ownership() {
+    var i = 0;
+    while i < 100 {
+        var p = P { name: "n".repeat(i % 5 + 1), tags: ["a", "b"] };
+        let q = p;
+        p.name = "z".repeat(2);
+        assert(q.name.len() == i % 5 + 1);
+        assert(q.tags.len() == 2);
+        i += 1;
+    }
+}
+
+fn test_enum_match_ownership() {
+    var i = 0;
+    while i < 100 {
+        let e = E.Pair { a: "aa".repeat(2), b: i };
+        assert(pick(e) == "aaaa");
+        let e2 = E.S("sss".repeat(2));
+        assert(pick(e2) == "ssssss");
+        i += 1;
+    }
+}
+
+fn test_for_binding_survives_mutation() {
+    var a: [str] = ["abcdefgh".repeat(10)];
+    for s in a {
+        a.clear();
+        assert(s.len() == 80);
+    }
+    assert(a.len() == 0);
+}
+
+fn test_extern_body() {
+    assert(c_double(21) == 42);
+}
+
+fn test_unit_binding() {
+    let _ = print("");
+    var x = 1;
+    let _ = x;
+    assert(true);
+}
+
+fn bump(xs: [int]) {
+    xs.push(1);
+}
+
+fn test_unit_call_is_executed() {
+    var xs: [int] = [];
+    bump(xs);
+    assert(xs.len() == 1);
+    let _ = bump(xs);
+    assert(xs.len() == 2);
+    call_bump(xs);
+    assert(xs.len() == 3);
+}
+
+fn call_bump(xs: [int]) {
+    return bump(xs);
+}
+
+fn key_rebind() -> int {
+    var m: Map[int, int] = Map.new();
+    m.set(1, 10);
+    m.set(2, 20);
+    var k = 1;
+    if m.has(k) {
+        k = 2;
+        return m[k];
+    }
+    return 0;
+}
+
+fn alias_mutation() -> int {
+    var m: Map[str, int] = Map.new();
+    m.set("a", 1);
+    let n = m;
+    if m.has("a") {
+        n.set("a", 2);
+        return m["a"];
+    }
+    return 0;
+}
+
+fn alias_mutation_str() -> int {
+    var m: Map[str, str] = Map.new();
+    m.set("a", "x".repeat(10));
+    let n = m;
+    var r = 0;
+    if m.has("a") {
+        n.set("a", "y".repeat(5));
+        r = m["a"].len();
+    }
+    return r;
+}
+
+fn bump_map(m: Map[str, int]) -> bool {
+    m.set("a", 7);
+    return true;
+}
+
+fn guard_case() -> int {
+    var m: Map[str, int] = Map.new();
+    m.set("a", 1);
+    var r = 0;
+    if m.has("a") {
+        match 1 {
+            _ if bump_map(m) => {},
+            _ => {},
+        }
+        r = m["a"];
+    }
+    return r;
+}
+
+fn test_fusion_is_not_applied_unsafely() {
+    assert(key_rebind() == 20);
+    assert(alias_mutation() == 2);
+    assert(alias_mutation_str() == 5);
+    assert(guard_case() == 7);
+}
+
+fn test_array_reserve() {
+    var a: [int] = [];
+    a.reserve(1000);
+    assert(a.len() == 0);
+    a.push(7);
+    assert(a.len() == 1 && a[0] == 7);
+}
+
+fn test_has_get_fusion() {
+    var m: Map[str, int] = Map.new();
+    m.set("a", 1);
+    var total = 0;
+    for i in 0..10 {
+        if m.has("a") {
+            total += m["a"];
+        } else {
+            total += 100;
+        }
+    }
+    assert(total == 10);
+    if m.has("missing") {
+        total += 1000;
+    } else {
+        total += 7;
+    }
+    assert(total == 17);
+}
+
+fn test_integer_limits() {
+    let lo = -9223372036854775808;
+    let hi = 9223372036854775807;
+    assert(lo + 1 == -9223372036854775807);
+    assert(hi - 1 == 9223372036854775806);
+    assert(lo < hi);
+}
+
+fn test_map_key_zero() {
+    var m: Map[int, int] = Map.new();
+    m.set(0, 42);
+    assert(m.has(0));
+    assert(m[0] == 42);
+    assert(m.remove(0));
+    assert(!m.has(0));
+}
+
+fn test_map_clear_and_refill() {
+    var m: Map[int, int] = Map.new();
+    for i in 0..11 {
+        m.set(i, i);
+    }
+    for i in 0..11 {
+        m.remove(i);
+    }
+    m.clear();
+    for i in 0..16 {
+        m.set(100 + i, i);
+    }
+    assert(!m.has(9999));
+    assert(m.len() == 16);
+}
+
+fn test_concat_aliasing() {
+    var a = "x".repeat(100);
+    let b = a;
+    a = a + "y";
+    assert(b.len() == 100);
+    assert(a.len() == 101);
+    var s = "";
+    for i in 0..20000 {
+        s = s + "ab";
+    }
+    assert(s.len() == 40000);
+}
+
+fn test_utf8_codepoints() {
+    let s = "añb";
+    assert(s.len() == 4);        // bytes
+    assert(s.char_len() == 3);   // code points
+    assert(s.chars().len() == 3);
+    assert(s.char_at(0) == "a");
+    assert(s.char_at(1) == "ñ");
+    assert(s.char_at(2) == "ñ"); // a continuation byte maps to its whole character
+    assert(s.char_at(3) == "b");
+    assert(s[1] == "ñ");
+    let emoji = "😀x";
+    assert(emoji.len() == 5);
+    assert(emoji.char_len() == 2);
+    assert(emoji.chars().len() == 2);
+    assert(emoji.char_at(0) == "😀");
+}
+
+fn test_string_negatives() {
+    assert("ab" + "cd" == "abcd");
+    assert("a" != "b");
+    assert(!("abc" == "abd"));
+    assert("abc" < "abd");
+    assert("abc".find("bc") == 1);
+    assert("abc".chars().len() == 3);
+}
+
+fn test_mission01_regressions() {
+    // BUG-07: match in statement position with () arms
+    var hit = 0;
+    match 1 {
+        1 => { hit = 10; },
+        _ => { hit = 20; },
+    }
+    assert(hit == 10);
+
+    // BUG-08: inference for wrapping_* and mixed int + float
+    let w = 1.wrapping_add(2);
+    let mf = 1 + 2.5;
+    assert(w == 3);
+    assert(mf == 3.5);
+
+    // BUG-13: trim_start / trim_end preserve the opposite side
+    assert("  hi  ".trim_start() == "hi  ");
+    assert("  hi  ".trim_end() == "  hi");
+
+    // BUG-15: match pattern with i64::MIN
+    let lo = -9223372036854775808;
+    let r = match lo {
+        -9223372036854775808 => 1,
+        _ => 0,
+    };
+    assert(r == 1);
+
+    // Structural == and != on equatable structs and enums
+    let p1 = P { name: "ok", tags: ["a"] };
+    let _ = p1;
+    let e1 = E.S("hi");
+    let e2 = E.S("hi");
+    let e3 = E.N;
+    assert(e1 == e2);
+    assert(e1 != e3);
+}
+
+fn test_generic_inference_builtins() {
+    // Generic calls must not force argument types to an error type: these
+    // used to mis-infer unwrap_err/ok_or/os.args across a generic parameter.
+    let r: Result[int, str] = Err("boom");
+    let e = id_gen(r.unwrap_err());
+    assert(e == "boom");
+
+    let o: Option[int] = None;
+    let ro = o.ok_or("missing");
+    let m = id_gen(ro.unwrap_err());
+    assert(m == "missing");
+
+    let some: Option[int] = Some(5);
+    assert(some.ok_or("x").unwrap() == 5);
+
+    let args = id_gen(os.args());
+    assert(args.len() >= 1);
+    assert(args[0].len() > 0);
+}
+
+fn test_generated_name_collisions() {
+    let f = |x: int| -> int { x + 1 };
+    assert(f(41) == 42);
+    let s = __Closure_int_to_int { x: 7 };
+    assert(s.x == 7);
+
+    let h = thread.spawn(|| { let _ = 1 + 1; });
+    thread.join(h);
+    assert(__thread_fn_0() == 99);
+}
+
+fn test_json_float_roundtrip_exact() {
+    let vals = [1.2345678901234567, 0.1, 3.141592653589793, 1e-300, 1.7976931348623157e308];
+    for v in vals {
+        let enc = json.float(v).stringify();
+        let back = json.try_parse(enc).unwrap().as_float();
+        assert(back == v);
+    }
+    assert(json.float(0.1).stringify() == "0.10000000000000001");
+}
+
+fn test_json_try_parse_rejects_lone_surrogates() {
+    // Both json.is_valid and json.try_parse enforce strict RFC 8259 Unicode
+    // scalar values: unpaired surrogates and bad pairs are invalid, while a
+    // valid high+low surrogate pair is accepted and represents one code point.
+    let lone_high = "\"\\uD800\"";
+    assert(!json.is_valid(lone_high));
+    assert(json.try_parse(lone_high).is_err());
+    assert(!json.is_valid("\"\\uDC00\""));
+    assert(json.try_parse("\"\\uDC00\"").is_err());
+    assert(!json.is_valid("\"\\uD800\\u0041\""));
+    assert(json.try_parse("\"\\uD800\\uD800\"").is_err());
+    assert(json.try_parse("\"\\uD800x\"").is_err());
+    assert(json.try_parse("[\"\\uD800\"]").is_err());
+    assert(json.is_valid("\"\\uD800\\uDC00\""));
+    assert(json.is_valid("\"\\uD83D\\uDE00\""));
+    assert(json.try_parse("\"ok\"").is_ok());
+    assert(json.is_valid("1e999"));
+}
+
+fn test_fs_is_symlink_basic() {
+    let path = "quill_regression_symlink.tmp";
+    let _ = fs.remove(path);
+    assert(fs.write(path, "x"));
+    assert(!fs.is_symlink(path));
+    assert(!fs.is_symlink(path + ".missing"));
+    assert(!fs.is_symlink(os.cwd()));
+    assert(!fs.is_symlink(""));
+    assert(fs.remove(path));
+}
+
+fn main() {
+    test_array_repeat_as_expression();
+    test_range_for_with_temporary_bound();
+    test_float_fmt_long_output();
+    test_utf8_codepoints();
+    test_fusion_is_not_applied_unsafely();
+    test_array_reserve();
+    test_has_get_fusion();
+    test_integer_limits();
+    test_map_key_zero();
+    test_map_clear_and_refill();
+    test_concat_aliasing();
+    test_string_negatives();
+    test_json_get_or_default_ownership();
+    test_map_self_assign();
+    test_map_keys_values();
+    test_struct_field_ownership();
+    test_enum_match_ownership();
+    test_for_binding_survives_mutation();
+    test_extern_body();
+    test_unit_binding();
+    test_unit_call_is_executed();
+    test_mission01_regressions();
+    test_generic_inference_builtins();
+    test_generated_name_collisions();
+    test_json_float_roundtrip_exact();
+    test_json_try_parse_rejects_lone_surrogates();
+    test_fs_is_symlink_basic();
+}

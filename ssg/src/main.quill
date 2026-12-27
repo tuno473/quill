@@ -1,0 +1,25 @@
+import os;
+import config;
+import builder;
+
+fn main() {
+    let raw = os.args();
+    var args: [str] = [];
+    var i = 1;
+    while i < raw.len() {
+        args.push(raw[i]);
+        i += 1;
+    }
+    let opt_r = config.parse_options(args);
+    if opt_r.is_err() {
+        eprint("error: " + opt_r.unwrap_err() + "\n\n", config.usage_text());
+        exit(2);
+    }
+    let opt = opt_r.unwrap();
+    if opt.show_help && opt.command != "help" {
+        println(config.usage_text());
+        exit(0);
+    }
+    let rc = builder.run_command(opt);
+    exit(rc);
+}

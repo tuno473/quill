@@ -1,0 +1,169 @@
+// Memory-safety suite: literal guard elision and conservative last-use moves.
+// Run with scripts/check_memory.sh (ASan + UBSan + LSan).
+import json;
+
+struct P {
+    name: str,
+    tags: [str],
+}
+
+enum E {
+    S(str),
+    N,
+}
+
+fn id_str(s: str) -> str {
+    return s;
+}
+
+fn consume_str(s: str) -> int {
+    return s.len();
+}
+
+fn tail_move(s: str) -> str {
+    return s;
+}
+
+// Moving `local` into consume_str must not invalidate the ensures clause.
+fn ensure_after_move() -> int
+    ensures { local.len() == 4 && result == 4 }
+{
+    let local = "abcd".repeat(1);
+    return consume_str(local);
+}
+
+fn three(s: str) -> bool {
+    return s.len() == 3;
+}
+
+fn p_name_len(p: P) -> int {
+    return p.name.len();
+}
+
+fn temp_len(s: str) -> int {
+    return s.upper().len();
+}
+
+// Generating the ensures call itself must not trigger a last-use move.
+fn ensure_arg_check() -> int
+    ensures { three(keep) && keep.len() == 3 && result == 7 }
+{
+    let keep = "xyz".repeat(1);
+    return 7;
+}
+
+fn loop_moves() -> int {
+    var total = 0;
+    for i in 0..12 {
+        let s = "ab".repeat(i % 3 + 1);
+        if i % 4 == 0 { continue; }
+        let t = s;
+        if i % 5 == 0 { break; }
+        total += t.len();
+    }
+    var j = 0;
+    while j < 12 {
+        j += 1;
+        let w = "cd".repeat(j % 2 + 1);
+        if j > 8 { continue; }
+        let z = w;
+        total += z.len();
+    }
+    var k = 0;
+    loop {
+        k += 1;
+        let q = P { name: "lp".repeat(2), tags: ["a"] };
+        let own = q;
+        if k > 5 { break; }
+        total += own.name.len();
+    }
+    return total;
+}
+
+fn main() {
+    var i = 0;
+    while i < 400 {
+        // Literal receiver/argument guards (previously retained/released literals).
+        assert("ab".repeat(i % 3 + 1).len() == 2 * (i % 3 + 1));
+        assert("a-b-c".replace("-", ":").len() == 5);
+        assert("  xy  ".trim().len() == 2);
+        assert("abc".starts_with("a") && "abc".ends_with("c"));
+        assert("a,b".split(",").len() == 2);
+
+        // Last-use move through locals, owned parameters, tail returns.
+        let s = "hello".repeat(2);
+        let t = s;
+        let u = id_str(t);
+        let v = tail_move(u);
+        assert(v.len() == 10);
+        let arr = [v];
+        assert(arr[0].len() == 10);
+
+        // Struct field and enum literal transfers.
+        let name = "nm".repeat(2);
+        let pp = P { name: name, tags: ["z"] };
+        assert(pp.name == "nmnm" && pp.tags.len() == 1);
+        let es = "es".repeat(2);
+        let ee = E.S(es);
+        let picked = match ee {
+            E.S(x) => x,
+            E.N => "no",
+        };
+        assert(picked == "eses");
+
+        // get_or hit and miss paths with moved default arguments.
+        var m: Map[str, str] = Map.new();
+        m.set("k", "val".repeat(2));
+        let d1 = "def".repeat(2);
+        let hit = m.get_or("k", d1);
+        assert(hit == "valval");
+        let d2 = "def".repeat(2);
+        let miss = m.get_or("none", d2);
+        assert(miss == "defdef");
+
+        // Array push / insert / element assignment transfers.
+        var xs: [str] = [];
+        let a = "arr".repeat(2);
+        xs.push(a);
+        let b = "ins".repeat(2);
+        xs.insert(0, b);
+        assert(xs.len() == 2 && xs[0] == "insins" && xs[1] == "arrarr");
+        let c = "set".repeat(2);
+        xs[0] = c;
+        assert(xs[0] == "setset");
+
+        // Ownership transfer into json and between locals of owned container types.
+        let js = "js".repeat(3);
+        let j = json.str(js);
+        let j2 = j;
+        assert(j2.as_str() == "jsjsjs");
+        let xs0: [str] = ["x".repeat(2), "y".repeat(2)];
+        let xs1 = xs0;
+        assert(xs1.len() == 2 && xs1[1] == "yy");
+        var ys0: Map[str, str] = Map.new();
+        ys0.set("k", "v".repeat(2));
+        let ys1 = ys0;
+        assert(ys1["k"] == "vv");
+
+        // Moving the per-iteration binding of a for loop into a container.
+        var src: [str] = ["ab".repeat(2), "cd".repeat(2)];
+        var dst: [str] = [];
+        for v in src {
+            let own = v;
+            dst.push(own);
+        }
+        assert(dst.len() == 2 && dst[0] == "abab" && dst[1] == "cdcd");
+
+        // A returned expression must be evaluated before its operands are released.
+        assert(consume_str("abc".repeat(2)) == 6);
+        assert(p_name_len(P { name: "p".repeat(4), tags: [""; 0] }) == 4);
+        assert(temp_len("ab".repeat(3)) == 6);
+
+        // Requires/ensures stay valid around moved locals.
+        assert(ensure_after_move() == 4);
+        assert(ensure_arg_check() == 7);
+        assert(loop_moves() > 0);
+        i += 1;
+    }
+    println("ok");
+}

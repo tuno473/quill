@@ -1,0 +1,15 @@
+[package]
+name = "tasks_rs"
+version = "0.1.0"
+edition = "2021"
+license-file = "../../../LICENSE"
+
+[[bin]]
+name = "tasks_rs"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "=1.0.157"
+
+[profile.release]
+opt-level = 3

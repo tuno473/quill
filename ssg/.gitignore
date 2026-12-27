@@ -1,0 +1,12 @@
+# Local build artifacts of quill-ssg fixtures and examples.
+# The curated demo output in demo/dist is committed on purpose.
+examples/*/dist/
+examples/*/dist-*/
+examples/*/.quill-ssg/
+examples/*/.quill-ssg-work/
+demo/.quill-ssg/
+demo/.quill-ssg-work/
+demo/dist-*/
+src/.quill/
+tools/.quill/
+*.log

@@ -1,0 +1,146 @@
+// quill-test: hir-only
+// Phase 10B M6 memory/RC coverage for `?` propagation.
+// Run under ASan + UBSan + LSan by scripts/check_memory.sh.
+
+struct TryMemRec { a: str, b: str }
+
+fn mk_mem(prefix: str, n: int) -> str {
+    return prefix + ":" + n.to_str();
+}
+
+fn mem_res_str(ok: bool) -> Result[str, str] {
+    if ok { return Ok(mk_mem("ok", 2)); }
+    return Err(mk_mem("err", 3));
+}
+
+fn mem_res_int(ok: bool) -> Result[int, str] {
+    if ok { return Ok(2); }
+    return Err(mk_mem("n", 0));
+}
+
+fn mem_take(a: str, b: str) -> str {
+    return a + ":" + b;
+}
+
+fn mem_args(ok: bool) -> Result[str, str] {
+    let out = mem_take(mk_mem("left", 1), mem_res_str(ok)?);
+    return Ok(out);
+}
+
+fn mem_method(ok: bool) -> Result[str, str] {
+    let base = mk_mem("recv", 1);
+    let out = base.replace("recv", mem_res_str(ok)?);
+    return Ok(out);
+}
+
+fn mem_rec(ok: bool) -> Result[TryMemRec, str] {
+    let r = TryMemRec { a: mk_mem("a", 1), b: mem_res_str(ok)? };
+    return Ok(r);
+}
+
+fn mem_arr(ok: bool) -> Result[[str], str] {
+    let arr: [str] = [mk_mem("a", 1), mem_res_str(ok)?];
+    return Ok(arr);
+}
+
+fn mem_repeat(ok: bool) -> Result[[str], str] {
+    let arr = [mk_mem("x", 1); mem_res_int(ok)?];
+    return Ok(arr);
+}
+
+fn mem_compound(ok: bool) -> Result[(), str] {
+    var arr: [str] = [mk_mem("v", 1)];
+    arr[0] += mem_res_str(ok)?;
+    var m: Map[str, str] = Map.new();
+    m["k"] = mk_mem("m", 1);
+    m["k"] += mem_res_str(ok)?;
+    assert(arr[0] == "v:1ok:2" && m["k"] == "m:1ok:2");
+    return Ok(());
+}
+
+fn mem_keep(ok: bool) -> Result[str, str] {
+    let r: Result[str, str] = mem_res_str(ok);
+    let s = r?;
+    assert(r.is_ok());
+    assert(r.unwrap() == s);
+    return Ok(s);
+}
+
+fn mem_iter_fail(xs: [Option[int]]) -> Option[int] {
+    for x in xs {
+        let v = x?;
+        if v > 5 { return Some(v); }
+    }
+    return None;
+}
+
+fn mem_ensures(x: Option[int]) -> Option[int]
+    ensures { result.is_none() || result.unwrap() > 0 }
+{
+    let marker = mk_mem("e", 1);
+    let v = x?;
+    Some(v + marker.len() - marker.len())
+}
+
+fn mem_single_ensures(x: Option[int]) -> Option[int]
+    ensures { result.is_none() || result.unwrap() > 0 }
+{
+    let v = x?;
+    Some(v)
+}
+
+// Hoisted root aggregates observed by inline `ensures` on an early `?` exit.
+fn mem_early_arr(ok: bool) -> Option[str]
+    ensures { (arr.len() == 0 && arr.is_empty()) || result.is_none() }
+{
+    let v = if ok { Some(mk_mem("a", 1)) } else { None }?;
+    let arr: [str] = [];
+    return Some(v);
+}
+
+fn mem_early_map(ok: bool) -> Option[str]
+    ensures { (m.len() == 0) == result.is_none() && (!m.has("k")) == result.is_none() }
+{
+    let v = if ok { Some(mk_mem("a", 2)) } else { None }?;
+    var m: Map[str, int] = Map.new();
+    m["k"] = 1;
+    return Some(v + m.len().to_str());
+}
+
+fn main() {
+    assert(mem_args(true).unwrap() == "left:1:ok:2");
+    assert(mem_args(false).unwrap_err() == "err:3");
+    assert(mem_method(true).unwrap() == "ok:2:1");
+    assert(mem_method(false).unwrap_err() == "err:3");
+    let rec_ok = mem_rec(true).unwrap();
+    assert(rec_ok.a == "a:1");
+    assert(rec_ok.b == "ok:2");
+    assert(mem_rec(false).unwrap_err() == "err:3");
+    let arr_ok = mem_arr(true).unwrap();
+    assert(arr_ok.len() == 2);
+    assert(arr_ok[0] == "a:1");
+    assert(arr_ok[1] == "ok:2");
+    assert(mem_arr(false).unwrap_err() == "err:3");
+    let rep_ok = mem_repeat(true).unwrap();
+    assert(rep_ok.len() == 2);
+    assert(rep_ok[0] == "x:1");
+    assert(rep_ok[1] == "x:1");
+    assert(mem_repeat(false).unwrap_err() == "n:0");
+    assert(mem_compound(true).unwrap() == ());
+    assert(mem_compound(false).unwrap_err() == "err:3");
+    assert(mem_keep(true).unwrap() == "ok:2");
+    assert(mem_keep(false).unwrap_err() == "err:3");
+
+    let xs: [Option[int]] = [Some(1), None, Some(9)];
+    assert(mem_iter_fail(xs).is_none());
+    let ys: [Option[int]] = [Some(1), Some(9)];
+    assert(mem_iter_fail(ys).unwrap() == 9);
+    assert(mem_ensures(Some(3)).unwrap() == 3);
+    assert(mem_ensures(None).is_none());
+    assert(mem_single_ensures(Some(3)).unwrap() == 3);
+    assert(mem_single_ensures(None).is_none());
+    assert(mem_early_arr(true).unwrap() == "a:1");
+    assert(mem_early_arr(false).is_none());
+    assert(mem_early_map(true).unwrap() == "a:21");
+    assert(mem_early_map(false).is_none());
+}

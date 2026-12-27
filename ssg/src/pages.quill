@@ -1,0 +1,463 @@
+import json;
+import util;
+import frontmatter;
+import markdown;
+import config;
+
+// ---------------------------------------------------------------------------
+// Site model: documents, sections, navigation.
+// ---------------------------------------------------------------------------
+
+struct Doc {
+    source_rel: str,
+    source_path: str,
+    raw: str,
+    body: str,
+    body_start_line: int,
+    meta: Json,
+    is_index: bool,
+    is_draft: bool,
+    title: str,
+    section: str,
+    slug: str,
+    url: str,
+    output_rel: str,
+    template: str,
+    order: int,
+    date: str,
+    description: str,
+    excerpt: str,
+    tags: Json,
+    valid: bool,
+}
+
+struct Section {
+    dir: str,
+    title: str,
+    url: str,
+    output_rel: str,
+    index_doc: int,
+    pages: [int],
+    explicit: bool,
+}
+
+struct PagesResult {
+    docs: [Doc],
+    sections: [Section],
+    nav: Json,
+    diags: [Diag],
+    skipped_drafts: int,
+}
+
+fn humanize(name: str) -> str {
+    var s = name.replace("-", " ");
+    s = s.replace("_", " ");
+    s = s.trim();
+    if s.len() == 0 { return s; }
+    let c0 = s.char_at(0);
+    if c0 >= "a" && c0 <= "z" {
+        return c0.upper() + s.slice(1, s.len());
+    }
+    return s;
+}
+
+fn valid_slug(s: str) -> bool {
+    if s.len() == 0 || s == "." || s == ".." { return false; }
+    if s.starts_with(".") || s.starts_with("-") { return false; }
+    for ch in s.chars() {
+        if ch == "/" || ch == "\\" { return false; }
+        if ch == " " || ch == "\t" || ch == "\n" { return false; }
+        if ch == "-" || ch == "_" || ch == "." { continue; }
+        if ch >= "a" && ch <= "z" { continue; }
+        if ch >= "A" && ch <= "Z" { continue; }
+        if ch >= "0" && ch <= "9" { continue; }
+        // allow non-ASCII unicode characters in slugs (UTF-8 char is > 1 byte)
+        if ch.len() > 1 { continue; }
+        return false;
+    }
+    return true;
+}
+
+fn valid_template_name(name: str) -> bool {
+    return util.valid_template_name(name);
+}
+
+fn pad8(n: int) -> str {
+    var s = n.to_str();
+    while s.len() < 8 { s = "0" + s; }
+    return s;
+}
+
+fn invert_digits(s: str) -> str {
+    var out = "";
+    for ch in s.chars() {
+        if ch >= "0" && ch <= "9" {
+            let d = ch.to_int();
+            out += (9 - d).to_str();
+        } else {
+            out += ch;
+        }
+    }
+    return out;
+}
+
+fn page_json(d: Doc) -> Json {
+    let o = json.object();
+    o.set("title", json.str(d.title));
+    o.set("date", json.str(d.date));
+    o.set("description", json.str(d.description));
+    o.set("excerpt", json.str(d.excerpt));
+    o.set("tags", d.tags);
+    o.set("order", json.int(d.order));
+    o.set("draft", json.bool(d.is_draft));
+    o.set("template", json.str(d.template));
+    o.set("slug", json.str(d.slug));
+    o.set("url", json.str(d.url));
+    o.set("output", json.str(d.output_rel));
+    o.set("source", json.str(d.source_rel));
+    o.set("section", json.str(d.section));
+    o.set("is_index", json.bool(d.is_index));
+    return o;
+}
+
+fn list_page_json(d: Doc) -> Json {
+    let o = json.object();
+    o.set("title", json.str(d.title));
+    o.set("url", json.str(d.url));
+    o.set("date", json.str(d.date));
+    o.set("description", json.str(d.description));
+    o.set("excerpt", json.str(d.excerpt));
+    o.set("tags", d.tags);
+    o.set("order", json.int(d.order));
+    o.set("slug", json.str(d.slug));
+    o.set("section", json.str(d.section));
+    o.set("source", json.str(d.source_rel));
+    return o;
+}
+
+fn index_url(section: str) -> str {
+    if section.len() == 0 { return "/"; }
+    return "/" + section + "/";
+}
+
+fn index_output(doc_rel_dir: str) -> str {
+    if doc_rel_dir.len() == 0 { return "index.html"; }
+    return doc_rel_dir + "/index.html";
+}
+
+fn doc_url(section: str, slug: str, pretty: bool) -> str {
+    if pretty {
+        if section.len() == 0 { return "/" + slug + "/"; }
+        return "/" + section + "/" + slug + "/";
+    }
+    if section.len() == 0 { return "/" + slug + ".html"; }
+    return "/" + section + "/" + slug + ".html";
+}
+
+fn doc_output(section: str, slug: str, pretty: bool) -> str {
+    if pretty {
+        if section.len() == 0 { return slug + "/index.html"; }
+        return section + "/" + slug + "/index.html";
+    }
+    if section.len() == 0 { return slug + ".html"; }
+    return section + "/" + slug + ".html";
+}
+
+fn section_title(cfg: SiteConfig, dir: str, explicit_title: str, explicit: bool) -> str {
+    if dir.len() > 0 && cfg.section_titles.kind() == "object" && cfg.section_titles.has(dir) {
+        let v = cfg.section_titles.get(dir);
+        if v.kind() == "str" && v.as_str().trim().len() > 0 { return v.as_str(); }
+    }
+    if dir.len() == 0 {
+        if explicit && explicit_title.trim().len() > 0 { return explicit_title; }
+        return cfg.title;
+    }
+    if explicit && explicit_title.trim().len() > 0 { return explicit_title; }
+    let base = util.file_name(dir);
+    let h = humanize(base);
+    if h.len() > 0 { return h; }
+    return dir;
+}
+
+fn build_pages(cfg: SiteConfig, opt: Options) -> PagesResult {
+    var diags: [Diag] = [];
+    var docs: [Doc] = [];
+    var sections: [Section] = [];
+    var skipped_drafts = 0;
+    let content_abs_r = util.resolve_confined(cfg.root, cfg.content_dir);
+    if content_abs_r.is_err() {
+        diags.push(util.diag_error("E200", cfg.content_dir, 0, content_abs_r.unwrap_err()));
+        return PagesResult { docs: docs, sections: sections, nav: json.array(), diags: diags, skipped_drafts: skipped_drafts };
+    }
+    let content_abs = content_abs_r.unwrap();
+    let walk = util.walk_files(content_abs);
+    for werr in walk.errors {
+        diags.push(util.diag_error("E200", cfg.content_dir, 0, werr));
+    }
+    let files = walk.files;
+    files.sort();
+    for rel in files {
+        // skip hidden files/directories and non-markdown files
+        var hidden = false;
+        var is_md = true;
+        if !rel.lower().ends_with(".md") { is_md = false; }
+        for seg in rel.split("/") {
+            if seg.starts_with(".") { hidden = true; break; }
+        }
+        if hidden || !is_md { continue; }
+        let full = util.join_path(content_abs, rel);
+        let raw_r = util.read_text(full);
+        if raw_r.is_err() {
+            diags.push(util.diag_error("E200", full, 0, raw_r.unwrap_err()));
+            continue;
+        }
+        let raw = raw_r.unwrap();
+        let fm = frontmatter.parse_frontmatter(raw, full);
+        var fm_bad = false;
+        for d in fm.diags {
+            diags.push(d);
+            fm_bad = true;
+        }
+        if fm_bad { continue; }
+        let meta = fm.meta;
+        let draft = frontmatter.meta_bool(meta, "draft");
+        if draft && !opt.drafts {
+            skipped_drafts += 1;
+            continue;
+        }
+        var dir = util.dir_name(rel);
+        if dir == "." || dir == "/" { dir = ""; }
+        let fname = util.file_name(rel);
+        let base = util.strip_last_ext(fname);
+        let is_index = base == "index";
+        let body = fm.body;
+        let body_start = fm.body_start_line;
+        var title = frontmatter.meta_str(meta, "title").trim();
+        let heading = markdown.first_heading(body).trim();
+        if title.len() == 0 { title = heading; }
+        var slug = base;
+        let explicit_slug = frontmatter.meta_str(meta, "slug").trim();
+        if is_index {
+            slug = "";
+        } else if explicit_slug.len() > 0 {
+            slug = explicit_slug;
+            if !valid_slug(slug) {
+                diags.push(util.diag_error("E204", full, 1, "invalid slug '" + slug + "' (use letters, digits, '-', '_', '.'; no slashes or spaces)"));
+                continue;
+            }
+        } else {
+            slug = util.sanitize_slug(base);
+            if !valid_slug(slug) {
+                diags.push(util.diag_error("E204", full, 1, "cannot derive a valid slug from filename '" + fname + "'; set 'slug' in frontmatter"));
+                continue;
+            }
+        }
+        if title.len() == 0 {
+            if is_index { title = section_title(cfg, dir, "", false); }
+            else { title = humanize(slug); }
+        }
+        var tpl = frontmatter.meta_str(meta, "template").trim();
+        if tpl.len() == 0 {
+            tpl = if is_index { cfg.index_template } else { cfg.default_template };
+        }
+        if !valid_template_name(tpl) {
+            diags.push(util.diag_error("E208", full, 1, "invalid template name '" + tpl + "'"));
+            continue;
+        }
+        let url = if is_index { index_url(dir) } else { doc_url(dir, slug, cfg.pretty_urls) };
+        let out_rel = if is_index { index_output(dir) } else { doc_output(dir, slug, cfg.pretty_urls) };
+        if !config.is_safe_rel_path(out_rel) {
+            diags.push(util.diag_error("E204", full, 1, "unsafe output path '" + out_rel + "' derived from '" + rel + "'"));
+            continue;
+        }
+        if !config.is_safe_rel_path(index_output(dir)) {
+            diags.push(util.diag_error("E204", full, 1, "unsafe section output path '" + index_output(dir) + "' derived from '" + rel + "'"));
+            continue;
+        }
+        let date = frontmatter.meta_str(meta, "date").trim();
+        let description = frontmatter.meta_str(meta, "description");
+        let excerpt = markdown.excerpt(body, 180);
+        let tags = frontmatter.meta_tags(meta);
+        let order = frontmatter.meta_int(meta, "order");
+        docs.push(Doc {
+            source_rel: rel,
+            source_path: full,
+            raw: raw,
+            body: body,
+            body_start_line: body_start,
+            meta: meta,
+            is_index: is_index,
+            is_draft: draft,
+            title: title,
+            section: dir,
+            slug: slug,
+            url: url,
+            output_rel: out_rel,
+            template: tpl,
+            order: order,
+            date: date,
+            description: description,
+            excerpt: excerpt,
+            tags: tags,
+            valid: true,
+        });
+    }
+
+    // Duplicate URL / output detection (lexicographically first source wins).
+    var seen_url: Map[str, int] = Map.new();
+    var seen_out: Map[str, int] = Map.new();
+    var duplicate: [bool] = [];
+    for i in 0 .. docs.len() { duplicate.push(false); }
+    for i in 0 .. docs.len() {
+        let d = docs[i];
+        if seen_url.has(d.url) {
+            diags.push(util.diag_error("E205", d.source_path, 1, "duplicate page URL '" + d.url + "' (also produced by '" + docs[seen_url.get(d.url)].source_rel + "')"));
+            duplicate[i] = true;
+            docs[i].valid = false;
+        } else if seen_out.has(d.output_rel) {
+            diags.push(util.diag_error("E205", d.source_path, 1, "duplicate output path '" + d.output_rel + "' (also produced by '" + docs[seen_out.get(d.output_rel)].source_rel + "')"));
+            duplicate[i] = true;
+            docs[i].valid = false;
+        } else {
+            seen_url.set(d.url, i);
+            seen_out.set(d.output_rel, i);
+        }
+    }
+
+    // Collect sections in deterministic order.
+    var section_map: Map[str, int] = Map.new();
+    var sec_dirs: [str] = [];
+    var i = 0;
+    while i < docs.len() {
+        if duplicate[i] { i += 1; continue; }
+        let s = docs[i].section;
+        if !section_map.has(s) {
+            let sec_out = index_output(s);
+            if !config.is_safe_rel_path(sec_out) {
+                diags.push(util.diag_error("E204", docs[i].source_path, 1, "unsafe section output path '" + sec_out + "'"));
+                i += 1;
+                continue;
+            }
+            section_map.set(s, sections.len());
+            sections.push(Section {
+                dir: s,
+                title: "",
+                url: index_url(s),
+                output_rel: index_output(s),
+                index_doc: -1,
+                pages: [],
+                explicit: false,
+            });
+            sec_dirs.push(s);
+        }
+        i += 1;
+    }
+    // Always provide a root section (home page), even for an empty site.
+    if !section_map.has("") {
+        section_map.set("", sections.len());
+        sections.push(Section { dir: "", title: "", url: "/", output_rel: "index.html", index_doc: -1, pages: [], explicit: false });
+        sec_dirs.push("");
+    }
+    // Attach explicit indexes and collect non-index pages per section.
+    i = 0;
+    while i < docs.len() {
+        if duplicate[i] { i += 1; continue; }
+        let d = docs[i];
+        let si = section_map.get(d.section);
+        if d.is_index {
+            if sections[si].index_doc < 0 {
+                sections[si].index_doc = i;
+                sections[si].explicit = true;
+            }
+        } else {
+            var pg: [int] = sections[si].pages;
+            pg.push(i);
+            sections[si].pages = pg;
+        }
+        i += 1;
+    }
+    // Sort sections by directory (root "" first naturally).
+    var order_keys: [str] = [];
+    for si in 0 .. sections.len() {
+        order_keys.push(sections[si].dir + "\t" + si.to_str());
+    }
+    order_keys.sort();
+    var sorted_sections: [Section] = [];
+    for k in order_keys {
+        var dir_part = k;
+        let cut = k.find("\t");
+        if cut >= 0 { dir_part = k.slice(0, cut); }
+        let si = section_map.get(dir_part);
+        sorted_sections.push(sections[si]);
+    }
+    sections = sorted_sections;
+
+    // Sort pages within each section: order asc (unset last), date desc, title, url.
+    var sorted_docs_pages: [Section] = [];
+    for sec in sections {
+        var key_to_idx: Map[str, int] = Map.new();
+        var keys: [str] = [];
+        for idx in sec.pages {
+            let d = docs[idx];
+            let ord = if d.order > 0 { d.order } else { 99999999 };
+            let dkey = if d.date.len() > 0 { invert_digits(d.date) } else { "9999-99-99" };
+            let k = pad8(ord) + "|" + dkey + "|" + d.title.lower() + "|" + d.url + "|" + idx.to_str();
+            key_to_idx.set(k, idx);
+            keys.push(k);
+        }
+        keys.sort();
+        var new_pages: [int] = [];
+        for k in keys { new_pages.push(key_to_idx.get(k)); }
+        var ns = Section {
+            dir: sec.dir,
+            title: sec.title,
+            url: sec.url,
+            output_rel: sec.output_rel,
+            index_doc: sec.index_doc,
+            pages: new_pages,
+            explicit: sec.explicit,
+        };
+        // Resolve title (explicit index title, then config, then directory name).
+        var explicit_title = "";
+        if sec.index_doc >= 0 { explicit_title = docs[sec.index_doc].title; }
+        ns.title = section_title(cfg, sec.dir, explicit_title, sec.explicit);
+        sorted_docs_pages.push(ns);
+    }
+    sections = sorted_docs_pages;
+
+    // Navigation: explicit config nav, else section indexes.
+    var nav = cfg.nav;
+    if nav.len() == 0 {
+        var auto_nav = json.array();
+        for sec in sections {
+            let item = json.object();
+            item.set("title", json.str(sec.title));
+            item.set("url", json.str(sec.url));
+            auto_nav.push(item);
+        }
+        nav = auto_nav;
+    }
+
+    return PagesResult { docs: docs, sections: sections, nav: nav, diags: diags, skipped_drafts: skipped_drafts };
+}
+
+fn pages_list(docs: [Doc], idxs: [int]) -> Json {
+    let arr = json.array();
+    for idx in idxs { arr.push(list_page_json(docs[idx])); }
+    return arr;
+}
+
+fn sections_list(sections: [Section]) -> Json {
+    let arr = json.array();
+    for sec in sections {
+        let o = json.object();
+        o.set("title", json.str(sec.title));
+        o.set("url", json.str(sec.url));
+        o.set("dir", json.str(sec.dir));
+        o.set("output", json.str(sec.output_rel));
+        o.set("pages", json.int(sec.pages.len()));
+        o.set("explicit", json.bool(sec.explicit));
+        arr.push(o);
+    }
+    return arr;
+}

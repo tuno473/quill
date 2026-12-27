@@ -1,0 +1,16 @@
+[package]
+name = "processor_rs"
+version = "0.1.0"
+edition = "2021"
+license-file = "../../../LICENSE"
+
+[[bin]]
+name = "processor_rs"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { version = "=1.0.157", features = ["unbounded_depth"] }
+
+[profile.release]
+opt-level = 3

@@ -1,0 +1,191 @@
+import json;
+import util;
+
+// Frontmatter: optional YAML-ish block delimited by --- lines.
+// Supported: key: value (strings), bool for draft, int for order,
+// comma or [a, b] list for tags. Unknown keys remain strings.
+
+struct FrontMatter {
+    meta: Json,
+    body: str,
+    body_start_line: int,
+    diags: [Diag],
+}
+
+fn unquote(s: str) -> str {
+    var t = s.trim();
+    if t.len() >= 2 {
+        if t.starts_with("\"") && t.ends_with("\"") {
+            return t.slice(1, t.len() - 1);
+        }
+        if t.starts_with("'") && t.ends_with("'") {
+            return t.slice(1, t.len() - 1);
+        }
+    }
+    return t;
+}
+
+fn valid_key(k: str) -> bool {
+    if k.len() == 0 { return false; }
+    for ch in k.chars() {
+        if ch == "_" || ch == "-" { continue; }
+        if ch >= "a" && ch <= "z" { continue; }
+        if ch >= "A" && ch <= "Z" { continue; }
+        if ch >= "0" && ch <= "9" { continue; }
+        return false;
+    }
+    return true;
+}
+
+fn parse_bool_value(s: str) -> Result[bool, str] {
+    let t = s.trim().lower();
+    if t == "true" || t == "yes" || t == "1" { return Ok(true); }
+    if t == "false" || t == "no" || t == "0" { return Ok(false); }
+    return Err("expected a boolean (true/false)");
+}
+
+fn parse_tags_value(s: str) -> [str] {
+    var t = s.trim();
+    if t.starts_with("[") && t.ends_with("]") && t.len() >= 2 {
+        t = t.slice(1, t.len() - 1).trim();
+    }
+    var out: [str] = [];
+    if t.len() == 0 { return out; }
+    for part in t.split(",") {
+        let v = unquote(part);
+        if v.len() > 0 { out.push(v); }
+    }
+    return out;
+}
+
+fn parse_frontmatter(text: str, file: str) -> FrontMatter {
+    var meta = json.object();
+    var diags: [Diag] = [];
+    let raw_lines = text.split("\n");
+    var lines: [str] = [];
+    for ln in raw_lines {
+        if ln.ends_with("\r") { lines.push(ln.slice(0, ln.len() - 1)); }
+        else { lines.push(ln); }
+    }
+    if lines.len() == 0 || lines[0].trim() != "---" {
+        return FrontMatter { meta: meta, body: text, body_start_line: 1, diags: diags };
+    }
+    var close_idx = -1;
+    var i = 1;
+    while i < lines.len() {
+        let t = lines[i].trim();
+        if t == "---" || t == "..." { close_idx = i; break; }
+        i += 1;
+    }
+    if close_idx < 0 {
+        diags.push(util.diag_error("E201", file, 1, "unterminated frontmatter block (missing closing '---')"));
+        return FrontMatter { meta: meta, body: text, body_start_line: 1, diags: diags };
+    }
+    var j = 1;
+    while j < close_idx {
+        let line = lines[j];
+        let line_no = j + 1;
+        let trimmed = line.trim();
+        if trimmed.len() == 0 || trimmed.starts_with("#") { j += 1; continue; }
+        let colon = line.find(":");
+        if colon <= 0 {
+            diags.push(util.diag_error("E202", file, line_no, "frontmatter line must be 'key: value'"));
+            j += 1;
+            continue;
+        }
+        let key = line.slice(0, colon).trim();
+        let val = line.slice(colon + 1, line.len()).trim();
+        if !valid_key(key) {
+            diags.push(util.diag_error("E202", file, line_no, "invalid frontmatter key '" + key + "'"));
+            j += 1;
+            continue;
+        }
+        if meta.has(key) {
+            diags.push(util.diag_error("E202", file, line_no, "duplicate frontmatter key '" + key + "'"));
+        }
+        if key == "draft" {
+            let b = parse_bool_value(val);
+            if b.is_err() {
+                diags.push(util.diag_error("E202", file, line_no, "invalid value for 'draft': " + b.unwrap_err()));
+                meta.set(key, json.bool(false));
+            } else {
+                meta.set(key, json.bool(b.unwrap()));
+            }
+        } else if key == "order" {
+            let n = val.to_int();
+            var is_int = val.len() > 0;
+            if is_int {
+                for ch in val.chars() {
+                    if ch < "0" || ch > "9" { is_int = false; break; }
+                }
+            }
+            if !is_int {
+                diags.push(util.diag_error("E202", file, line_no, "invalid value for 'order': expected a non-negative integer"));
+                meta.set(key, json.int(0));
+            } else {
+                meta.set(key, json.int(n));
+            }
+        } else if key == "tags" {
+            var arr: [str] = [];
+            for tg in parse_tags_value(val) { arr.push(tg); }
+            if val.len() == 0 {
+                // block list: following "- item" lines
+                var nxt = j + 1;
+                while nxt < close_idx {
+                    let lt = lines[nxt].trim();
+                    if lt.starts_with("- ") {
+                        let item = unquote(lt.slice(2, lt.len()));
+                        if item.len() > 0 { arr.push(item); }
+                        nxt += 1;
+                    } else if lt.len() == 0 || lt.starts_with("#") {
+                        nxt += 1;
+                    } else {
+                        break;
+                    }
+                }
+                j = nxt - 1;
+            }
+            meta.set(key, util.json_str_array(arr));
+        } else {
+            meta.set(key, json.str(unquote(val)));
+        }
+        j += 1;
+    }
+    var body = "";
+    var k = close_idx + 1;
+    while k < lines.len() {
+        body += lines[k];
+        if k + 1 < lines.len() { body += "\n"; }
+        k += 1;
+    }
+    return FrontMatter { meta: meta, body: body, body_start_line: close_idx + 2, diags: diags };
+}
+
+fn meta_str(meta: Json, key: str) -> str {
+    if !meta.has(key) { return ""; }
+    let v = meta.get(key);
+    if v.kind() == "str" { return v.as_str(); }
+    return "";
+}
+
+fn meta_bool(meta: Json, key: str) -> bool {
+    if !meta.has(key) { return false; }
+    let v = meta.get(key);
+    if v.kind() == "bool" { return v.as_bool(); }
+    return false;
+}
+
+fn meta_int(meta: Json, key: str) -> int {
+    if !meta.has(key) { return 0; }
+    let v = meta.get(key);
+    if v.kind() == "int" { return v.as_int(); }
+    return 0;
+}
+
+fn meta_tags(meta: Json) -> Json {
+    if meta.has("tags") {
+        let v = meta.get("tags");
+        if v.kind() == "array" { return v; }
+    }
+    return json.array();
+}

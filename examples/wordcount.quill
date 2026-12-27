@@ -1,0 +1,30 @@
+import fs;
+import os;
+
+fn count_words(text: str) -> Map[str, int] {
+    var counts: Map[str, int] = Map.new();
+    for raw in text.split("\n") {
+        for word in raw.trim().lower().split(" ") {
+            if word.len() == 0 { continue; }
+            let cur = counts.get_or(word, 0);
+            counts.set(word, cur + 1);
+        }
+    }
+    return counts;
+}
+
+fn main() {
+    let args = os.args();
+    let text = if args.len() > 1 {
+        fs.read(args[1])
+    } else {
+        "the quick brown fox jumps over the lazy dog\n the dog barks"
+    };
+    let counts = count_words(text);
+    let words = counts.keys();
+    words.sort();
+    for w in words {
+        println(w, ": ", counts.get(w));
+    }
+    println("unique words: ", words.len());
+}

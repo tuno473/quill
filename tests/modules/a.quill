@@ -1,0 +1,29 @@
+import b;
+
+struct Config {
+    x: int,
+}
+
+struct S {
+    t: T,
+}
+
+fn shared() -> int {
+    return 1;
+}
+
+fn make() -> S {
+    return S { t: T { x: 7 } };
+}
+
+fn use_it(s: S) -> int {
+    return s.t.x;
+}
+
+fn make_a() -> Config {
+    return Config { x: 1 };
+}
+
+fn read_a(c: Config) -> int {
+    return c.x;
+}

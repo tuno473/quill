@@ -1,0 +1,191 @@
+// quill-test: hir-only
+// H-3 regression: early-exit `ensures` must never dereference NULL zero values
+// of hoisted locals. Every root `let` local referenced by an `ensures` clause
+// is initialized at entry to the canonical valid zero of its type, so every
+// contract below is true with that defined zero value and the program exits 0.
+
+struct Person {
+    name: str,
+    tags: [str],
+}
+
+struct Outer {
+    p: Person,
+    label: str,
+}
+
+struct Box {
+    vals: [str],
+    n: int,
+}
+
+enum E {
+    A(str),
+    B,
+}
+
+// Early `?` exit with a str field read in ensures.
+fn early_field(x: int) -> Option[int]
+    ensures { p.name.len() > 0 || x < 0 }
+{
+    let v = None?;
+    let p = Person { name: "bob", tags: ["a"] };
+    return Some(v);
+}
+
+// Early `?` exit with an array method read in ensures.
+fn early_contains(x: int) -> Option[int]
+    ensures { xs.contains("a") || x < 0 }
+{
+    let v = None?;
+    let xs: [str] = ["a"];
+    return Some(v);
+}
+
+// Nested struct field.
+fn early_nested(x: int) -> Option[int]
+    ensures { o.p.name.len() == 0 || x < 0 }
+{
+    let v = None?;
+    let o = Outer { p: Person { name: "bob", tags: ["a"] }, label: "L" };
+    return Some(v);
+}
+
+// Struct field that is an array, then `contains`.
+fn early_box_array(x: int) -> Option[int]
+    ensures { b.vals.contains("a") || x < 0 }
+{
+    let v = None?;
+    let b = Box { vals: ["a"], n: 1 };
+    return Some(v);
+}
+
+// String is_empty on a valid-zero string.
+fn early_is_empty(x: int) -> Option[int]
+    ensures { p.name.is_empty() || x < 0 }
+{
+    let v = None?;
+    let p = Person { name: "bob", tags: ["a"] };
+    return Some(v);
+}
+
+// Direct early `return` (ensures inline at each return).
+fn early_return(x: int) -> Option[int]
+    ensures { p.name.len() == 0 || p.name.len() == 3 }
+{
+    if x > 0 {
+        return Some(1);
+    }
+    let p = Person { name: "bob", tags: ["a"] };
+    return Some(2);
+}
+
+// Array len on the valid-zero (fresh empty) array.
+fn early_arr_len(x: int) -> Option[int]
+    ensures { xs.len() == 0 || x < 0 }
+{
+    let v = None?;
+    let xs: [str] = ["a"];
+    return Some(v);
+}
+
+// Map methods on the valid-zero (fresh empty) map.
+fn early_map(x: int) -> Option[int]
+    ensures { (m.len() == 0 && !m.has("k")) || x < 0 }
+{
+    let v = None?;
+    var m: Map[str, int] = Map.new();
+    m["k"] = 1;
+    return Some(v);
+}
+
+// Option field/method on the valid-zero (None) option.
+fn early_option(x: int) -> Option[int]
+    ensures { o.is_none() || x < 0 }
+{
+    let v = None?;
+    let o: Option[int] = Some(5);
+    return Some(v);
+}
+
+// Option.unwrap_or on the valid-zero (None) option yields the default.
+fn early_option_or(x: int) -> Option[int]
+    ensures { o.unwrap_or(0) == 0 || x < 0 }
+{
+    let v = None?;
+    let o: Option[int] = Some(5);
+    return Some(v);
+}
+
+// Result on the valid-zero (Ok with valid-zero payload).
+fn early_result(x: int) -> Option[int]
+    ensures { r.is_ok() || x < 0 }
+{
+    let v = None?;
+    let r: Result[str, int] = Ok("v".repeat(2));
+    return Some(v);
+}
+
+// Unwrap of the valid-zero Result[str, int] yields the empty-string payload,
+// so .len() is 0 (not a NULL dereference).
+fn early_result_unwrap(x: int) -> Option[int]
+    ensures { r.unwrap().len() == 0 || x < 0 }
+{
+    let v = None?;
+    let r: Result[str, int] = Ok("v".repeat(2));
+    return Some(v);
+}
+
+// JSON value on the valid-zero (JSON null).
+fn early_json(x: int) -> Option[int]
+    ensures { j.is_null() || x < 0 }
+{
+    let v = None?;
+    let j = json.parse("{\"k\": 1}");
+    return Some(v);
+}
+
+// User enum on the valid-zero (first variant with valid-zero payload).
+fn early_enum(x: int) -> Option[int]
+    ensures { match e { E.A(s) => s.len() == 0, E.B => false } || x < 0 }
+{
+    let v = None?;
+    let e = E.A("bob".repeat(1));
+    return Some(v);
+}
+
+// Normal (fully initialized) path still sees real values.
+fn early_ok_path(x: int) -> Option[int]
+    ensures { p.name.len() > 0 || x < 0 }
+{
+    let p = Person { name: "bob", tags: ["a"] };
+    return Some(x);
+}
+
+fn main() {
+    assert(early_field(-1).is_none());
+    assert(early_contains(-1).is_none());
+    assert(early_nested(-1).is_none());
+    assert(early_box_array(-1).is_none());
+    assert(early_is_empty(-1).is_none());
+    assert(early_return(1).unwrap() == 1);
+    assert(early_return(0).unwrap() == 2);
+    assert(early_arr_len(-1).is_none());
+    assert(early_map(-1).is_none());
+    assert(early_option(-1).is_none());
+    assert(early_option_or(-1).is_none());
+    assert(early_result(-1).is_none());
+    assert(early_result_unwrap(-1).is_none());
+    assert(early_json(-1).is_none());
+    assert(early_enum(-1).is_none());
+    assert(early_ok_path(7).unwrap() == 7);
+
+    var i = 0;
+    while i < 100 {
+        assert(early_field(-1).is_none());
+        assert(early_contains(-1).is_none());
+        assert(early_result_unwrap(-1).is_none());
+        i += 1;
+    }
+    println("ok");
+}

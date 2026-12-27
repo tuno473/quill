@@ -1,0 +1,45 @@
+// Concurrent runtime pools under sanitizers: four thread.spawn workers churn
+// strings, maps and JSON in parallel and then exit. The thread-exit
+// destructor must return every cached block to the allocator (LSan), and no
+// worker may corrupt shared runtime state (UBSan/ASan).
+import json;
+
+fn churn(seed: int) {
+    var i = 0;
+    while i < 120 {
+        var s = "abcdefghij".repeat(3 + (i % 7));
+        s = s + "k" + seed.to_str();
+        var m: Map[str, str] = Map.new();
+        var j = 0;
+        while j < 20 {
+            m.set("k" + j.to_str(), s + j.to_str());
+            j = j + 1;
+        }
+        var total = 0;
+        var k = 0;
+        while k < 20 {
+            total = total + m.get("k" + k.to_str()).len();
+            k = k + 1;
+        }
+        let doc = "{\"n\":" + total.to_str() + ",\"s\":\"" + s + "\",\"a\":[1,2,3,true,null]}";
+        let parsed = json.parse(doc);
+        let enc = parsed.stringify();
+        let again = json.parse(enc);
+        if again.get("n").as_int() != total {
+            println("bad roundtrip");
+        }
+        i = i + 1;
+    }
+}
+
+fn main() {
+    let h1 = thread.spawn(|| { churn(1); });
+    let h2 = thread.spawn(|| { churn(2); });
+    let h3 = thread.spawn(|| { churn(3); });
+    let h4 = thread.spawn(|| { churn(4); });
+    thread.join(h1);
+    thread.join(h2);
+    thread.join(h3);
+    thread.join(h4);
+    println("threads-ok");
+}

@@ -1,0 +1,19 @@
+struct Config {
+    y: str,
+}
+
+struct T {
+    x: int,
+}
+
+fn shared() -> int {
+    return 2;
+}
+
+fn make_b() -> Config {
+    return Config { y: "bee" };
+}
+
+fn read_b(c: Config) -> str {
+    return c.y;
+}

@@ -1,0 +1,61 @@
+// Field assignment through array element lvalues (audit M-3).
+struct S {
+    x: int,
+    label: str,
+}
+
+struct Outer {
+    inner: S,
+}
+
+struct Deep {
+    items: [Outer],
+}
+
+fn get_arr() -> [S] {
+    return [S { x: 100, label: "g" }];
+}
+
+fn mark_pos(pos: [int]) -> int {
+    pos.push(1);
+    return 77;
+}
+
+fn main() {
+    var arr: [S] = [S { x: 1, label: "a" }, S { x: 2, label: "b" }];
+    arr[0].x = 5;
+    assert(arr[0].x == 5);
+    arr[1].x += 10;
+    assert(arr[1].x == 12);
+    arr[1].label = arr[1].label + "!";
+    assert(arr[1].label == "b!");
+
+    // The element index is captured before the RHS runs.
+    var pos: [int] = [];
+    arr[pos.len()].x = mark_pos(pos);
+    assert(pos.len() == 1);
+    assert(arr[0].x == 77);
+    assert(arr[1].x == 12);
+
+    // Nested field/index chains.
+    var d = Deep { items: [Outer { inner: S { x: 1, label: "d" } }] };
+    d.items[0].inner.x = 42;
+    assert(d.items[0].inner.x == 42);
+    d.items[0].inner.x += 8;
+    assert(d.items[0].inner.x == 50);
+    d.items[0].inner.label = "nested";
+    assert(d.items[0].inner.label == "nested");
+
+    // Non-identifier array bases remain addressable (matching Index rules).
+    get_arr()[0].x = 9;
+    get_arr()[0].x += 1;
+
+    // Replacing an owned string field through an element releases cleanly.
+    var i = 0;
+    while i < 20 {
+        var tmp: [S] = [S { x: 0, label: "old" + i.to_str() }];
+        tmp[0].label = "new" + i.to_str();
+        assert(tmp[0].label == "new" + i.to_str());
+        i += 1;
+    }
+}

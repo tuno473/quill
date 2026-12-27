@@ -1,0 +1,20 @@
+import os;
+
+struct Node {
+    child: [Node],
+}
+
+fn main() {
+    var depth = 0;
+    let args = os.args();
+    if args.len() > 1 {
+        depth = args[1].to_int();
+    }
+    var n = Node { child: [] };
+    var i = 0;
+    while i < depth {
+        n = Node { child: [n] };
+        i += 1;
+    }
+    println("built");
+}

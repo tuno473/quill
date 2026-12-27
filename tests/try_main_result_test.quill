@@ -1,0 +1,18 @@
+// quill-test: hir-only
+// `?` inside `main() -> Result[(), str]`: Ok path continues, Err path is
+// observed explicitly, and a later `?` still propagates correctly.
+
+fn step(ok: bool) -> Result[int, str] {
+    if ok { return Ok(3); }
+    return Err("step-fail");
+}
+
+fn main() -> Result[(), str] {
+    let a = step(true)?;
+    assert(a == 3);
+    let failed = step(false);
+    assert(failed.unwrap_err() == "step-fail");
+    let b = step(true)?;
+    assert(b == 3);
+    return Ok(());
+}

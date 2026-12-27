@@ -1,0 +1,2 @@
+import "he-lper" as h;
+fn main() { println(h.twice(21)); }

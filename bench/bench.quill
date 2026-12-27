@@ -1,0 +1,13 @@
+fn fib(n: int) -> int {
+    if n < 2 { return n; }
+    return fib(n - 1) + fib(n - 2);
+}
+
+fn main() {
+    var s = 0;
+    for i in 0..200000000 {
+        s += i % 7;
+    }
+    let f = fib(34);
+    println(s, " ", f);
+}

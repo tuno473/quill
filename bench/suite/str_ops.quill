@@ -1,0 +1,10 @@
+fn main() {
+    var s = "";
+    for i in 0..20000 {
+        s = s + "alpha,beta,gamma;";
+    }
+    let parts = s.split(";");
+    let replaced = s.replace("beta", "BETA");
+    let joined = parts.join(":");
+    println(parts.len(), " ", replaced.len(), " ", joined.len());
+}

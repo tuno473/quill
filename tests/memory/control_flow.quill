@@ -1,0 +1,61 @@
+// Memory-safety suite: early exits must release exactly once.
+struct P { name: str }
+
+fn loop_case() -> int {
+    var total = 0;
+    for i in 0..20 {
+        let p = P { name: "x".repeat(i + 1) };
+        if i % 3 == 0 { continue; }
+        if i > 15 { break; }
+        total += p.name.len();
+    }
+    return total;
+}
+
+fn match_return(p: P) -> str {
+    return match p.name {
+        "hellohello" => p.name,
+        _ => {
+            let r = p.name;
+            return r;
+        }
+    };
+}
+
+fn early_return() -> str {
+    let p = P { name: "early".repeat(3) };
+    if p.name.len() > 0 {
+        return p.name;
+    }
+    return "none";
+}
+
+fn ensures_with_temp(s: str) -> str
+    ensures { result.trim().len() > 0 }
+{
+    return s;
+}
+
+// BUG-04: return if/match inside a branch must not leak a scope frame.
+fn return_if_branch(c: bool) -> str {
+    if c {
+        return if true { "a".repeat(2) } else { "b".repeat(2) };
+    }
+    let s = "c".repeat(2);
+    return s;
+}
+
+fn main() {
+    var i = 0;
+    while i < 2000 {
+        assert(loop_case() > 0);
+        let r = match_return(P { name: "hello".repeat(2) });
+        assert(r.len() == 10);
+        assert(early_return().len() == 15);
+        assert(ensures_with_temp(" abc ").len() == 5);
+        assert(return_if_branch(true) == "aa");
+        assert(return_if_branch(false) == "cc");
+        i += 1;
+    }
+    println("ok");
+}

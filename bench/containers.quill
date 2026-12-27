@@ -1,0 +1,43 @@
+struct P {
+    x: int,
+    y: int,
+}
+
+enum E {
+    A(int),
+    B { s: str },
+    C,
+}
+
+fn main() {
+    var arr: [int] = [];
+    var m: Map[int, int] = Map.new();
+    var s = "";
+    var acc = 0;
+    var p = P { x: 1, y: 2 };
+    for i in 0..2000000 {
+        arr.push(i);
+        if arr.len() > 16 {
+            acc += arr.pop();
+        }
+        m.set(i % 1000, i);
+        if m.has(i % 1000) {
+            acc += m[i % 1000];
+        }
+        if i % 10 == 0 {
+            s = s + "x";
+            if s.len() > 64 {
+                s = "";
+            }
+        }
+        p.x = p.x + 1;
+        let e = E.A(i);
+        let t = match e {
+            E.A(v) => v % 3,
+            E.B { s, .. } => s.len(),
+            E.C => 0,
+        };
+        acc += t;
+    }
+    println(acc, " ", s.len(), " ", arr.len(), " ", m.len(), " ", p.x);
+}

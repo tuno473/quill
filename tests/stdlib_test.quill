@@ -1,0 +1,203 @@
+import json;
+import fs;
+import os;
+import time;
+import math;
+
+fn test_json() {
+    let j = json.parse("{\"a\": 1, \"b\": [true, null, \"x\"], \"c\": 1.5}");
+    assert(j.kind() == "object");
+    assert(j.get("a").as_int() == 1);
+    assert(j.get("a").as_float() == 1.0);
+    assert(j.get("b").len() == 3);
+    assert(j.get("b").at(0).as_bool());
+    assert(j.get("b").at(1).is_null());
+    assert(j.get("b").at(2).as_str() == "x");
+    assert(j.get("c").as_float() == 1.5);
+    assert(j.has("a"));
+    assert(!j.has("z"));
+    let alt = j.get_or("z", json.int(99));
+    assert(alt.as_int() == 99);
+
+    let o = json.object();
+    o.set("n", json.int(7));
+    o.set("s", json.str("hey"));
+    let arr = json.array();
+    arr.push(json.bool(false));
+    arr.push(json.float(2.5));
+    o.set("l", arr);
+    let enc = json.stringify(o);
+    let dec = json.parse(enc);
+    assert(dec.get("n").as_int() == 7);
+    assert(dec.get("s").as_str() == "hey");
+    assert(dec.get("l").at(1).as_float() == 2.5);
+    assert(json.parse("[1,2,3]").len() == 3);
+    assert(json.parse("\"just a string\"").as_str() == "just a string");
+    assert(json.parse("null").is_null());
+    // M1 & JSON hardening
+    assert(json.float(0.0 / 0.0).stringify() == "null");
+    assert(json.parse("{\"a\":1}").pretty() == "{\n  \"a\": 1\n}");
+    assert("9223372036854775807".to_int() == 9223372036854775807);
+    assert("-9223372036854775808".to_int() == -9223372036854775808);
+    assert(" 42 ".to_int() == 42);
+    // Integer parse boundaries (fast small/boundary path and strtoll fallback).
+    assert(json.parse("123456789012345678").as_int() == 123456789012345678);
+    assert(json.parse("-123456789012345678").as_int() == -123456789012345678);
+    assert(json.parse("9223372036854775807").as_int() == 9223372036854775807);
+    assert(json.parse("-9223372036854775808").as_int() == -9223372036854775808);
+    // Valid IEEE-754 subnormal floats must still parse.
+    assert(json.parse("1e-320").as_float() > 0.0);
+    assert("1e-320".to_float() > 0.0);
+    // json.is_valid: strict syntactic validator that never aborts the process.
+    assert(json.is_valid("123"));
+    assert(json.is_valid("-0.5e+10"));
+    assert(json.is_valid("{\"a\":[1,true,false,null,\"x\\n\"]}"));
+    assert(json.is_valid(" [] "));
+    assert(!json.is_valid(""));
+    assert(!json.is_valid("   "));
+    assert(!json.is_valid("{\"a\":1,}"));
+    assert(!json.is_valid("[1,]"));
+    assert(!json.is_valid("{a:1}"));
+    assert(!json.is_valid("01"));
+    assert(!json.is_valid("+1"));
+    assert(!json.is_valid("1."));
+    assert(!json.is_valid("1e"));
+    assert(!json.is_valid("\"unterminated"));
+    assert(!json.is_valid("\"bad\\qescape\""));
+    assert(!json.is_valid("\"raw\nnewline\""));
+    assert(!json.is_valid("true false"));
+    assert(!json.is_valid("NaN"));
+    // Validator is syntactic only: huge numbers and deep nesting are separate concerns.
+    assert(json.is_valid("1e999"));
+    // is_valid and the parser share the same depth limit (400).
+    let deep_450 = "[".repeat(450) + "]".repeat(450);
+    assert(!json.is_valid(deep_450));
+    assert(json.try_parse(deep_450).is_err());
+    assert(json.is_valid("[1,[2,[3]]]"));
+}
+
+fn test_eprint_variadic() {
+    eprint();
+    eprint("eprint-one");
+    eprint("eprint", "-", 42, "-", true, "-", 1.5);
+    assert(true);
+}
+
+fn test_math() {
+    assert(math.abs(-4.5) == 4.5);
+    assert(math.min(3.0, 2.0) == 2.0);
+    assert(math.max(3, 9) == 9.0);
+    assert(math.floor(1.9) == 1.0);
+    assert(math.ceil(1.1) == 2.0);
+    assert(math.round(2.6) == 3.0);
+    assert(math.sqrt(9.0) == 3.0);
+    assert(math.pow(2.0, 8.0) == 256.0);
+    assert(math.pi() > 3.14 && math.pi() < 3.15);
+    assert(math.e() > 2.71 && math.e() < 2.72);
+    assert(abs(-5) == 5);
+    assert(min(2, 7) == 2);
+    assert(max(2, 7) == 7);
+}
+
+fn test_fs() {
+    let dir = os.cwd();
+    let path = "quill_stdlib_test.tmp";
+    let full = dir + "/" + path;
+    assert(fs.write(path, "hello\n"));
+    assert(fs.exists(path));
+    assert(fs.read(path) == "hello\n");
+    // Atomic replacement (temp file + rename) works for create and overwrite.
+    assert(fs.write_atomic(path, "atomic\n"));
+    assert(fs.read(path) == "atomic\n");
+    assert(fs.write_atomic(path, ""));
+    assert(fs.read(path) == "");
+    assert(fs.write_atomic(path, "hello\n"));
+    assert(fs.read(path) == "hello\n");
+    // Replacing a directory must fail safely (no crash, returns false).
+    assert(!fs.write_atomic(dir, "nope"));
+    assert(fs.append(path, "world\n"));
+    assert(fs.read(path) == "hello\nworld\n");
+    let entries = fs.list_dir(dir);
+    assert(entries.contains(path));
+    assert(fs.remove(path));
+    assert(!fs.exists(path));
+    assert(fs.read("") == "");
+    assert(!fs.exists(""));
+    assert(fs.read("/definitely/not/here") == "");
+    // Streaming read_file works on /proc pseudo-files.
+    assert(fs.read("/proc/version").len() > 0);
+}
+
+fn test_time_and_os() {
+    let t0 = time.clock_ms();
+    time.sleep_ms(5);
+    let t1 = time.clock_ms();
+    assert(t1 >= t0);
+    assert(time.unix() > 1000000000);
+    assert(os.platform() == "linux" || os.platform() == "windows" || os.platform() == "macos");
+    assert(os.cwd().len() > 0);
+    assert(os.args().len() >= 1);
+}
+
+fn test_strings_edge() {
+    assert("".find("a") == -1);
+    assert("abc".find("") == 0);
+    assert("abcabc".find("cab") == 2);
+    assert("abc".find("z") == -1);
+    // overlapping & equal-length & growing/shrinking replace
+    assert("aaa".replace("aa", "b") == "ba");
+    assert("alpha,beta,gamma".replace("beta", "BETA") == "alpha,BETA,gamma");
+    assert("a--b--c".replace("--", "+++") == "a+++b+++c");
+    assert("a--b--c".replace("--", "") == "abc");
+    assert("nope".replace("xyz", "123") == "nope");
+    assert("héllo wörld".replace("ö", "oe") == "héllo woerld");
+    // split edge cases (empty sep, 1-byte sep, multi-byte sep, trailing sep)
+    assert("ab".split("").len() == 2);
+    assert("a;b;".split(";").len() == 3);
+    assert("a::b::c".split("::").join("-") == "a-b-c");
+    assert("á,é,í".split(",").join("|") == "á|é|í");
+    let empty_parts: [str] = [];
+    assert(empty_parts.join(",") == "");
+    assert(["", ""].join("") == "");
+}
+
+fn test_unicode_case() {
+    // Latin-1 and Latin Extended-A.
+    assert("ÑandÚ".lower() == "ñandú");
+    assert("ñandú".upper() == "ÑANDÚ");
+    assert("ǅ".lower() == "ǆ");
+    assert("ǅ".upper() == "Ǆ");
+    // Greek final sigma is contextual.
+    assert("ΟΣ".lower() == "ος");
+    assert("ΟΣΑ".lower() == "οσα");
+    assert("Σ".lower() == "σ");
+    assert("ΑΣ.".lower() == "ας.");
+    assert("ΑΣ.Β".lower() == "ασ.β");
+    // Cyrillic.
+    assert("Привет Мир".lower() == "привет мир");
+    assert("Привет Мир".upper() == "ПРИВЕТ МИР");
+    // Full case mappings that expand or decompose.
+    assert("straße".upper() == "STRASSE");
+    assert("ß".upper() == "SS");
+    assert("ﬁ".upper() == "FI");
+    assert("İ".lower() == "i" + "\u{307}");
+    // Range-encoded table boundaries and 3-codepoint expansions.
+    assert("\u{1e921}".lower() == "\u{1e943}");
+    assert("\u{1e943}".upper() == "\u{1e921}");
+    assert("\u{390}".upper() == "\u{399}\u{308}\u{301}");
+    assert("\u{fb17}".upper() == "\u{544}\u{53d}");
+    // ASCII fast path and empty strings.
+    assert("AbC".lower() == "abc");
+    assert("AbC".upper() == "ABC");
+    assert("".lower() == "");
+    assert("".upper() == "");
+}
+
+fn main() {
+    test_json();
+    test_math();
+    test_fs();
+    test_time_and_os();
+    test_strings_edge();
+    test_unicode_case();
+}

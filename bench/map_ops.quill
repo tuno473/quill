@@ -1,0 +1,76 @@
+// Granular Map profile: each operation timed separately.
+// Run: quill run bench/map_ops.quill --release
+import time;
+
+fn phase(name: str, ms: int) {
+    println(name, ": ", ms, " ms");
+}
+
+fn main() {
+    var t = time.clock_ms();
+    var m: Map[int, int] = Map.new();
+    for i in 0..3000000 {
+        m.set(i, i);
+    }
+    phase("insert new (3M)", time.clock_ms() - t);
+    println("  len=", m.len());
+
+    t = time.clock_ms();
+    var mr: Map[int, int] = Map.new();
+    mr.reserve(3000000);
+    for i in 0..3000000 {
+        mr.set(i, i);
+    }
+    phase("insert new (3M, reserved)", time.clock_ms() - t);
+    println("  len=", mr.len());
+    m = mr;
+
+    t = time.clock_ms();
+    for i in 0..3000000 {
+        m.set(i, i + 1);
+    }
+    phase("update existing (3M)", time.clock_ms() - t);
+
+    t = time.clock_ms();
+    var acc = 0;
+    for i in 0..3000000 {
+        if m.has(i) {
+            acc += m[i];
+        }
+    }
+    phase("hit has+get (3M)", time.clock_ms() - t);
+    println("  acc=", acc);
+
+    t = time.clock_ms();
+    acc = 0;
+    for i in 0..3000000 {
+        acc += m.get_or(i, 0);
+    }
+    phase("hit get_or (3M)", time.clock_ms() - t);
+
+    t = time.clock_ms();
+    var misses = 0;
+    for i in 3000000..6000000 {
+        if !m.has(i) {
+            misses += 1;
+        }
+    }
+    phase("miss has (3M)", time.clock_ms() - t);
+    println("  misses=", misses);
+
+    t = time.clock_ms();
+    let ks = m.keys();
+    phase("keys()", time.clock_ms() - t);
+    println("  keys=", ks.len());
+
+    t = time.clock_ms();
+    for i in 0..3000000 {
+        m.remove(i);
+    }
+    phase("remove (3M)", time.clock_ms() - t);
+    println("  len=", m.len());
+
+    t = time.clock_ms();
+    m.clear();
+    phase("clear", time.clock_ms() - t);
+}

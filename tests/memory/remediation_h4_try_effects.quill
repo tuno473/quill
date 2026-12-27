@@ -1,0 +1,132 @@
+// quill-test: hir-only
+// H-4 regression: when a later operand uses `?` and fails, side effects of
+// earlier operands must already have run, each exactly once, and owned
+// temporaries (including owned receivers / index bases / earlier arguments)
+// created before the failure must still be released (LSan-clean).
+
+fn note(xs: [int], v: int) -> int {
+    xs.push(v);
+    return v;
+}
+
+fn get(ok: bool) -> Option[int] {
+    if ok { return Some(1); }
+    return None;
+}
+
+fn combine(a: int, b: int) -> int {
+    return a * 10 + b;
+}
+
+fn combine3(a: int, b: int, c: int) -> int {
+    return a * 100 + b * 10 + c;
+}
+
+fn take(a: str, b: int) -> int {
+    return a.len() + b;
+}
+
+fn get_arr_temp(log: [int]) -> [int] {
+    log.push(1);
+    return [7, 8];
+}
+
+fn get_idx(log: [int], ok: bool) -> Option[int] {
+    log.push(2);
+    if ok { return Some(1); }
+    return None;
+}
+
+fn make_map(log: [int]) -> Map[str, str] {
+    log.push(1);
+    var m: Map[str, str] = Map.new();
+    m["k"] = "v".repeat(2);
+    return m;
+}
+
+fn get_key(log: [int], ok: bool) -> Option[str] {
+    log.push(2);
+    if ok { return Some("k"); }
+    return None;
+}
+
+fn run(xs: [int], ok: bool) -> Option[int] {
+    let x = combine(note(xs, 7), get(ok)?);
+    return Some(x);
+}
+
+fn run3(xs: [int], ok: bool) -> Option[int] {
+    let x = combine3(note(xs, 1), get(ok)?, note(xs, 3));
+    return Some(x);
+}
+
+fn run_binary(xs: [int], ok: bool) -> Option[int] {
+    let y = note(xs, 3) + get(ok)?;
+    return Some(y);
+}
+
+fn run_min(xs: [int], ok: bool) -> Option[int] {
+    let y = min(note(xs, 9), get(ok)?);
+    return Some(y);
+}
+
+// Owned temporary for the first argument must be released on the `?` failure
+// path of the second argument.
+fn run_owned(ok: bool) -> Option[int] {
+    let y = take("owned".repeat(5), get(ok)?);
+    return Some(y);
+}
+
+// Owned index base temporary must be released when the index's `?` fails.
+fn run_index_try(log: [int], ok: bool) -> Option[int] {
+    let v = get_arr_temp(log)[get_idx(log, ok)?];
+    return Some(v);
+}
+
+// Owned method receiver temporary must be released when a later argument's
+// `?` fails.
+fn run_method_try(log: [int], ok: bool) -> Option[str] {
+    let v = make_map(log).get_or(get_key(log, ok)?, "d".repeat(2));
+    return Some(v);
+}
+
+fn main() {
+    var xs: [int] = [];
+    assert(run(xs, false).is_none());
+    assert(xs.len() == 1 && xs[0] == 7);
+    assert(run(xs, true).unwrap() == 71);
+    assert(xs.len() == 2 && xs[0] == 7 && xs[1] == 7);
+
+    var a3: [int] = [];
+    assert(run3(a3, false).is_none());
+    assert(a3.len() == 1 && a3[0] == 1);
+    assert(run3(a3, true).unwrap() == 113);
+    assert(a3.len() == 3 && a3[0] == 1 && a3[1] == 1 && a3[2] == 3);
+
+    var bs: [int] = [];
+    assert(run_binary(bs, false).is_none());
+    assert(bs.len() == 1 && bs[0] == 3);
+
+    var cs: [int] = [];
+    assert(run_min(cs, false).is_none());
+    assert(cs.len() == 1 && cs[0] == 9);
+
+    var li: [int] = [];
+    assert(run_index_try(li, false).is_none());
+    assert(li.len() == 2 && li[0] == 1 && li[1] == 2);
+    assert(run_index_try(li, true).unwrap() == 8);
+    assert(li.len() == 4 && li[2] == 1 && li[3] == 2);
+
+    var lm: [int] = [];
+    assert(run_method_try(lm, false).is_none());
+    assert(lm.len() == 2 && lm[0] == 1 && lm[1] == 2);
+    assert(run_method_try(lm, true).unwrap() == "vv");
+    assert(lm.len() == 4 && lm[2] == 1 && lm[3] == 2);
+
+    var i = 0;
+    while i < 100 {
+        assert(run_owned(false).is_none());
+        i += 1;
+    }
+    println("ok");
+}

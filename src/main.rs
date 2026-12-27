@@ -1,0 +1,2737 @@
+mod ast;
+mod fmt;
+mod codegen;
+mod hir;
+mod lexer;
+mod lint;
+mod lsp;
+mod parser;
+mod transform;
+
+use ast::{Program, Ty};
+use codegen::{Diagnostic, Gen};
+use std::collections::{HashMap, VecDeque};
+use std::env;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, ExitCode};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const RT_H: &str = include_str!("../runtime/quill_rt.h");
+const RT_C: &str = include_str!("../runtime/quill_rt.c");
+const VERSION: &str = "0.1.0";
+const BUILTIN_MODULES: &[&str] = &["math", "json", "fs", "os", "time", "cli", "thread", "net"];
+
+fn main() -> ExitCode {
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.is_empty() {
+        print_help();
+        return ExitCode::SUCCESS;
+    }
+    let code = match args[0].as_str() {
+        "version" | "--version" | "-V" => {
+            println!("quill {}", VERSION);
+            0
+        }
+        "help" | "--help" | "-h" => {
+            print_help();
+            0
+        }
+        "new" => cmd_new(&args[1..]),
+        "build" => cmd_build(&args[1..], false),
+        "run" => cmd_run(&args[1..]),
+        "check" => cmd_build(&args[1..], true),
+        "test" => cmd_test(&args[1..]),
+        "fmt" => cmd_fmt(&args[1..]),
+        "ast" => cmd_ast(&args[1..]),
+        "symbols" => cmd_symbols(&args[1..]),
+        "verify" => cmd_verify(&args[1..]),
+        "lsp" => lsp::run(),
+        "clean" => cmd_clean(&args[1..]),
+        other => {
+            eprintln!("error: unknown command '{}'\n", other);
+            print_help();
+            2
+        }
+    };
+    ExitCode::from(code as u8)
+}
+
+fn print_help() {
+    println!(
+        "quill {} - the Quill programming language toolchain
+
+USAGE:
+    quill new <name>        create a new project
+    quill run [file]        compile and run (default: ./src/main.quill)
+    quill build [file]      compile to a native binary (.quill/<name>)
+    quill check [file]      typecheck only (fast)
+    quill test [file|dir]   run tests (functions named test_* or files in tests/)
+    quill fmt [file]        format source in place
+    quill ast [file]        print the program structure as JSON
+    quill symbols [file]    print the symbol index as JSON
+    quill verify [file]     typecheck plus static lints (unused locals, unreachable code)
+    quill lsp               run the Language Server Protocol server on stdio
+    quill clean             remove build artifacts
+
+OPTIONS:
+    --json                  machine-readable diagnostics
+    --full                  complete AST with `quill ast`
+    --release               optimize harder (-O3)
+    --debug                 emit DWARF debug info (-g) with #line mapping to .quill
+    --deny-warnings         make `quill verify` exit 1 when lints are reported
+    --emit-c                keep the generated C file (.quill/<name>.c)
+    --cc <compiler>         C compiler to use (default: cc / gcc / clang)
+    --link <file|lib>       extra C/C++ object, archive or -l library to link (repeatable)
+
+ENVIRONMENT:
+    QUILL_BACKEND=legacy    use the frozen legacy backend for build/run/test
+                            (no Option/Result/?; `check` always validates the HIR backend)",
+        VERSION
+    );
+}
+
+struct Flags {
+    json: bool,
+    full: bool,
+    release: bool,
+    debug: bool,
+    deny_warnings: bool,
+    emit_c: bool,
+    cc: Option<String>,
+    link: Vec<String>,
+    rest: Vec<String>,
+}
+
+fn parse_flags(args: &[String]) -> Flags {
+    let mut f = Flags { json: false, full: false, release: false, debug: false, deny_warnings: false, emit_c: false, cc: None, link: Vec::new(), rest: Vec::new() };
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--json" => f.json = true,
+            "--full" => f.full = true,
+            "--release" => f.release = true,
+            "--debug" | "-g" => f.debug = true,
+            "--deny-warnings" => f.deny_warnings = true,
+            "--emit-c" => f.emit_c = true,
+            "--cc" => {
+                if i + 1 < args.len() {
+                    f.cc = Some(args[i + 1].clone());
+                    i += 1;
+                }
+            }
+            s if s.starts_with("--cc=") => f.cc = Some(s[5..].to_string()),
+            "--link" => {
+                if i + 1 < args.len() {
+                    f.link.push(args[i + 1].clone());
+                    i += 1;
+                }
+            }
+            s if s.starts_with("--link=") => f.link.push(s[7..].to_string()),
+            "--" => {
+                f.rest.extend_from_slice(&args[i + 1..]);
+                break;
+            }
+            other => f.rest.push(other.to_string()),
+        }
+        i += 1;
+    }
+    f
+}
+
+fn cmd_new(args: &[String]) -> i32 {
+    let Some(name) = args.first() else {
+        eprintln!("usage: quill new <name>");
+        return 2;
+    };
+    let dir = PathBuf::from(name);
+    if dir.exists() {
+        eprintln!("error: '{}' already exists", name);
+        return 1;
+    }
+    if let Err(e) = fs::create_dir_all(dir.join("src")) {
+        eprintln!("error: cannot create project: {}", e);
+        return 1;
+    }
+    let pkg = name.rsplit('/').next().unwrap_or(name).replace('-', "_");
+    let toml = format!("[package]\nname = \"{}\"\nversion = \"0.1.0\"\n\n[build]\nopt = 2\n", pkg);
+    let main = "import os;\n\nfn main() {\n    println(\"hello from Quill\");\n}\n";
+    let _ = fs::write(dir.join("quill.toml"), toml);
+    let _ = fs::write(dir.join("src").join("main.quill"), main);
+    let _ = fs::create_dir_all(dir.join("tests"));
+    let tst = "fn test_arithmetic() {\n    assert(2 + 2 == 4);\n}\n\nfn test_strings() {\n    let s = \"quill\" + \"!\";\n    assert(s.len() == 6);\n    assert(s.upper() == \"QUILL!\");\n}\n";
+    let _ = fs::write(dir.join("tests").join("basic_test.quill"), tst);
+    let _ = fs::write(dir.join(".gitignore"), ".quill/\n");
+    println!("created project '{}'", name);
+    println!("  cd {} && quill run", name);
+    0
+}
+
+fn cmd_clean(_args: &[String]) -> i32 {
+    let root = find_root();
+    let cache = root.join(".quill");
+    if cache.exists() {
+        let _ = fs::remove_dir_all(&cache);
+    }
+    0
+}
+
+fn find_root() -> PathBuf {
+    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let mut p = cwd.clone();
+    for _ in 0..8 {
+        if p.join("quill.toml").exists() {
+            return p;
+        }
+        if !p.pop() {
+            break;
+        }
+    }
+    cwd
+}
+
+fn resolve_entry(rest: &[String]) -> Option<(PathBuf, PathBuf)> {
+    // returns (entry_file, root_dir)
+    if let Some(p) = rest.first() {
+        if p == "--" {
+            return None;
+        }
+        let path = PathBuf::from(p);
+        if path.is_dir() {
+            let e = path.join("src").join("main.quill");
+            if e.exists() {
+                return Some((e, path));
+            }
+            let e2 = path.join("main.quill");
+            if e2.exists() {
+                return Some((e2, path));
+            }
+            return None;
+        }
+        let root = path.parent().map(|x| x.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
+        return Some((path, root));
+    }
+    let root = find_root();
+    let e = root.join("src").join("main.quill");
+    if e.exists() {
+        return Some((e, root));
+    }
+    let e2 = root.join("main.quill");
+    if e2.exists() {
+        return Some((e2, root));
+    }
+    None
+}
+
+fn lex_and_parse(src: &str, file: &str) -> Result<Program, Vec<Diagnostic>> {
+    let mut lx = lexer::Lexer::new(src);
+    let toks = match lx.lex() {
+        Ok(t) => t,
+        Err(e) => {
+            return Err(vec![Diagnostic { code: "E000", msg: e.msg, span: e.span, hint: None, file: file.to_string() }]);
+        }
+    };
+    let mut p = parser::Parser::new(toks);
+    match p.parse_program() {
+        Ok(prog) => Ok(prog),
+        Err(e) => Err(vec![Diagnostic { code: e.code, msg: e.msg, span: e.span, hint: None, file: file.to_string() }]),
+    }
+}
+
+/// Load the root program and its user modules recursively.
+fn load_programs(entry: &Path, root: &Path) -> Result<Vec<(String, Program, String)>, Vec<Diagnostic>> {
+    load_programs_overlay(entry, root, &HashMap::new())
+}
+
+fn import_path_lexically_unsafe(path: &str) -> bool {
+    let p = Path::new(path);
+    if p.is_absolute() {
+        return true;
+    }
+    // Reject Windows absolute/UNC/drive-prefix syntax even on Unix.
+    if path.starts_with('/') || path.starts_with('\\') {
+        return true;
+    }
+    let b = path.as_bytes();
+    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+        return true;
+    }
+    for comp in p.components() {
+        if matches!(comp, Component::RootDir | Component::Prefix(_)) {
+            return true;
+        }
+    }
+    false
+}
+
+fn path_within_root(root: &Path, path: &Path) -> bool {
+    path == root || path.starts_with(root)
+}
+
+fn canonical_root(root: &Path) -> PathBuf {
+    if root.as_os_str().is_empty() {
+        return fs::canonicalize(".").unwrap_or_else(|_| PathBuf::from("."));
+    }
+    fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())
+}
+
+// Absolutize `path` against the current directory WITHOUT collapsing `..`.
+// The OS resolves a symlink component before a following `..`, so lexical
+// normalization inspects a different path than the kernel does.
+fn raw_abs(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        env::current_dir().unwrap_or_else(|_| PathBuf::from(".")).join(path)
+    }
+}
+
+#[derive(Clone)]
+enum WalkSeg {
+    Prefix(std::ffi::OsString),
+    Root,
+    Cur,
+    Parent,
+    Normal(std::ffi::OsString),
+}
+
+fn walk_segs(path: &Path) -> VecDeque<WalkSeg> {
+    path.components()
+        .map(|c| match c {
+            Component::Prefix(p) => WalkSeg::Prefix(p.as_os_str().to_os_string()),
+            Component::RootDir => WalkSeg::Root,
+            Component::CurDir => WalkSeg::Cur,
+            Component::ParentDir => WalkSeg::Parent,
+            Component::Normal(s) => WalkSeg::Normal(s.to_os_string()),
+        })
+        .collect()
+}
+
+// Resolve `raw` the way the kernel does (symlink target expanded in place
+// before any following `..`), returning the physical path and every symlink
+// path actually traversed. None on a symlink loop/read error (fail closed).
+fn walk_path(raw: &Path) -> Option<(PathBuf, Vec<PathBuf>)> {
+    let mut cur = PathBuf::new();
+    let mut links = Vec::new();
+    let mut pending = walk_segs(raw);
+    let mut hops = 0usize;
+    while let Some(c) = pending.pop_front() {
+        match c {
+            WalkSeg::Prefix(p) => cur = PathBuf::from(p),
+            WalkSeg::Root => {
+                let prefix = match cur.components().next() {
+                    Some(Component::Prefix(p)) => p.as_os_str().to_os_string(),
+                    _ => std::ffi::OsString::new(),
+                };
+                cur = PathBuf::from(prefix);
+                cur.push(std::path::MAIN_SEPARATOR_STR);
+            }
+            WalkSeg::Cur => {}
+            WalkSeg::Parent => {
+                cur.pop();
+            }
+            WalkSeg::Normal(seg) => {
+                cur.push(&seg);
+                if is_symlink_path(&cur) {
+                    hops += 1;
+                    if hops > 40 {
+                        return None;
+                    }
+                    links.push(cur.clone());
+                    let target = fs::read_link(&cur).ok()?;
+                    cur.pop();
+                    for tc in walk_segs(&target).into_iter().rev() {
+                        pending.push_front(tc);
+                    }
+                }
+            }
+        }
+    }
+    Some((cur, links))
+}
+
+// Outermost lexical ancestor of the raw (un-normalized) path containing
+// quill.toml. Textual prefixes anchor `a/link/../b` at the project dir even
+// when the OS resolves the symlink before `..`; no depth cap. `exists`
+// follows the anchor itself, allowing a top-level alias to a real project.
+fn project_root_above(raw: &Path) -> Option<PathBuf> {
+    let mut p = raw.to_path_buf();
+    let mut found = None;
+    loop {
+        if p.join("quill.toml").exists() {
+            found = Some(p.clone());
+        }
+        if !p.pop() {
+            break;
+        }
+    }
+    found
+}
+
+// Physical path source/build paths must stay within: the canonical owning
+// project root (so a top-level alias to the project is allowed) or, when no
+// quill.toml exists, the canonical current directory.
+fn confinement_anchor(raw: &Path) -> PathBuf {
+    match project_root_above(raw) {
+        Some(project) => canonical_root(&project),
+        None => canonical_root(Path::new(".")),
+    }
+}
+
+fn symlink_escapes(links: &[PathBuf], anchor: &Path) -> bool {
+    links.iter().any(|link| {
+        matches!(link.strip_prefix(anchor), Ok(rel) if !rel.as_os_str().is_empty())
+    })
+}
+
+// Shared source-entry confinement: refuse a symlinked source file or a
+// symlinked component inside the owning project, resolving symlinks before
+// any `..` exactly as the OS does. `verb` is "format" or "read".
+fn source_path_unsafe(file: &Path, verb: &str) -> Option<String> {
+    if is_symlink_path(file) {
+        return Some(format!("refusing to {} symbolic link '{}'", verb, file.display()));
+    }
+    let raw = raw_abs(file);
+    let Some((_, links)) = walk_path(&raw) else {
+        return Some(format!(
+            "refusing to {} through symbolic link '{}'",
+            verb,
+            file.display()
+        ));
+    };
+    if symlink_escapes(&links, &confinement_anchor(&raw)) {
+        return Some(format!(
+            "refusing to {} through symbolic link '{}'",
+            verb,
+            file.display()
+        ));
+    }
+    None
+}
+
+// FMT3-01: `quill fmt` rewrites the source file in place. Refuse to write
+// through a symlink at the destination or through a symlinked ancestor inside
+// the owning project.
+fn fmt_target_unsafe(file: &Path) -> Option<String> {
+    source_path_unsafe(file, "format")
+}
+
+// BUILD3-03: explicit source arguments derive the build root from the source
+// file's parent path. Refuse a root reached through a symlink inside the
+// project, otherwise `.quill` (runtime sources, lock, binary) is written into
+// the link target outside the project.
+fn build_root_unsafe(root: &Path) -> Option<String> {
+    let refuse = || {
+        format!(
+            "refusing to write build artifacts through symbolic link '{}'",
+            root.display()
+        )
+    };
+    if is_symlink_path(root) {
+        return Some(refuse());
+    }
+    let raw = raw_abs(root);
+    let Some((_, links)) = walk_path(&raw) else {
+        return Some(refuse());
+    };
+    if symlink_escapes(&links, &confinement_anchor(&raw)) {
+        return Some(refuse());
+    }
+    None
+}
+
+/// Load programs like `load_programs`, but serve unsaved editor buffers from
+/// `overlay` (keyed by canonical path) instead of the filesystem. Used by the LSP.
+pub(crate) fn load_programs_overlay(
+    entry: &Path,
+    root: &Path,
+    overlay: &HashMap<PathBuf, String>,
+) -> Result<Vec<(String, Program, String)>, Vec<Diagnostic>> {
+    let mut out: Vec<(String, Program, String)> = Vec::new();
+    let mut seen: HashMap<String, PathBuf> = HashMap::new();
+    let mut stack = vec![(entry.to_path_buf(), String::new())];
+    let canon_root = canonical_root(root);
+    while let Some((file, module)) = stack.pop() {
+        if let Some(prev) = seen.get(&module) {
+            if prev != &file {
+                return Err(vec![Diagnostic {
+                    code: "E021",
+                    msg: format!("module '{}' is defined twice: '{}' and '{}'", module, prev.display(), file.display()),
+                    span: lexer::Span { start: 0, end: 0, line: 1, col: 1 },
+                    hint: Some("module identity is the file stem: rename one of the files".to_string()),
+                    file: file.to_string_lossy().to_string(),
+                }]);
+            }
+            continue;
+        }
+        seen.insert(module.clone(), file.clone());
+        let canon = fs::canonicalize(&file).unwrap_or_else(|_| file.clone());
+        let src = if let Some(buf) = overlay.get(&canon) {
+            buf.clone()
+        } else {
+            match fs::read_to_string(&file) {
+                Ok(s) => s,
+                Err(e) => {
+                    return Err(vec![Diagnostic {
+                        code: "E000",
+                        msg: format!("cannot read '{}': {}", file.display(), e),
+                        span: lexer::Span { start: 0, end: 0, line: 1, col: 1 },
+                        hint: None,
+                        file: file.to_string_lossy().to_string(),
+                    }]);
+                }
+            }
+        };
+        let file_str = file.to_string_lossy().to_string();
+        let mut prog = lex_and_parse(&src, &file_str)?;
+        let tdiags = transform::transform_program(&mut prog, &file_str);
+        if !tdiags.is_empty() {
+            return Err(tdiags);
+        }
+        let dir = file.parent().unwrap_or(root).to_path_buf();
+        for (path, _alias, isp) in &prog.imports {
+            if BUILTIN_MODULES.contains(&path.as_str()) {
+                continue;
+            }
+            let file_str = file.to_string_lossy().to_string();
+            let escape_diag = || Diagnostic {
+                code: "E020",
+                msg: format!("import '{}' resolves outside the project root", path),
+                span: *isp,
+                hint: Some("imports must stay within the project root".to_string()),
+                file: file_str.clone(),
+            };
+            if import_path_lexically_unsafe(path) {
+                return Err(vec![escape_diag()]);
+            }
+            let candidates = [
+                dir.join(format!("{}.quill", path)),
+                dir.join(path).join("mod.quill"),
+                root.join("src").join(format!("{}.quill", path)),
+            ];
+            let mut cand: Option<PathBuf> = None;
+            for c in candidates {
+                if !c.exists() {
+                    continue;
+                }
+                let real = match fs::canonicalize(&c) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        return Err(vec![Diagnostic {
+                            code: "E020",
+                            msg: format!("cannot resolve module '{}': {}", path, e),
+                            span: *isp,
+                            hint: None,
+                            file: file_str.clone(),
+                        }]);
+                    }
+                };
+                if !path_within_root(&canon_root, &real) {
+                    return Err(vec![escape_diag()]);
+                }
+                cand = Some(c);
+                break;
+            }
+            let Some(cand) = cand else {
+                return Err(vec![Diagnostic {
+                    code: "E020",
+                    msg: format!("cannot find module '{}'", path),
+                    span: *isp,
+                    hint: Some("expected <name>.quill next to the importing file or in src/".to_string()),
+                    file: file_str.clone(),
+                }]);
+            };
+            let stem = path.rsplit('/').next().unwrap_or(path).trim_end_matches(".quill").to_string();
+            stack.push((cand, stem));
+        }
+        out.push((module, prog, file.to_string_lossy().to_string()));
+    }
+    Ok(out)
+}
+
+/// Lower, typecheck and independently verify loaded modules.
+pub(crate) fn check_loaded(
+    loaded: &[(String, Program, String)],
+) -> Result<hir::HirProgram, Vec<Diagnostic>> {
+    let root_f = loaded
+        .iter()
+        .find(|(m, _, _)| m.is_empty())
+        .map(|(_, _, f)| f.clone())
+        .unwrap_or_default();
+    let inputs = hir::ModuleInput::from_loaded(loaded);
+    let (prog, errs) = hir::lower_check_and_analyze(&inputs);
+    if !errs.is_empty() {
+        return Err(errs);
+    }
+    if let Err(verrs) = hir::verify::verify_hir_post_m4(&prog) {
+        return Err(verrs.iter().map(|e| e.to_diagnostic(&root_f)).collect());
+    }
+    Ok(prog)
+}
+
+fn cmd_verify(args: &[String]) -> i32 {
+    let flags = parse_flags(args);
+    let Some((file, root)) = resolve_entry(&flags.rest) else {
+        eprintln!("error: no quill source file found (expected ./src/main.quill)");
+        return 2;
+    };
+    if let Some(msg) = source_path_unsafe(&file, "read") {
+        eprintln!("error: {}", msg);
+        return 1;
+    }
+    let root_dir = if root.is_file() { root.parent().unwrap_or(&root).to_path_buf() } else { root.clone() };
+    let loaded = match load_programs(&file, &root_dir) {
+        Ok(l) => l,
+        Err(errs) => {
+            report_errors(&errs, &file.to_string_lossy(), flags.json);
+            return 1;
+        }
+    };
+    if let Err(errs) = check_loaded(&loaded) {
+        report_errors(&errs, &file.to_string_lossy(), flags.json);
+        return 1;
+    }
+    let mut lints = Vec::new();
+    for (_, prog, f) in &loaded {
+        lints.extend(lint::lint_program(prog, f));
+    }
+    if flags.json {
+        for l in &lints {
+            println!("{}", l.to_json());
+        }
+    } else if lints.is_empty() {
+        println!("ok");
+    } else {
+        for l in &lints {
+            eprint!("{}", l.to_human());
+        }
+        eprintln!("{} warning(s)", lints.len());
+    }
+    if flags.deny_warnings && !lints.is_empty() {
+        1
+    } else {
+        0
+    }
+}
+
+fn report_errors(errs: &[Diagnostic], file: &str, json: bool) {
+    if json {
+        for e in errs {
+            println!("{}", e.to_json(file));
+        }
+    } else {
+        for e in errs {
+            eprint!("{}", e.to_human(file));
+        }
+        eprintln!("{} error(s)", errs.len());
+    }
+}
+
+fn find_cc(preferred: &Option<String>) -> String {
+    if let Some(c) = preferred {
+        return c.clone();
+    }
+    if let Ok(c) = env::var("CC") {
+        if !c.is_empty() {
+            return c;
+        }
+    }
+    let candidates = if cfg!(windows) { vec!["gcc", "clang", "cc"] } else { vec!["cc", "gcc", "clang"] };
+    for c in candidates {
+        if Command::new(c).arg("--version").output().map(|o| o.status.success()).unwrap_or(false) {
+            return c.to_string();
+        }
+    }
+    "cc".to_string()
+}
+
+// Every build writes into the shared <root>/.quill cache (runtime sources,
+// runtime object, generated C and the final binary). Serialize builds per
+// project root so concurrent `quill build` invocations cannot link a
+// half-written object or race on the same output file.
+struct BuildLock {
+    file: fs::File,
+}
+
+fn is_symlink_path(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+impl BuildLock {
+    fn acquire(cache: &Path) -> Result<BuildLock, String> {
+        if is_symlink_path(cache) {
+            return Err(format!("refusing symlinked cache directory {}", cache.display()));
+        }
+        fs::create_dir_all(cache).map_err(|e| format!("cannot create {}: {}", cache.display(), e))?;
+        if is_symlink_path(cache) {
+            return Err(format!("refusing symlinked cache directory {}", cache.display()));
+        }
+        let path = cache.join("build.lock");
+        if is_symlink_path(&path) {
+            return Err(format!("refusing symlinked build lock {}", path.display()));
+        }
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|e| format!("cannot open build lock {}: {}", path.display(), e))?;
+        // Detect a symlink raced into place between the lstat check and open.
+        if is_symlink_path(&path) {
+            return Err(format!("refusing symlinked build lock {}", path.display()));
+        }
+        file.lock().map_err(|e| format!("cannot lock {}: {}", path.display(), e))?;
+        Ok(BuildLock { file })
+    }
+}
+
+impl Drop for BuildLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn unique_suffix() -> String {
+    let n = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{}.{}.{}", std::process::id(), n, nanos)
+}
+
+fn tmp_path_for(path: &Path) -> PathBuf {
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("tmp");
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    dir.join(format!(".{}.tmp.{}", name, unique_suffix()))
+}
+
+// Create a brand-new file with O_CREAT|O_EXCL semantics (create_new) and
+// owner-only permissions on Unix. It never follows a pre-existing symlink at
+// the destination: the open fails with AlreadyExists instead.
+// On Windows create_new maps to CREATE_NEW, which likewise fails if the path
+// exists (including a reparse point); symlink ancestors are not followed by
+// the kernel for the final component.
+fn create_new_private(path: &Path) -> std::io::Result<fs::File> {
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let f = opts.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // A restrictive umask can strip the mode passed to open; enforce 0600.
+        let _ = f.set_permissions(fs::Permissions::from_mode(0o600));
+    }
+    Ok(f)
+}
+
+fn write_new_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let mut f = create_new_private(path)
+        .map_err(|e| format!("cannot create {}: {}", path.display(), e))?;
+    f.write_all(bytes)
+        .map_err(|e| format!("cannot write {}: {}", path.display(), e))?;
+    Ok(())
+}
+
+fn check_exported_symbols(cc: &str, dir: &Path, names: &[String]) -> Result<(), String> {
+    if names.is_empty() {
+        return Ok(());
+    }
+    // Mirror the runtime translation unit's declaration environment (same
+    // feature-test macros and header set) so every libc/POSIX/Windows symbol
+    // the runtime may reference is visible to the collision probe.
+    let mut probe = String::from(
+        "#if !defined(_WIN32)\n\
+         #ifndef _GNU_SOURCE\n\
+         #define _GNU_SOURCE\n\
+         #endif\n\
+         #define _POSIX_C_SOURCE 200809L\n\
+         #endif\n\
+         #include \"quill_rt.h\"\n\
+         #include <errno.h>\n\
+         #include <math.h>\n\
+         #include <string.h>\n\
+         #include <time.h>\n\
+         #if defined(_WIN32)\n\
+         #include <winsock2.h>\n\
+         #include <ws2tcpip.h>\n\
+         #include <windows.h>\n\
+         #include <fcntl.h>\n\
+         #include <sys/stat.h>\n\
+         #include <direct.h>\n\
+         #include <io.h>\n\
+         #else\n\
+         #include <pthread.h>\n\
+         #include <unistd.h>\n\
+         #include <fcntl.h>\n\
+         #include <poll.h>\n\
+         #include <signal.h>\n\
+         #include <sys/types.h>\n\
+         #include <sys/socket.h>\n\
+         #include <sys/select.h>\n\
+         #include <sys/stat.h>\n\
+         #include <netdb.h>\n\
+         #include <netinet/in.h>\n\
+         #include <arpa/inet.h>\n\
+         #include <dirent.h>\n\
+         #include <utime.h>\n\
+         #include <sys/wait.h>\n\
+         #if defined(__linux__)\n\
+         #include <sys/epoll.h>\n\
+         #endif\n\
+         #endif\n",
+    );
+    for name in names {
+        probe.push_str(&format!("int {} = 0;\n", name));
+    }
+    let probe_c = dir.join("export_probe.c");
+    write_new_private(&probe_c, probe.as_bytes())?;
+    let mut cmd = Command::new(cc);
+    cmd.arg("-std=c11");
+    if !cfg!(windows) {
+        cmd.arg("-pthread");
+    }
+    let out = cmd
+        .arg("-fsyntax-only")
+        .arg(format!("-I{}", dir.display()))
+        .arg(&probe_c)
+        .output()
+        .map_err(|e| format!("cannot run C compiler '{}' to validate exported symbols: {}", cc, e))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "exported extern fn collides with a C header or runtime symbol; rename the exported function\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        ))
+    }
+}
+
+// CMP3-02: some headers bind a C identifier to a different assembler symbol
+// (MinGW `stat` -> `stat64i32`), so a name absent from the declaration probe
+// can still interpose a symbol the runtime calls. Check every exported name
+// against the compiled runtime object's symbol table, using the target's
+// COFF/Mach-O decoration rules so the probe matches the linked ABI.
+fn symbol_style(cc: &str) -> (bool, bool) {
+    // (strip leading underscores, strip Windows __imp_ imports)
+    let out = Command::new(cc)
+        .args(["-dM", "-E", "-"])
+        .stdin(std::process::Stdio::null())
+        .output();
+    let Ok(o) = out else { return (true, true) };
+    if !o.status.success() {
+        return (true, true);
+    }
+    let macros = String::from_utf8_lossy(&o.stdout);
+    let win = macros.lines().any(|l| l.starts_with("#define _WIN32 "));
+    let mac = macros.lines().any(|l| l.starts_with("#define __APPLE__ "));
+    (win || mac, win)
+}
+
+fn symbol_matches_export(sym: &str, export: &str, strip_underscore: bool, strip_imp: bool) -> bool {
+    let base = sym.split('@').next().unwrap_or(sym);
+    if base == export {
+        return true;
+    }
+    if strip_imp {
+        if let Some(rest) = base.strip_prefix("__imp_") {
+            if rest == export || (strip_underscore && rest.trim_start_matches('_') == export) {
+                return true;
+            }
+        }
+    }
+    strip_underscore && base.trim_start_matches('_') == export
+}
+
+fn check_runtime_symbol_collisions(cc: &str, rt_obj: &Path, names: &[String]) -> Result<(), String> {
+    if names.is_empty() {
+        return Ok(());
+    }
+    let nm = Command::new(cc)
+        .arg("-print-prog-name=nm")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| env::var("NM").ok().filter(|s| !s.is_empty()))
+        .unwrap_or_else(|| "nm".to_string());
+    let run = |posix: bool| -> Result<String, String> {
+        let mut c = Command::new(&nm);
+        if posix {
+            c.arg("-P");
+        }
+        c.arg(rt_obj);
+        let out = c
+            .output()
+            .map_err(|e| format!("cannot run symbol lister '{}' to validate exported symbols: {}", nm, e))?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).to_string());
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).to_string())
+    };
+    let (text, posix) = match run(true) {
+        Ok(t) => (t, true),
+        Err(_) => (run(false).map_err(|e| format!("cannot list runtime symbols with '{}': {}", nm, e))?, false),
+    };
+    let (strip_underscore, strip_imp) = symbol_style(cc);
+    let mut hits: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let (sym, kind) = if posix {
+            if fields.len() < 2 { continue; }
+            (fields[0], fields[1])
+        } else if fields.len() >= 3 {
+            (fields[fields.len() - 1], fields[fields.len() - 2])
+        } else if fields.len() == 2 {
+            (fields[1], fields[0])
+        } else {
+            continue;
+        };
+        let Some(t) = kind.chars().next() else { continue };
+        let external = t.is_ascii_uppercase() || matches!(t, 'w' | 'v' | 'i');
+        if !external {
+            continue;
+        }
+        for name in names {
+            if symbol_matches_export(sym, name, strip_underscore, strip_imp)
+                && !hits.iter().any(|h| h == name)
+            {
+                hits.push(name.clone());
+            }
+        }
+    }
+    if hits.is_empty() {
+        Ok(())
+    } else {
+        hits.sort();
+        Err(format!(
+            "exported extern fn collides with a runtime symbol ({}); rename the exported function",
+            hits.join(", ")
+        ))
+    }
+}
+
+// Write to a unique sibling temporary created exclusively and rename into
+// place, so readers never observe a truncated file and a crashed build cannot
+// leave a file that looks complete. `rename` replaces the destination
+// atomically on POSIX and Windows without following a symlink at the target.
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if is_symlink_path(path) {
+        return Err(format!("refusing to replace symlink {}", path.display()));
+    }
+    let mut last_err = String::new();
+    for _ in 0..32 {
+        let tmp = tmp_path_for(path);
+        match create_new_private(&tmp) {
+            Ok(mut f) => {
+                use std::io::Write;
+                if let Err(e) = f.write_all(bytes) {
+                    drop(f);
+                    let _ = fs::remove_file(&tmp);
+                    return Err(format!("cannot write {}: {}", tmp.display(), e));
+                }
+                drop(f);
+                if let Err(e) = fs::rename(&tmp, path) {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(format!("cannot replace {}: {}", path.display(), e));
+                }
+                return Ok(());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                last_err = e.to_string();
+                continue;
+            }
+            Err(e) => return Err(format!("cannot create {}: {}", tmp.display(), e)),
+        }
+    }
+    Err(format!("cannot create unique temporary for {}: {}", path.display(), last_err))
+}
+
+#[cfg(unix)]
+unsafe extern "C" {
+    fn geteuid() -> u32;
+}
+
+// Private per-invocation directory for ephemeral build artifacts. Created with
+// mkdir (fails if the path exists, including a symlink), mode 0700 on Unix, in
+// the system temp directory rather than the project-writable `.quill` cache.
+fn make_private_temp_dir() -> Result<PathBuf, String> {
+    #[cfg(unix)]
+    let base = {
+        let given = env::temp_dir();
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        // BUILD3-02: validate the real path and every ancestor. A leaf under a
+        // world-writable non-sticky parent can itself be renamed by another
+        // user, swapping our private directory for attacker content.
+        let real = fs::canonicalize(&given)
+            .map_err(|e| format!("cannot access temporary directory {}: {}", given.display(), e))?;
+        let me = unsafe { geteuid() };
+        let mut cur: Option<&Path> = Some(real.as_path());
+        while let Some(p) = cur {
+            let meta = fs::metadata(p)
+                .map_err(|e| format!("cannot access temporary directory {}: {}", p.display(), e))?;
+            if !meta.is_dir() {
+                return Err(format!("temporary directory {} is not a directory", p.display()));
+            }
+            let mode = meta.permissions().mode();
+            if mode & 0o022 != 0 && mode & 0o1000 == 0 {
+                return Err(format!(
+                    "refusing writable non-sticky temporary directory {} (mode {:o})",
+                    p.display(),
+                    mode & 0o7777
+                ));
+            }
+            // Its owner can chmod or (with the sticky bit) rename our entries.
+            let uid = meta.uid();
+            if uid != 0 && uid != me {
+                return Err(format!(
+                    "refusing temporary directory {} owned by uid {}",
+                    p.display(),
+                    uid
+                ));
+            }
+            cur = p.parent();
+        }
+        // Use the resolved path so a symlinked TMPDIR cannot be retargeted later.
+        real
+    };
+    #[cfg(not(unix))]
+    let base = env::temp_dir();
+    for _ in 0..32 {
+        let p = base.join(format!(".rt_tmp_{}", unique_suffix()));
+        let mut b = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            b.mode(0o700);
+        }
+        match b.create(&p) {
+            Ok(()) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    // Explicitly enforce 0700 even under a restrictive umask.
+                    if fs::set_permissions(&p, fs::Permissions::from_mode(0o700)).is_err() {
+                        let _ = fs::remove_dir_all(&p);
+                        return Err(format!("cannot secure temporary dir {}", p.display()));
+                    }
+                }
+                return Ok(p);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("cannot create temporary dir {}: {}", p.display(), e)),
+        }
+    }
+    Err(format!("cannot create private temporary dir in {}", base.display()))
+}
+
+struct TempDirGuard {
+    path: PathBuf,
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn ensure_runtime(cache: &Path) -> Result<PathBuf, String> {
+    if is_symlink_path(cache) {
+        return Err(format!("refusing symlinked cache directory {}", cache.display()));
+    }
+    fs::create_dir_all(cache).map_err(|e| format!("cannot create {}: {}", cache.display(), e))?;
+    let h = cache.join("quill_rt.h");
+    let c = cache.join("quill_rt.c");
+    if is_symlink_path(&h) || is_symlink_path(&c) {
+        return Err(format!("refusing symlinked runtime source in {}", cache.display()));
+    }
+    let need = |p: &Path, content: &str| -> bool {
+        match fs::read_to_string(p) {
+            Ok(old) => old != content,
+            Err(_) => true,
+        }
+    };
+    if need(&h, RT_H) {
+        write_atomic(&h, RT_H.as_bytes())?;
+    }
+    if need(&c, RT_C) {
+        write_atomic(&c, RT_C.as_bytes())?;
+    }
+    Ok(cache.to_path_buf())
+}
+
+fn build_binary(entry: &Path, root: &Path, flags: &Flags, quiet: bool) -> Result<PathBuf, i32> {
+    let root = if root.is_file() { root.parent().unwrap_or(root).to_path_buf() } else { root.to_path_buf() };
+    let loaded = match load_programs(entry, &root) {
+        Ok(l) => l,
+        Err(errs) => {
+            report_errors(&errs, &entry.to_string_lossy(), flags.json);
+            return Err(1);
+        }
+    };
+    let use_legacy = env::var("QUILL_BACKEND").as_deref() == Ok("legacy");
+    let (c_src, exported_names) = if use_legacy {
+        let mut progs: Vec<(String, Program)> = Vec::new();
+        let mut mod_files: HashMap<String, String> = HashMap::new();
+        // put non-root first so root types can reference imported types
+        for (m, p, f) in &loaded {
+            mod_files.insert(m.clone(), f.clone());
+            if !m.is_empty() {
+                progs.push((m.clone(), p.clone()));
+            }
+        }
+        let root_file = loaded.iter().find(|(m, _, _)| m.is_empty()).map(|(_, p, f)| (p.clone(), f.clone()));
+        let Some((root_prog, root_f)) = root_file else {
+            eprintln!("error: no root program");
+            return Err(1);
+        };
+        progs.push((String::new(), root_prog));
+        let exported_names: Vec<String> = progs
+            .iter()
+            .flat_map(|(_, p)| p.fns.iter())
+            .filter(|f| f.export)
+            .map(|f| f.name.clone())
+            .collect();
+        let mut g = Gen::new();
+        g.module_files = mod_files;
+        let (c_src, errs) = g.generate(&progs, "");
+        if !errs.is_empty() {
+            report_errors(&errs, &root_f, flags.json);
+            return Err(1);
+        }
+        (c_src, exported_names)
+    } else {
+        let root_f = loaded
+            .iter()
+            .find(|(m, _, _)| m.is_empty())
+            .map(|(_, _, f)| f.clone())
+            .unwrap_or_else(|| entry.to_string_lossy().to_string());
+        let inputs = hir::ModuleInput::from_loaded(&loaded);
+        let (prog, errs) = hir::lower_check_and_analyze(&inputs);
+        if !errs.is_empty() {
+            report_errors(&errs, &root_f, flags.json);
+            return Err(1);
+        }
+        if let Err(verrs) = hir::verify::verify_hir_post_m4(&prog) {
+            let ice_diags: Vec<Diagnostic> =
+                verrs.iter().map(|e| e.to_diagnostic(&root_f)).collect();
+            report_errors(&ice_diags, &root_f, flags.json);
+            return Err(1);
+        }
+        let (c_src, cerrs) = codegen::hir_gen::generate_c_with_debug(&prog, flags.debug);
+        if !cerrs.is_empty() {
+            report_errors(&cerrs, &root_f, flags.json);
+            return Err(1);
+        }
+        let exported_names: Vec<String> = prog
+            .fns
+            .iter()
+            .filter(|(_, f)| f.export)
+            .map(|(_, f)| f.c_name.clone())
+            .collect();
+        (c_src, exported_names)
+    };
+    let cache = root.join(".quill");
+    let _lock = match BuildLock::acquire(&cache) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("error: {}", e);
+            return Err(1);
+        }
+    };
+    if let Err(e) = ensure_runtime(&cache) {
+        eprintln!("error: {}", e);
+        return Err(1);
+    }
+    let stem = entry.file_stem().and_then(|s| s.to_str()).unwrap_or("main");
+    let gen_c = cache.join(format!("{}.c", stem));
+    if let Err(e) = write_atomic(&gen_c, c_src.as_bytes()) {
+        eprintln!("error: {}", e);
+        return Err(1);
+    }
+    let cc = find_cc(&flags.cc);
+    // Never trust a pre-existing runtime object in the project cache
+    // (BUILD-01). Compile the embedded, freshly-written runtime source into a
+    // private per-invocation temporary directory and delete it after linking.
+    // Build modes (-O2 vs -O3/-DNDEBUG/-flto) are preserved exactly.
+    let rt_tmp_dir = match make_private_temp_dir() {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("error: {}", e);
+            return Err(1);
+        }
+    };
+    let _rt_guard = TempDirGuard { path: rt_tmp_dir.clone() };
+    // BUILD2-01: compile runtime and generated C only from a private temp dir.
+    // Never use the project `.quill` cache as an include directory or compile
+    // generated C from there, since GCC searches the source directory for
+    // quoted includes. The cache copies remain for compatibility/--emit-c only.
+    let rt_h = rt_tmp_dir.join("quill_rt.h");
+    let rt_c = rt_tmp_dir.join("quill_rt.c");
+    let gen_c_private = rt_tmp_dir.join(format!("{}.c", stem));
+    for (path, bytes) in [
+        (&rt_h, RT_H.as_bytes()),
+        (&rt_c, RT_C.as_bytes()),
+        (&gen_c_private, c_src.as_bytes()),
+    ] {
+        if let Err(e) = write_new_private(path, bytes) {
+            eprintln!("error: {}", e);
+            return Err(1);
+        }
+    }
+    if let Err(e) = check_exported_symbols(&cc, &rt_tmp_dir, &exported_names) {
+        eprintln!("error[E032]: {}", e);
+        return Err(1);
+    }
+    let rt_o = rt_tmp_dir.join("quill_rt.o");
+    {
+        let mut rt_cmd = Command::new(&cc);
+        rt_cmd.arg("-std=c11");
+        if !cfg!(windows) {
+            rt_cmd.arg("-pthread");
+        }
+        if flags.release {
+            rt_cmd.arg("-O3").arg("-DNDEBUG").arg("-flto"); // link-time optimization across runtime and generated code
+        } else {
+            rt_cmd.arg("-O2");
+        }
+        let out = rt_cmd
+            .arg("-c")
+            .arg(&rt_c)
+            .arg("-o")
+            .arg(&rt_o)
+            .arg(format!("-I{}", rt_tmp_dir.display()))
+            .output();
+        let ok = match out {
+            Ok(o) if o.status.success() => true,
+            Ok(o) => {
+                eprintln!("error: failed to compile runtime with {}:\n{}", cc, String::from_utf8_lossy(&o.stderr));
+                false
+            }
+            Err(e) => {
+                eprintln!("error: cannot run C compiler '{}': {}", cc, e);
+                false
+            }
+        };
+        if !ok {
+            return Err(1);
+        }
+    }
+    if let Err(e) = check_runtime_symbol_collisions(&cc, &rt_o, &exported_names) {
+        eprintln!("error[E032]: {}", e);
+        return Err(1);
+    }
+    let bin_name = if cfg!(windows) { format!("{}.exe", stem) } else { stem.to_string() };
+    let bin = cache.join(&bin_name);
+    let opt = if flags.release { "-O3" } else { "-O2" };
+    let mut cmd = Command::new(&cc);
+    cmd.arg("-std=c11").arg(opt);
+    if flags.debug {
+        cmd.arg("-g");
+    }
+    if flags.release {
+        cmd.arg("-DNDEBUG");
+        cmd.arg("-flto");
+    }
+    if !cfg!(windows) {
+        cmd.arg("-pthread");
+    }
+    cmd.arg(format!("-I{}", rt_tmp_dir.display()));
+    cmd.arg(&gen_c_private).arg(&rt_o);
+    for l in &flags.link {
+        if l.starts_with("-l") || l.starts_with('-') {
+            cmd.arg(l);
+        } else {
+            cmd.arg(l);
+        }
+    }
+    // Link into a temporary and rename so a concurrent reader never sees a
+    // partially linked executable at the final path.
+    let bin_tmp = tmp_path_for(&bin);
+    cmd.arg("-o").arg(&bin_tmp);
+    if !cfg!(windows) {
+        cmd.arg("-lm");
+    }
+    let out = match cmd.output() {
+        Ok(o) => o,
+        Err(e) => {
+            let _ = fs::remove_file(&bin_tmp);
+            eprintln!("error: cannot run C compiler '{}': {}", cc, e);
+            return Err(1);
+        }
+    };
+    if !out.status.success() {
+        let _ = fs::remove_file(&bin_tmp);
+        eprintln!("error: C backend failed (this is a compiler bug):\n{}", String::from_utf8_lossy(&out.stderr));
+        return Err(1);
+    }
+    if is_symlink_path(&bin_tmp) {
+        let _ = fs::remove_file(&bin_tmp);
+        eprintln!("error: refusing symlinked build output {}", bin_tmp.display());
+        return Err(1);
+    }
+    if let Err(e) = fs::rename(&bin_tmp, &bin) {
+        let _ = fs::remove_file(&bin_tmp);
+        eprintln!("error: cannot write binary {}: {}", bin.display(), e);
+        return Err(1);
+    }
+    if !flags.emit_c {
+        let _ = fs::remove_file(&gen_c);
+    }
+    if !quiet {
+        println!("built {}", bin.display());
+    }
+    Ok(bin)
+}
+
+fn cmd_build(args: &[String], check_only: bool) -> i32 {
+    let flags = parse_flags(args);
+    let Some((file, root)) = resolve_entry(&flags.rest) else {
+        eprintln!("error: no quill source file found (expected ./src/main.quill)");
+        return 2;
+    };
+    if let Some(msg) = source_path_unsafe(&file, "read") {
+        eprintln!("error: {}", msg);
+        return 1;
+    }
+    // check only: lex+parse+HIR Passes 1-4 + independent verify_hir_post_m4 (no C emission)
+    if check_only {
+        let root_dir = if root.is_file() { root.parent().unwrap_or(&root).to_path_buf() } else { root.clone() };
+        let loaded = match load_programs(&file, &root_dir) {
+            Ok(l) => l,
+            Err(errs) => {
+                report_errors(&errs, &file.to_string_lossy(), flags.json);
+                return 1;
+            }
+        };
+        let root_f = loaded
+            .iter()
+            .find(|(m, _, _)| m.is_empty())
+            .map(|(_, _, f)| f.clone())
+            .unwrap_or_else(|| file.to_string_lossy().to_string());
+        let inputs = hir::ModuleInput::from_loaded(&loaded);
+        let (prog, errs) = hir::lower_check_and_analyze(&inputs);
+        if !errs.is_empty() {
+            report_errors(&errs, &root_f, flags.json);
+            return 1;
+        }
+        if let Err(verrs) = hir::verify::verify_hir_post_m4(&prog) {
+            let ice_diags: Vec<Diagnostic> =
+                verrs.iter().map(|e| e.to_diagnostic(&root_f)).collect();
+            report_errors(&ice_diags, &root_f, flags.json);
+            return 1;
+        }
+        if env::var("QUILL_DUMP_HIR").as_deref() == Ok("1") {
+            eprint!("{}", prog.dump_headers());
+        }
+        if !flags.json {
+            println!("ok");
+        }
+        return 0;
+    }
+    if let Some(msg) = build_root_unsafe(&root) {
+        eprintln!("error: {}", msg);
+        return 1;
+    }
+    match build_binary(&file, &root, &flags, false) {
+        Ok(_) => 0,
+        Err(c) => c,
+    }
+}
+
+fn cmd_run(args: &[String]) -> i32 {
+    let flags = parse_flags(args);
+    let Some((file, root)) = resolve_entry(&flags.rest) else {
+        eprintln!("error: no quill source file found (expected ./src/main.quill)");
+        return 2;
+    };
+    if let Some(msg) = source_path_unsafe(&file, "read") {
+        eprintln!("error: {}", msg);
+        return 1;
+    }
+    // program arguments come after `--`
+    let mut prog_args: Vec<String> = Vec::new();
+    let mut in_rest = false;
+    for a in args {
+        if in_rest {
+            prog_args.push(a.clone());
+        } else if a == "--" {
+            in_rest = true;
+        }
+    }
+    let quiet_flags = Flags { json: flags.json, full: flags.full, release: flags.release, debug: flags.debug, deny_warnings: flags.deny_warnings, emit_c: flags.emit_c, cc: flags.cc.clone(), link: flags.link.clone(), rest: vec![] };
+    if let Some(msg) = build_root_unsafe(&root) {
+        eprintln!("error: {}", msg);
+        return 1;
+    }
+    let bin = match build_binary(&file, &root, &quiet_flags, true) {
+        Ok(b) => b,
+        Err(c) => return c,
+    };
+    match Command::new(&bin).args(&prog_args).status() {
+        Ok(st) => st.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!("error: cannot run '{}': {}", bin.display(), e);
+            1
+        }
+    }
+}
+
+fn collect_test_files(root: &Path, target: Option<&Path>) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut add_dir = |dir: &Path| {
+        if let Ok(rd) = fs::read_dir(dir) {
+            let mut entries: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
+            entries.sort();
+            for p in entries {
+                if p.is_dir() {
+                    if let Ok(rd2) = fs::read_dir(&p) {
+                        let mut sub: Vec<PathBuf> = rd2.filter_map(|e| e.ok().map(|e| e.path())).collect();
+                        sub.sort();
+                        for q in sub {
+                            if q.extension().and_then(|s| s.to_str()) == Some("quill")
+                                && !q.file_name().and_then(|s| s.to_str()).map(|s| s.starts_with(".quill_test_")).unwrap_or(false)
+                            {
+                                files.push(q);
+                            }
+                        }
+                    }
+                } else if p.extension().and_then(|s| s.to_str()) == Some("quill")
+                    && !p.file_name().and_then(|s| s.to_str()).map(|s| s.starts_with(".quill_test_")).unwrap_or(false)
+                {
+                    files.push(p);
+                }
+            }
+        }
+    };
+    if let Some(t) = target {
+        if t.is_file() {
+            files.push(t.to_path_buf());
+        } else {
+            add_dir(t);
+        }
+        return files;
+    }
+    let tests = root.join("tests");
+    if tests.is_dir() {
+        add_dir(&tests);
+    }
+    files
+}
+
+/// How the test harness treats a zero-arg `test_*` function's return type.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TestSig {
+    /// Returns unit (`()` or no return type): called as a statement.
+    Unit,
+    /// Returns `Result[(), str]`: `Ok` passes, `Err(msg)` panics with `msg`.
+    ResultUnitStr,
+    /// Any other return type: never silently discarded; the harness fails.
+    Unsupported,
+}
+
+/// Classify a `test_*` return type against the supported harness policy:
+/// only `()` and `Result[(), str]` are supported.
+fn classify_test_ret(ret: &Ty) -> TestSig {
+    if *ret == Ty::Unit {
+        TestSig::Unit
+    } else if matches!(
+        ret,
+        Ty::Named { name, args, .. }
+            if name == "Result"
+                && args.len() == 2
+                && args[0] == Ty::Unit
+                && args[1] == Ty::Str
+    ) {
+        TestSig::ResultUnitStr
+    } else {
+        TestSig::Unsupported
+    }
+}
+
+/// Names of zero-argument, non-exported `test_*` functions whose return type
+/// is not supported by the test harness (supported: `()` and
+/// `Result[(), str]`). Returns an empty list when `src` fails to parse or
+/// defines its own `main` (the harness transforms neither).
+fn unsupported_test_fns(file: &Path, src: &str) -> Vec<String> {
+    let prog = match lex_and_parse(src, &file.to_string_lossy()) {
+        Ok(p) => p,
+        Err(_) => return Vec::new(),
+    };
+    if prog.fns.iter().any(|f| f.name == "main") {
+        return Vec::new();
+    }
+    prog.fns
+        .iter()
+        .filter(|f| f.name.starts_with("test_") && f.params.is_empty() && !f.export)
+        .filter(|f| matches!(classify_test_ret(&f.ret), TestSig::Unsupported))
+        .map(|f| f.name.clone())
+        .collect()
+}
+
+fn test_source_for(file: &Path, src: &str) -> String {
+    // If the file has no main, append a main that calls every zero-arg `test_*` function.
+    let prog = match lex_and_parse(src, &file.to_string_lossy()) {
+        Ok(p) => p,
+        Err(_) => return src.to_string(),
+    };
+    let has_main = prog.fns.iter().any(|f| f.name == "main");
+    if has_main {
+        return src.to_string();
+    }
+    let tests: Vec<(&str, TestSig)> = prog
+        .fns
+        .iter()
+        .filter(|f| f.name.starts_with("test_") && f.params.is_empty() && !f.export)
+        .map(|f| (f.name.as_str(), classify_test_ret(&f.ret)))
+        .collect();
+    let mut out = String::from(src);
+    out.push_str("\nfn main() {\n");
+    for (t, sig) in tests {
+        match sig {
+            TestSig::ResultUnitStr => {
+                out.push_str(&format!(
+                    "    match {}() {{\n        Ok(_) => {{}},\n        Err(msg) => {{ panic(msg); }},\n    }}\n",
+                    t
+                ));
+            }
+            TestSig::Unit => {
+                out.push_str(&format!("    {}();\n", t));
+            }
+            TestSig::Unsupported => {
+                // Fail loudly instead of discarding a non-unit/unsupported
+                // return value and reporting the test as passing.
+                out.push_str(&format!(
+                    "    panic(\"quill test: unsupported return type for {}; use () or Result[(), str]\");\n",
+                    t
+                ));
+            }
+        }
+    }
+    out.push_str("}\n");
+    out
+}
+
+fn cmd_test(args: &[String]) -> i32 {
+    let flags = parse_flags(args);
+    let root = if let Some(first) = flags.rest.first() {
+        let p = PathBuf::from(first);
+        if p.is_dir() {
+            if p.join("src").join("main.quill").exists() || p.join("quill.toml").exists() {
+                p
+            } else {
+                p
+            }
+        } else {
+            find_root()
+        }
+    } else {
+        find_root()
+    };
+    let target = flags.rest.first().map(PathBuf::from);
+    let target_ref = target.as_ref().map(|p| p.as_path());
+    let mut files = collect_test_files(&root, target_ref);
+    if files.is_empty() && target_ref.is_none() {
+        // single-file test mode: find src/main.quill and run its test_* functions
+        let entry = root.join("src").join("main.quill");
+        if entry.exists() {
+            files.push(entry);
+        }
+    }
+    if files.is_empty() {
+        eprintln!("error: no tests found (looked in ./tests)");
+        return 2;
+    }
+    let legacy = env::var("QUILL_BACKEND").as_deref() == Ok("legacy");
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    let mut skipped = 0usize;
+    for f in &files {
+        // Test sources are source entries too: refuse symlinked files and
+        // symlinked ancestors inside the owning project/cwd (BUILD3-04 class).
+        if let Some(msg) = source_path_unsafe(f, "read") {
+            eprintln!("FAIL {} ({})", f.display(), msg);
+            failed += 1;
+            continue;
+        }
+        let src = match fs::read_to_string(f) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("FAIL {} (cannot read: {})", f.display(), e);
+                failed += 1;
+                continue;
+            }
+        };
+        // The legacy backend predates Option/Result; tests that require them
+        // are skipped there instead of failing the whole legacy suite.
+        if legacy && src.lines().take(3).any(|l| l.trim() == "// quill-test: hir-only") {
+            skipped += 1;
+            if !flags.json {
+                println!("skip {} (HIR-only test; legacy backend lacks Option/Result)", f.display());
+            }
+            continue;
+        }
+        // A helper module (no `main`, no `test_*` functions) has nothing to
+        // run. Report it as skipped instead of appending an empty main and
+        // counting it as a passing test file.
+        let test_info: Option<(bool, usize)> = lex_and_parse(&src, &f.to_string_lossy())
+            .ok()
+            .map(|p| {
+                let has_main = p.fns.iter().any(|fun| fun.name == "main");
+                let count = p
+                    .fns
+                    .iter()
+                    .filter(|fun| fun.name.starts_with("test_") && fun.params.is_empty() && !fun.export)
+                    .count();
+                (has_main, count)
+            });
+        if let Some((false, 0)) = test_info {
+            skipped += 1;
+            if !flags.json {
+                println!("skip {} (no main or test_* functions)", f.display());
+            }
+            continue;
+        }
+        // Unsupported `test_*` return types are a harness error: refuse to
+        // compile or run the file instead of silently ignoring the result.
+        let unsupported = unsupported_test_fns(f, &src);
+        if !unsupported.is_empty() {
+            failed += 1;
+            let msg = format!(
+                "FAIL {}: unsupported test_* return type for {}; use () or Result[(), str]",
+                f.display(),
+                unsupported.join(", ")
+            );
+            if flags.json {
+                eprintln!("{}", msg);
+            } else {
+                println!("{}", msg);
+            }
+            continue;
+        }
+        let transformed = test_source_for(f, &src);
+        let stem = f.file_stem().and_then(|s| s.to_str()).unwrap_or("test");
+        // Compile next to the original file so relative `import`s resolve, with a
+        // unique name so parallel or nested tests do not collide.
+        let dir = f.parent().unwrap_or(Path::new(".")).to_path_buf();
+        let tmp_stem = format!(".quill_test_{}_{}", stem, unique_suffix());
+        let mut tmp = dir.join(format!("{}.quill", tmp_stem));
+        let mut test_root = dir.clone();
+        // BUILD3-01: never write/delete through project-writable `.quill/tests`.
+        // Fallback for a read-only source tree, or a test reached through a
+        // symlink resolving outside the project root, uses a private temp dir
+        // that is exclusively created and removed with this invocation.
+        let dir_in_root = fs::canonicalize(&dir)
+            .map(|d| path_within_root(&canonical_root(&root), &d))
+            .unwrap_or(false);
+        let mut fallback_guard: Option<TempDirGuard> = None;
+        if !dir_in_root || write_new_private(&tmp, transformed.as_bytes()).is_err() {
+            let fallback_dir = match make_private_temp_dir() {
+                Ok(d) => d,
+                Err(e) => {
+                    eprintln!("FAIL {} (cannot create private fallback dir: {})", f.display(), e);
+                    failed += 1;
+                    continue;
+                }
+            };
+            let fallback = fallback_dir.join(format!("{}.quill", tmp_stem));
+            if let Err(e2) = write_new_private(&fallback, transformed.as_bytes()) {
+                let _ = fs::remove_dir_all(&fallback_dir);
+                eprintln!("FAIL {} (cannot write temp test: {})", f.display(), e2);
+                failed += 1;
+                continue;
+            }
+            tmp = fallback;
+            test_root = fallback_dir.clone();
+            fallback_guard = Some(TempDirGuard { path: fallback_dir });
+        }
+        let quiet_flags = Flags { json: flags.json, full: flags.full, release: false, debug: false, deny_warnings: false, emit_c: false, cc: flags.cc.clone(), link: flags.link.clone(), rest: vec![] };
+        match build_binary(&tmp, &test_root, &quiet_flags, true) {
+            Ok(bin) => {
+                let out = Command::new(&bin).output();
+                match out {
+                    Ok(o) if o.status.success() => {
+                        passed += 1;
+                        if !flags.json {
+                            match test_info {
+                                Some((false, n)) => println!(
+                                    "ok   {} ({} test{})",
+                                    f.display(),
+                                    n,
+                                    if n == 1 { "" } else { "s" }
+                                ),
+                                _ => println!("ok   {}", f.display()),
+                            }
+                        }
+                    }
+                    Ok(o) => {
+                        failed += 1;
+                        println!("FAIL {}", f.display());
+                        let msg = String::from_utf8_lossy(&o.stderr);
+                        for line in msg.lines() {
+                            println!("     {}", line);
+                        }
+                    }
+                    Err(e) => {
+                        failed += 1;
+                        println!("FAIL {} (cannot run: {})", f.display(), e);
+                    }
+                }
+            }
+            Err(code) => {
+                failed += 1;
+                println!("FAIL {} (build failed, code {})", f.display(), code);
+            }
+        }
+        let _ = fs::remove_file(&tmp);
+        let bin_name = if cfg!(windows) { format!("{}.exe", tmp_stem) } else { tmp_stem.clone() };
+        let _ = fs::remove_file(test_root.join(".quill").join(&bin_name));
+        drop(fallback_guard);
+    }
+    if flags.json {
+        println!("{{\"passed\":{},\"failed\":{},\"skipped\":{}}}", passed, failed, skipped);
+    } else if skipped > 0 {
+        println!("\n{} passed, {} failed, {} skipped", passed, failed, skipped);
+    } else {
+        println!("\n{} passed, {} failed", passed, failed);
+    }
+    if failed > 0 { 1 } else { 0 }
+}
+
+fn cmd_fmt(args: &[String]) -> i32 {
+    let flags = parse_flags(args);
+    let Some((file, _root)) = resolve_entry(&flags.rest) else {
+        eprintln!("error: no quill source file found");
+        return 2;
+    };
+    if let Some(msg) = fmt_target_unsafe(&file) {
+        eprintln!("error: {}", msg);
+        return 1;
+    }
+    let Ok(src) = fs::read_to_string(&file) else {
+        eprintln!("error: cannot read {}", file.display());
+        return 1;
+    };
+    let formatted = fmt::format_source(&src);
+    if let Err(e) = fs::write(&file, formatted) {
+        eprintln!("error: cannot write {}: {}", file.display(), e);
+        return 1;
+    }
+    println!("formatted {}", file.display());
+    0
+}
+
+fn cmd_symbols(args: &[String]) -> i32 {
+    let flags = parse_flags(args);
+    let Some((file, root)) = resolve_entry(&flags.rest) else {
+        eprintln!("error: no quill source file found");
+        return 2;
+    };
+    if let Some(msg) = source_path_unsafe(&file, "read") {
+        eprintln!("error: {}", msg);
+        return 1;
+    }
+    let root_dir = if root.is_file() { root.parent().unwrap_or(&root).to_path_buf() } else { root };
+    match load_programs(&file, &root_dir) {
+        Ok(loaded) => {
+            println!("{}", symbols_json(&loaded));
+            0
+        }
+        Err(errs) => {
+            report_errors(&errs, &file.to_string_lossy(), flags.json);
+            1
+        }
+    }
+}
+
+fn cmd_ast(args: &[String]) -> i32 {
+    let flags = parse_flags(args);
+    let Some((file, _root)) = resolve_entry(&flags.rest) else {
+        eprintln!("error: no quill source file found");
+        return 2;
+    };
+    if let Some(msg) = source_path_unsafe(&file, "read") {
+        eprintln!("error: {}", msg);
+        return 1;
+    }
+    let Ok(src) = fs::read_to_string(&file) else {
+        eprintln!("error: cannot read {}", file.display());
+        return 1;
+    };
+    let prog = match lex_and_parse(&src, &file.to_string_lossy()) {
+        Ok(p) => p,
+        Err(errs) => {
+            report_errors(&errs, &file.to_string_lossy(), flags.json);
+            return 1;
+        }
+    };
+    if flags.full {
+        println!("{}", ast_json_full(&prog));
+    } else {
+        println!("{}", ast_json(&prog));
+    }
+    0
+}
+
+fn jstr(s: &str) -> String {
+    let mut o = String::new();
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            '\n' => o.push_str("\\n"),
+            '\r' => o.push_str("\\r"),
+            '\t' => o.push_str("\\t"),
+            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o
+}
+
+fn ast_json(p: &Program) -> String {
+    let mut out = String::from("{\"kind\":\"program\",");
+    out.push_str("\"imports\":[");
+    let imps: Vec<String> = p
+        .imports
+        .iter()
+        .map(|(path, alias, _)| format!("{{\"path\":\"{}\",\"alias\":\"{}\"}}", jstr(path), jstr(alias)))
+        .collect();
+    out.push_str(&imps.join(","));
+    out.push_str("],\"structs\":[");
+    let sts: Vec<String> = p
+        .structs
+        .iter()
+        .map(|s| {
+            let fields: Vec<String> = s.fields.iter().map(|(n, t)| format!("{{\"name\":\"{}\",\"type\":\"{}\"}}", jstr(n), jstr(&format!("{}", t)))).collect();
+            format!("{{\"name\":\"{}\",\"line\":{},\"fields\":[{}]}}", jstr(&s.name), s.span.line, fields.join(","))
+        })
+        .collect();
+    out.push_str(&sts.join(","));
+    out.push_str("],\"enums\":[");
+    let ens: Vec<String> = p
+        .enums
+        .iter()
+        .map(|e| {
+            let vs: Vec<String> = e.variants.iter().map(|v| format!("{{\"name\":\"{}\"}}", jstr(&v.name))).collect();
+            format!("{{\"name\":\"{}\",\"line\":{},\"variants\":[{}]}}", jstr(&e.name), e.span.line, vs.join(","))
+        })
+        .collect();
+    out.push_str(&ens.join(","));
+    out.push_str("],\"functions\":[");
+    let fns: Vec<String> = p
+        .fns
+        .iter()
+        .map(|f| {
+            let params: Vec<String> = f.params.iter().map(|(n, t)| format!("{{\"name\":\"{}\",\"type\":\"{}\"}}", jstr(n), jstr(&format!("{}", t)))).collect();
+            format!(
+                "{{\"name\":\"{}\",\"line\":{},\"export\":{},\"params\":[{}],\"ret\":\"{}\",\"requires\":{},\"ensures\":{},\"has_body\":{}}}",
+                jstr(&f.name),
+                f.span.line,
+                f.export,
+                params.join(","),
+                jstr(&format!("{}", f.ret)),
+                f.requires.len(),
+                f.ensures.len(),
+                f.body.is_some()
+            )
+        })
+        .collect();
+    out.push_str(&fns.join(","));
+    out.push_str("]}");
+    out
+}
+
+#[cfg(test)]
+mod fuzz_tests {
+    use super::*;
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            let mut x = self.0;
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            self.0 = x;
+            x
+        }
+        fn pick<'a, T>(&mut self, xs: &'a [T]) -> &'a T {
+            &xs[(self.next() as usize) % xs.len()]
+        }
+    }
+
+    fn random_source(rng: &mut Rng) -> String {
+        const FRAGS: &[&str] = &[
+            "fn", "main", "(", ")", "{", "}", "let", "var", "x", "y", "=", "1", "2.5", "..", "..=",
+            "match", "=>", ",", ";", "if", "else", "return", "struct", "enum", "import", "requires",
+            "ensures", "extern", "while", "for", "in", "loop", "break", "continue", "[", "]", "\"s\"",
+            "P", "E", "V", ".", "->", ":", "+", "-", "*", "/", "as", "int", "str", "true", "false",
+            "requires { x >= 0 }", "ensures { result >= 1 }", "&", "|", "!", "?",
+            "Option", "Result", "Some", "None", "Ok", "Err", "Option.Some", "Result.Err",
+            "Some(", "Ok(",
+        ];
+        let mut s = String::new();
+        let n = (rng.next() % 40) as usize;
+        for _ in 0..n {
+            s.push_str(rng.pick(FRAGS));
+            s.push(' ');
+        }
+        s
+    }
+
+    #[test]
+    fn ast_full_json_is_valid_for_control_chars() {
+        let src = "fn main() {\n    let s = \"a\\x0cb\\0c\\u{1}\";\n    println(s.len());\n}\n";
+        let prog = lex_and_parse(src, "t.quill").unwrap();
+        let out = ast_json_full(&prog);
+        assert!(!out.bytes().any(|b| b < 0x20), "raw control byte in JSON output");
+        assert!(out.contains("\\u000c") && out.contains("\\u0000") && out.contains("\\u0001"));
+    }
+
+    #[test]
+    fn non_finite_float_literal_is_rejected() {
+        assert!(lex_and_parse("fn main() { let x = 1e400; }", "t.quill").is_err());
+    }
+
+    #[test]
+    fn parser_depth_boundary_and_error_location() {
+        // Moderate nesting must succeed even on the default 2 MiB debug test thread.
+        let mod_src = format!("fn main() {{ let x = {}1{}; }}", "(".repeat(150), ")".repeat(150));
+        assert!(lex_and_parse(&mod_src, "mod.quill").is_ok());
+
+        // Full MAX_NESTING_DEPTH boundary check on an 8 MiB stack (matching OS main thread).
+        let handle = std::thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                let max = parser::MAX_NESTING_DEPTH;
+                // Just below limit (account for outer fn main() block = 1 depth)
+                let ok_d = max - 2;
+                let ok_src = format!("fn main() {{ let x = {}1{}; }}", "(".repeat(ok_d), ")".repeat(ok_d));
+                let prog = lex_and_parse(&ok_src, "ok.quill").expect("below limit should parse");
+                let _ = ast_json_full(&prog);
+                let g = codegen::Gen::new();
+                let (_c, errs) = g.generate(&[(String::new(), prog)], "");
+                assert!(errs.is_empty(), "expected no codegen errors, got {}", errs.len());
+
+                // Above limit: controlled E012 diagnostic with nonzero line/col
+                let bad_d = max + 10;
+                let bad_src = format!("fn main() {{\n    let x = {}1{};\n}}", "(".repeat(bad_d), ")".repeat(bad_d));
+                let errs = lex_and_parse(&bad_src, "bad.quill").expect_err("above limit must fail");
+                assert_eq!(errs[0].code, "E012");
+                assert_eq!(errs[0].span.line, 2);
+                assert!(errs[0].span.col > 0);
+            })
+            .unwrap();
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn parser_deep_nesting_never_overflows() {
+        let handle = std::thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                for d in [500usize, 1000, 1500, 2000, 4000, 8000] {
+                    let src = format!("fn main() {{ let x = {}1{} ; }}", "(".repeat(d), " + 1)".repeat(d));
+                    let res = lex_and_parse(&src, "deep.quill");
+                    if d < parser::MAX_NESTING_DEPTH - 1 {
+                        assert!(res.is_ok(), "depth {} should parse", d);
+                    } else {
+                        let errs = res.expect_err(&format!("depth {} must return E012", d));
+                        assert_eq!(errs[0].code, "E012", "depth {} error code", d);
+                    }
+                }
+                // Flat binary chain, unary chain, nested blocks, else-if ladder, nested types, nested patterns
+                let cases = [
+                    format!("fn main() {{ let x = 1{}; }}", " + 1".repeat(4000)),
+                    format!("fn main() {{ let x = {}1; }}", "-".repeat(4000)),
+                    format!("fn main() {{ let x = {}true; }}", "!".repeat(4000)),
+                    format!("fn main() {{ {} let x = 1; {} }}", "{".repeat(4000), "}".repeat(4000)),
+                    format!("fn main() {{ {} }}", vec!["if false { let x = 1; }"; 4000].join(" else ")),
+                    format!("fn f(x: {}int{}) {{}}\nfn main() {{}}", "[".repeat(4000), "]".repeat(4000)),
+                    format!("fn f(x: {}int{}) {{}}\nfn main() {{}}", "Option[".repeat(4000), "]".repeat(4000)),
+                    format!("fn main() {{ let x = {}1{}; }}", "[".repeat(4000), "]".repeat(4000)),
+                    format!("fn id(x: int) -> int {{ return x; }}\nfn main() {{ let x = {}1{}; }}", "id(".repeat(4000), ")".repeat(4000)),
+                    format!("fn main() {{ match 0 {{ {}1{} => 1, _ => 0 }}; }}", "A(".repeat(4000), ")".repeat(4000)),
+                ];
+                for (i, src) in cases.iter().enumerate() {
+                    let errs = lex_and_parse(src, "deep_case.quill")
+                        .expect_err(&format!("case {} must hit E012", i));
+                    assert_eq!(errs[0].code, "E012", "case {} error code", i);
+                }
+            })
+            .unwrap();
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn parser_pratt_precedence_and_associativity() {
+        // 1 + 2 * 3 => Add(1, Mul(2, 3))
+        let p = lex_and_parse("fn main() { let x = 1 + 2 * 3; }", "p.quill").unwrap();
+        let j = ast_json_full(&p);
+        assert!(j.contains("\"op\":\"Add\""));
+        assert!(j.contains("\"op\":\"Mul\""));
+        let add_pos = j.find("\"op\":\"Add\"").unwrap();
+        let mul_pos = j.find("\"op\":\"Mul\"").unwrap();
+        assert!(add_pos < mul_pos, "Add must be root of 1 + 2 * 3");
+
+        // 10 - 3 - 2 => Sub(Sub(10, 3), 2)
+        let p = lex_and_parse("fn main() { let x = 10 - 3 - 2; }", "p.quill").unwrap();
+        let j = ast_json_full(&p);
+        assert!(j.contains("\"left\":{\"kind\":\"binary\",\"op\":\"Sub\""));
+
+        // Non-associative comparisons: 1 < 2 < 3 and a && b == c == d must fail to parse
+        assert!(lex_and_parse("fn main() { let x = 1 < 2 < 3; }", "p.quill").is_err());
+        assert!(lex_and_parse("fn main() { let x = true && 1 == 1 == true; }", "p.quill").is_err());
+        assert!(lex_and_parse("fn main() { let x = false || 1 < 2 == true; }", "p.quill").is_err());
+
+        // Compound boolean + comparison + arithmetic
+        assert!(lex_and_parse("fn main() { let x = 1 + 2 == 3 && 4 < 5 || false; }", "p.quill").is_ok());
+
+        // Deep if-expression else-if ladder must hit E012 instead of overflowing
+        let if_expr_src = format!(
+            "fn main() {{ let x = {} else {{ 0 }}; }}",
+            vec!["if false { 1 }"; 1000].join(" else ")
+        );
+        let handle = std::thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(move || {
+                let errs = lex_and_parse(&if_expr_src, "if_expr.quill").expect_err("deep if-expr must hit E012");
+                assert_eq!(errs[0].code, "E012");
+            })
+            .unwrap();
+        handle.join().unwrap();
+
+        // i64::MIN literal still works
+        assert!(lex_and_parse("fn main() { let x = -9223372036854775808; }", "p.quill").is_ok());
+    }
+
+    #[test]
+    fn fuzz_frontend_never_panics() {
+        let mut rng = Rng(0x9e3779b97f4a7c15);
+        let mut parsed = 0usize;
+        let mut accepted = 0usize;
+        for _ in 0..20000 {
+            let src = random_source(&mut rng);
+            let Ok(prog) = lex_and_parse(&src, "fuzz.quill") else {
+                continue;
+            };
+            parsed += 1;
+            // Legacy backend must survive any parsable program.
+            let g = codegen::Gen::new();
+            let _ = g.generate(&[(String::new(), prog.clone())], "");
+            // Default HIR pipeline: lower/check/analyze, independent verifiers
+            // and C emission must survive every HIR-accepted program.
+            let loaded = vec![(String::new(), prog, "fuzz.quill".to_string())];
+            let inputs = crate::hir::ModuleInput::from_loaded(&loaded);
+            let (hir_prog, diags) = crate::hir::lower_check_and_analyze(&inputs);
+            if diags.is_empty() {
+                accepted += 1;
+                crate::hir::verify::verify_hir(&hir_prog)
+                    .unwrap_or_else(|e| panic!("verify_hir failed for source:\n{}\n{:?}", src, e));
+                crate::hir::verify::verify_hir_post_m4(&hir_prog).unwrap_or_else(|e| {
+                    panic!("verify_hir_post_m4 failed for source:\n{}\n{:?}", src, e)
+                });
+                let (_, cerrs) = crate::codegen::hir_gen::generate_c(&hir_prog);
+                assert!(cerrs.is_empty(), "hir_gen errors for source:\n{}\n{:?}", src, cerrs);
+            }
+        }
+        assert!(parsed > 0, "fuzz corpus produced no parsable programs");
+        assert!(
+            accepted > 0,
+            "fuzz corpus produced no HIR-accepted programs (parsed={})",
+            parsed
+        );
+        eprintln!("fuzz_frontend: 20000 cases, {} parsed, {} accepted", parsed, accepted);
+    }
+}
+
+/* ---------- full AST as JSON (AI-first tooling) ---------- */
+
+fn ty_json(t: &ast::Ty) -> String {
+    format!("\"{}\"", jstr(&format!("{}", t)))
+}
+
+fn span_json(sp: &lexer::Span) -> String {
+    format!("\"start\":{},\"end\":{},\"line\":{},\"col\":{}", sp.start, sp.end, sp.line, sp.col)
+}
+
+fn expr_json(e: &ast::Expr) -> String {
+    use ast::ExprKind::*;
+    let head = match &e.kind {
+        Int(v) => format!("\"kind\":\"int\",\"value\":{}", v),
+        Float(v) => format!("\"kind\":\"float\",\"value\":{}", if v.is_finite() { v.to_string() } else { "null".to_string() }),
+        Str(s) => format!("\"kind\":\"str\",\"value\":\"{}\"", jstr(s)),
+        Bool(b) => format!("\"kind\":\"bool\",\"value\":{}", b),
+        Unit => "\"kind\":\"unit\"".to_string(),
+        Try { expr, q_span } => format!("\"kind\":\"try\",\"expr\":{},\"q_span\":{{{}}}", expr_json(expr), span_json(q_span)),
+        Ident(n) => format!("\"kind\":\"ident\",\"name\":\"{}\"", jstr(n)),
+        Unary(op, x) => format!("\"kind\":\"unary\",\"op\":\"{:?}\",\"expr\":{}", op, expr_json(x)),
+        Binary(op, l, r, _) => format!("\"kind\":\"binary\",\"op\":\"{:?}\",\"left\":{},\"right\":{}", op, expr_json(l), expr_json(r)),
+        Cast(x, t, _) => format!("\"kind\":\"cast\",\"expr\":{},\"type\":{}", expr_json(x), ty_json(t)),
+        Call { callee, module, args } => format!(
+            "\"kind\":\"call\",\"callee\":\"{}\",\"module\":{},\"args\":[{}]",
+            jstr(callee),
+            module.as_ref().map(|m| format!("\"{}\"", jstr(m))).unwrap_or_else(|| "null".into()),
+            args.iter().map(expr_json).collect::<Vec<_>>().join(",")
+        ),
+        MethodCall { recv, name, args, .. } => format!(
+            "\"kind\":\"method\",\"name\":\"{}\",\"recv\":{},\"args\":[{}]",
+            jstr(name),
+            expr_json(recv),
+            args.iter().map(expr_json).collect::<Vec<_>>().join(",")
+        ),
+        Index { base, index } => format!("\"kind\":\"index\",\"base\":{},\"index\":{}", expr_json(base), expr_json(index)),
+        Field { base, name } => format!("\"kind\":\"field\",\"base\":{},\"name\":\"{}\"", expr_json(base), jstr(name)),
+        StructLit { name, fields } => format!(
+            "\"kind\":\"struct_lit\",\"name\":\"{}\",\"fields\":[{}]",
+            jstr(name),
+            fields.iter().map(|(n, x)| format!("{{\"name\":\"{}\",\"value\":{}}}", jstr(n), expr_json(x))).collect::<Vec<_>>().join(",")
+        ),
+        ArrayLit(items) => format!("\"kind\":\"array_lit\",\"items\":[{}]", items.iter().map(expr_json).collect::<Vec<_>>().join(",")),
+        ArrayRepeat { value, count } => format!("\"kind\":\"array_repeat\",\"value\":{},\"count\":{}", expr_json(value), expr_json(count)),
+        Match { scrutinee, arms } => format!(
+            "\"kind\":\"match\",\"scrutinee\":{},\"arms\":[{}]",
+            expr_json(scrutinee),
+            arms.iter().map(|a| format!(
+                "{{\"pat\":{},\"guard\":{},\"body\":{}}}",
+                pat_json(&a.pat),
+                a.guard.as_ref().map(expr_json).unwrap_or_else(|| "null".into()),
+                expr_json(&a.body)
+            )).collect::<Vec<_>>().join(",")
+        ),
+        If { cond, then, else_ } => format!(
+            "\"kind\":\"if\",\"cond\":{},\"then\":{},\"else\":{}",
+            expr_json(cond),
+            block_json(then),
+            else_.as_ref().map(|x| expr_json(x)).unwrap_or_else(|| "null".into())
+        ),
+        Block(b) => format!("\"kind\":\"block\",\"body\":{}", block_json(b)),
+        Assign { target, op, value } => format!(
+            "\"kind\":\"assign\",\"target\":{},\"op\":{},\"value\":{}",
+            expr_json(target),
+            op.map(|o| format!("\"{:?}\"", o)).unwrap_or_else(|| "null".into()),
+            expr_json(value)
+        ),
+        Return(v) => format!("\"kind\":\"return\",\"value\":{}", v.as_ref().map(|x| expr_json(x)).unwrap_or_else(|| "null".into())),
+        GenericCall { callee, type_args, args } => format!(
+            "\"kind\":\"generic_call\",\"callee\":\"{}\",\"type_args\":[{}],\"args\":[{}]",
+            jstr(callee),
+            type_args.iter().map(ty_json).collect::<Vec<_>>().join(","),
+            args.iter().map(expr_json).collect::<Vec<_>>().join(",")
+        ),
+        GenericStructLit { name, type_args, fields } => format!(
+            "\"kind\":\"generic_struct_lit\",\"name\":\"{}\",\"type_args\":[{}],\"fields\":[{}]",
+            jstr(name),
+            type_args.iter().map(ty_json).collect::<Vec<_>>().join(","),
+            fields.iter().map(|(n, x)| format!("{{\"name\":\"{}\",\"value\":{}}}", jstr(n), expr_json(x))).collect::<Vec<_>>().join(",")
+        ),
+        GenericValue { name, type_args, member } => format!(
+            "\"kind\":\"generic_value\",\"name\":\"{}\",\"type_args\":[{}],\"member\":{}",
+            jstr(name),
+            type_args.iter().map(ty_json).collect::<Vec<_>>().join(","),
+            member.as_ref().map(|m| format!("\"{}\"", jstr(m))).unwrap_or_else(|| "null".into())
+        ),
+        Lambda { params, ret, body } => format!(
+            "\"kind\":\"lambda\",\"params\":{},\"ret\":{},\"body\":{}",
+            format!("[{}]", params.iter().map(|(n, t)| format!("{{\"name\":\"{}\",\"type\":{}}}", jstr(n), t.as_ref().map(ty_json).unwrap_or_else(|| "null".into()))).collect::<Vec<_>>().join(",")),
+            ret.as_ref().map(ty_json).unwrap_or_else(|| "null".into()),
+            block_json(body)
+        ),
+        MacroCall { name, args } => format!(
+            "\"kind\":\"macro_call\",\"name\":\"{}\",\"args\":[{}]",
+            jstr(name),
+            args.iter().map(expr_json).collect::<Vec<_>>().join(",")
+        ),
+        ThreadSpawn(name) => format!("\"kind\":\"thread_spawn\",\"fn\":\"{}\"", jstr(name)),
+    };
+    format!("{{{},{}}}", head, span_json(&e.span))
+}
+
+fn pat_json(p: &ast::Pat) -> String {
+    use ast::Pat;
+    match p {
+        Pat::Wildcard => "{\"kind\":\"wildcard\"}".into(),
+        Pat::Ident(n) => format!("{{\"kind\":\"ident\",\"name\":\"{}\"}}", jstr(n)),
+        Pat::Int(v) => format!("{{\"kind\":\"int\",\"value\":{}}}", v),
+        Pat::Str(s) => format!("{{\"kind\":\"str\",\"value\":\"{}\"}}", jstr(s)),
+        Pat::Bool(b) => format!("{{\"kind\":\"bool\",\"value\":{}}}", b),
+        Pat::Unit => "{\"kind\":\"unit\"}".into(),
+        Pat::Variant { qualifier, name, fields } => {
+            use ast::PatFields::*;
+            let f = match fields {
+                None => "\"fields\":null".to_string(),
+                Tuple(ps) => format!("\"fields\":[{}]", ps.iter().map(pat_json).collect::<Vec<_>>().join(",")),
+                Named(fs) => format!(
+                    "\"fields\":[{}]",
+                    fs.iter().map(|(n, p)| format!("{{\"name\":\"{}\",\"pat\":{}}}", jstr(n), pat_json(p))).collect::<Vec<_>>().join(",")
+                ),
+            };
+            let q = match qualifier {
+                Some(q) => format!("\"qualifier\":\"{}\",", jstr(q)),
+                Option::None => String::new(),
+            };
+            format!("{{\"kind\":\"variant\",{}\"name\":\"{}\",{}}}", q, jstr(name), f)
+        }
+    }
+}
+
+fn stmt_json(s: &ast::Stmt) -> String {
+    use ast::Stmt;
+    match s {
+        Stmt::Let { name, ty, mutable, init, span } => format!(
+            "{{\"kind\":\"let\",\"name\":\"{}\",\"type\":{},\"mutable\":{},\"init\":{},{}}}",
+            jstr(name),
+            ty.as_ref().map(ty_json).unwrap_or_else(|| "null".into()),
+            mutable,
+            expr_json(init),
+            span_json(span)
+        ),
+        Stmt::Assign { target, op, value, span, .. } => format!(
+            "{{\"kind\":\"assign\",\"target\":{},\"op\":{},\"value\":{},{}}}",
+            expr_json(target),
+            op.map(|o| format!("\"{:?}\"", o)).unwrap_or_else(|| "null".into()),
+            expr_json(value),
+            span_json(span)
+        ),
+        Stmt::Expr { expr, semi } => format!("{{\"kind\":\"expr\",\"semi\":{},\"expr\":{}}}", semi, expr_json(expr)),
+        Stmt::Return { value, span } => format!(
+            "{{\"kind\":\"return\",\"value\":{},{}}}",
+            value.as_ref().map(expr_json).unwrap_or_else(|| "null".into()),
+            span_json(span)
+        ),
+        Stmt::Break { span } => format!("{{\"kind\":\"break\",{}}}", span_json(span)),
+        Stmt::Continue { span } => format!("{{\"kind\":\"continue\",{}}}", span_json(span)),
+        Stmt::While { cond, body, span } => format!("{{\"kind\":\"while\",\"cond\":{},\"body\":{},{}}}", expr_json(cond), block_json(body), span_json(span)),
+        Stmt::For { name, from, to, inclusive, iter, body, span } => format!(
+            "{{\"kind\":\"for\",\"name\":\"{}\",\"from\":{},\"to\":{},\"inclusive\":{},\"iter\":{},\"body\":{},{}}}",
+            jstr(name),
+            expr_json(from),
+            to.as_ref().map(expr_json).unwrap_or_else(|| "null".into()),
+            inclusive,
+            iter.as_ref().map(expr_json).unwrap_or_else(|| "null".into()),
+            block_json(body),
+            span_json(span)
+        ),
+        Stmt::Loop { body, span } => format!("{{\"kind\":\"loop\",\"body\":{},{}}}", block_json(body), span_json(span)),
+        Stmt::If { cond, then, else_, span } => format!(
+            "{{\"kind\":\"if_stmt\",\"cond\":{},\"then\":{},\"else\":{},{}}}",
+            expr_json(cond),
+            block_json(then),
+            else_.as_ref().map(|b| block_json(b)).unwrap_or_else(|| "null".into()),
+            span_json(span)
+        ),
+        Stmt::Block { body, span } => format!("{{\"kind\":\"block_stmt\",\"body\":{},{}}}", block_json(body), span_json(span)),
+    }
+}
+
+fn block_json(b: &ast::Block) -> String {
+    format!("[{}]", b.iter().map(stmt_json).collect::<Vec<_>>().join(","))
+}
+
+fn ast_json_full(p: &ast::Program) -> String {
+    let fns: Vec<String> = p
+        .fns
+        .iter()
+        .map(|f| {
+            format!(
+                "{{\"name\":\"{}\",\"export\":{},\"params\":[{}],\"ret\":{},\"requires\":[{}],\"ensures\":[{}],\"body\":{},{} }}",
+                jstr(&f.name),
+                f.export,
+                f.params.iter().map(|(n, t)| format!("{{\"name\":\"{}\",\"type\":{}}}", jstr(n), ty_json(t))).collect::<Vec<_>>().join(","),
+                ty_json(&f.ret),
+                f.requires.iter().map(expr_json).collect::<Vec<_>>().join(","),
+                f.ensures.iter().map(expr_json).collect::<Vec<_>>().join(","),
+                f.body.as_ref().map(|b| block_json(b)).unwrap_or_else(|| "null".into()),
+                span_json(&f.span)
+            )
+        })
+        .collect();
+    format!(
+        "{{\"schema\":\"quill-ast/1\",\"kind\":\"program\",\"imports\":[{}],\"structs\":[{}],\"enums\":[{}],\"functions\":[{}]}}",
+        p.imports.iter().map(|(path, alias, _)| format!("{{\"path\":\"{}\",\"alias\":\"{}\"}}", jstr(path), jstr(alias))).collect::<Vec<_>>().join(","),
+        p.structs.iter().map(|s| format!(
+            "{{\"name\":\"{}\",\"fields\":[{}],{}}}",
+            jstr(&s.name),
+            s.fields.iter().map(|(n, t)| format!("{{\"name\":\"{}\",\"type\":{}}}", jstr(n), ty_json(t))).collect::<Vec<_>>().join(","),
+            span_json(&s.span)
+        )).collect::<Vec<_>>().join(","),
+        p.enums.iter().map(|e| format!(
+            "{{\"name\":\"{}\",\"variants\":[{}],{}}}",
+            jstr(&e.name),
+            e.variants.iter().map(|v| {
+                use ast::VariantFields::*;
+                let f = match &v.fields {
+                    Unit => "null".to_string(),
+                    Tuple(ts) => format!("[{}]", ts.iter().map(ty_json).collect::<Vec<_>>().join(",")),
+                    Named(fs) => format!("[{}]", fs.iter().map(|(n, t)| format!("{{\"name\":\"{}\",\"type\":{}}}", jstr(n), ty_json(t))).collect::<Vec<_>>().join(",")),
+                };
+                format!("{{\"name\":\"{}\",\"fields\":{}}}", jstr(&v.name), f)
+            }).collect::<Vec<_>>().join(","),
+            span_json(&e.span)
+        )).collect::<Vec<_>>().join(","),
+        fns.join(",")
+    )
+}
+
+/* ---------- symbol index (AI-first tooling) ---------- */
+
+fn collect_refs(e: &ast::Expr, out: &mut Vec<(String, u32)>) {
+    use ast::ExprKind::*;
+    match &e.kind {
+        Ident(n) => out.push((n.clone(), e.span.line)),
+        Call { callee, args, .. } => {
+            out.push((callee.clone(), e.span.line));
+            for a in args { collect_refs(a, out); }
+        }
+        MethodCall { recv, name, args, name_span } => {
+            out.push((name.clone(), name_span.line));
+            collect_refs(recv, out);
+            for a in args { collect_refs(a, out); }
+        }
+        Unary(_, x) | Cast(x, _, _) => collect_refs(x, out),
+        Binary(_, l, r, _) => { collect_refs(l, out); collect_refs(r, out); }
+        Index { base, index } => { collect_refs(base, out); collect_refs(index, out); }
+        Field { base, name } => { out.push((name.clone(), e.span.line)); collect_refs(base, out); }
+        StructLit { name, fields } => {
+            out.push((name.clone(), e.span.line));
+            for (_, x) in fields { collect_refs(x, out); }
+        }
+        ArrayLit(xs) => for x in xs { collect_refs(x, out); },
+        ArrayRepeat { value, count } => { collect_refs(value, out); collect_refs(count, out); }
+        Match { scrutinee, arms } => {
+            collect_refs(scrutinee, out);
+            for a in arms {
+                if let Some(g) = &a.guard { collect_refs(g, out); }
+                collect_refs(&a.body, out);
+            }
+        }
+        If { cond, then, else_ } => {
+            collect_refs(cond, out);
+            for st in then { collect_stmt_refs(st, out); }
+            if let Some(x) = else_ { collect_refs(x, out); }
+        }
+        Block(b) => for st in b { collect_stmt_refs(st, out); },
+        Assign { target, value, .. } => { collect_refs(target, out); collect_refs(value, out); }
+        Return(v) => { if let Some(x) = v { collect_refs(x, out); } }
+        // Leaves with no sub-expressions or references. Listed explicitly so a new
+        // ExprKind variant is a compile error here instead of silently dropping refs.
+        Try { expr, .. } => collect_refs(expr, out),
+        Int(_) | Float(_) | Str(_) | Bool(_) | Unit => {}
+        GenericCall { callee, args, .. } => {
+            out.push((callee.clone(), e.span.line));
+            for a in args { collect_refs(a, out); }
+        }
+        GenericStructLit { name, fields, .. } => {
+            out.push((name.clone(), e.span.line));
+            for (_, x) in fields { collect_refs(x, out); }
+        }
+        GenericValue { name, member, .. } => {
+            out.push((member.clone().unwrap_or_else(|| name.clone()), e.span.line));
+        }
+        Lambda { body, .. } => for st in body { collect_stmt_refs(st, out); },
+        MacroCall { name, args } => {
+            out.push((name.clone(), e.span.line));
+            for a in args { collect_refs(a, out); }
+        }
+        ThreadSpawn(name) => out.push((name.clone(), e.span.line)),
+    }
+}
+
+fn collect_stmt_refs(s: &ast::Stmt, out: &mut Vec<(String, u32)>) {
+    use ast::Stmt;
+    match s {
+        Stmt::Let { init, .. } => collect_refs(init, out),
+        Stmt::Assign { target, value, .. } => { collect_refs(target, out); collect_refs(value, out); }
+        Stmt::Expr { expr, .. } => collect_refs(expr, out),
+        Stmt::Return { value, .. } => { if let Some(x) = value { collect_refs(x, out); } }
+        Stmt::While { cond, body, .. } => { collect_refs(cond, out); for st in body { collect_stmt_refs(st, out); } }
+        Stmt::For { from, to, iter, body, .. } => {
+            collect_refs(from, out);
+            if let Some(x) = to { collect_refs(x, out); }
+            if let Some(x) = iter { collect_refs(x, out); }
+            for st in body { collect_stmt_refs(st, out); }
+        }
+        Stmt::Loop { body, .. } | Stmt::Block { body, .. } => for st in body { collect_stmt_refs(st, out); },
+        Stmt::If { cond, then, else_, .. } => {
+            collect_refs(cond, out);
+            for st in then { collect_stmt_refs(st, out); }
+            if let Some(b) = else_ { for st in b { collect_stmt_refs(st, out); } }
+        }
+        Stmt::Break { .. } | Stmt::Continue { .. } => {}
+    }
+}
+
+fn symbols_json(loaded: &[(String, Program, String)]) -> String {
+    let mut mods = Vec::new();
+    for (m, p, file) in loaded {
+        let fns: Vec<String> = p
+            .fns
+            .iter()
+            .map(|f| {
+                let mut refs = Vec::new();
+                if let Some(b) = &f.body {
+                    for st in b { collect_stmt_refs(st, &mut refs); }
+                }
+                for r in &f.requires { collect_refs(r, &mut refs); }
+                for r in &f.ensures { collect_refs(r, &mut refs); }
+                let refs_j: Vec<String> = refs
+                    .iter()
+                    .map(|(n, l)| format!("{{\"name\":\"{}\",\"line\":{}}}", jstr(n), l))
+                    .collect();
+                format!(
+                    "{{\"name\":\"{}\",\"line\":{},\"export\":{},\"params\":[{}],\"ret\":\"{}\",\"refs\":[{}]}}",
+                    jstr(&f.name),
+                    f.span.line,
+                    f.export,
+                    f.params.iter().map(|(n, t)| format!("{{\"name\":\"{}\",\"type\":\"{}\"}}", jstr(n), jstr(&format!("{}", t)))).collect::<Vec<_>>().join(","),
+                    jstr(&format!("{}", f.ret)),
+                    refs_j.join(",")
+                )
+            })
+            .collect();
+        let structs: Vec<String> = p
+            .structs
+            .iter()
+            .map(|s| {
+                format!(
+                    "{{\"name\":\"{}\",\"line\":{},\"fields\":[{}]}}",
+                    jstr(&s.name),
+                    s.span.line,
+                    s.fields.iter().map(|(n, t)| format!("{{\"name\":\"{}\",\"type\":\"{}\"}}", jstr(n), jstr(&format!("{}", t)))).collect::<Vec<_>>().join(",")
+                )
+            })
+            .collect();
+        let enums: Vec<String> = p
+            .enums
+            .iter()
+            .map(|e| {
+                format!(
+                    "{{\"name\":\"{}\",\"line\":{},\"variants\":[{}]}}",
+                    jstr(&e.name),
+                    e.span.line,
+                    e.variants.iter().map(|v| format!("\"{}\"", jstr(&v.name))).collect::<Vec<_>>().join(",")
+                )
+            })
+            .collect();
+        let imports: Vec<String> = p
+            .imports
+            .iter()
+            .map(|(path, alias, _)| format!("{{\"path\":\"{}\",\"alias\":\"{}\"}}", jstr(path), jstr(alias)))
+            .collect();
+        mods.push(format!(
+            "{{\"module\":\"{}\",\"file\":\"{}\",\"imports\":[{}],\"functions\":[{}],\"structs\":[{}],\"enums\":[{}]}}",
+            jstr(if m.is_empty() { "::" } else { m }),
+            jstr(file),
+            imports.join(","),
+            fns.join(","),
+            structs.join(","),
+            enums.join(",")
+        ));
+    }
+    format!("{{\"schema\":\"quill-symbols/1\",\"modules\":[{}]}}", mods.join(","))
+}
+
+/// Phase 10B M1: parser/AST generalization (generic type syntax, `()`, postfix `?`,
+/// pattern qualifiers). These nodes are parsed and serialized but the backend
+/// rejects them with a diagnostic until later milestones.
+#[cfg(test)]
+mod ast_generalization_tests {
+    use super::*;
+    use ast::{ExprKind, Pat, PatFields, Stmt, Ty, UnOp};
+
+    fn init_of(src: &str) -> ast::Expr {
+        let p = lex_and_parse(&format!("fn main() {{ let x = {}; }}", src), "t.quill").unwrap();
+        match &p.fns[0].body.as_ref().unwrap()[0] {
+            Stmt::Let { init, .. } => init.clone(),
+            s => panic!("expected let, got {:?}", s),
+        }
+    }
+    fn parse_err(src: &str) -> Vec<Diagnostic> {
+        lex_and_parse(src, "t.quill").err().expect("expected parse error")
+    }
+    fn gen_errors(src: &str) -> Vec<&'static str> {
+        let prog = lex_and_parse(src, "t.quill").unwrap();
+        let (_, errs) = codegen::Gen::new().generate(&[(String::new(), prog)], "");
+        errs.iter().map(|d| d.code).collect()
+    }
+
+    #[test]
+    fn try_postfix_precedence() {
+        // a.b()?.c[0]? as float  ==> Cast(Try(Index(Field(Try(MethodCall)), 0)))
+        let e = init_of("a.b()?.c[0]? as float");
+        let ExprKind::Cast(inner, Ty::Float, _) = &e.kind else { panic!("{:?}", e.kind) };
+        let ExprKind::Try { expr, q_span } = &inner.kind else { panic!() };
+        assert_eq!(q_span.end - q_span.start, 1);
+        let ExprKind::Index { base, .. } = &expr.kind else { panic!() };
+        let ExprKind::Field { base, .. } = &base.kind else { panic!() };
+        let ExprKind::Try { expr, .. } = &base.kind else { panic!() };
+        assert!(matches!(expr.kind, ExprKind::MethodCall { .. }));
+
+        // -f()? ==> Neg(Try(Call))
+        let e = init_of("-f()?");
+        let ExprKind::Unary(UnOp::Neg, x) = &e.kind else { panic!() };
+        assert!(matches!(&x.kind, ExprKind::Try { expr, .. } if matches!(expr.kind, ExprKind::Call { .. })));
+
+        // f()?? ==> Try(Try(Call))
+        let e = init_of("f()??");
+        let ExprKind::Try { expr, .. } = &e.kind else { panic!() };
+        assert!(matches!(&expr.kind, ExprKind::Try { expr, .. } if matches!(expr.kind, ExprKind::Call { .. })));
+
+        // `?` binds tighter than binary operators.
+        let e = init_of("f()? + 1");
+        assert!(matches!(&e.kind, ExprKind::Binary(_, l, _, _) if matches!(l.kind, ExprKind::Try { .. })));
+
+        // Span of the Try covers the operand and the `?`, and q_span is exact.
+        let e = init_of("f()?");
+        assert_eq!((e.span.start, e.span.end, e.span.line, e.span.col), (20, 24, 1, 21));
+        let ExprKind::Try { q_span, .. } = &e.kind else { panic!() };
+        assert_eq!((q_span.start, q_span.end, q_span.line, q_span.col), (23, 24, 1, 24));
+    }
+
+    #[test]
+    fn try_chain_depth_limit_is_e012() {
+        let h = std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            let max = parser::MAX_NESTING_DEPTH;
+            // Inside fn main() block (depth = 1) + parse_expr_bp (depth = 2),
+            // `max - 2` postfix `?` ops fits; `max - 1` exceeds MAX_NESTING_DEPTH.
+            let ok = format!("fn main() {{ let x = f(){}; }}", "?".repeat(max - 2));
+            assert!(lex_and_parse(&ok, "t.quill").is_ok());
+            let bad = format!("fn main() {{ let x = f(){}; }}", "?".repeat(max - 1));
+            let errs = lex_and_parse(&bad, "t.quill").err().unwrap();
+            assert_eq!(errs[0].code, "E012");
+        }).unwrap();
+        h.join().unwrap();
+    }
+
+    #[test]
+    fn generic_type_syntax() {
+        let p = lex_and_parse(
+            "fn f(a: Option[Result[int, str]], b: Map[str, [int]], c: Plain, d: Option[int,], e: Map[int, str,]) -> Result[(), str] {}",
+            "t.quill",
+        ).unwrap();
+        let f = &p.fns[0];
+        assert_eq!(f.params[0].1.to_string(), "Option[Result[int, str]]");
+        assert_eq!(f.params[3].1.to_string(), "Option[int]");
+        assert_eq!(f.params[4].1.to_string(), "Map[int, str]");
+        assert_eq!(f.ret.to_string(), "Result[(), str]");
+        let Ty::Named { name, args, span } = &f.params[0].1 else { panic!() };
+        assert_eq!((name.as_str(), args.len()), ("Option", 1));
+        assert!(span.end > span.start);
+        let Ty::Named { name, args, .. } = &f.params[1].1 else { panic!() };
+        assert_eq!((name.as_str(), args.len()), ("Map", 2));
+        assert!(matches!(&f.params[2].1, Ty::Named { args, .. } if args.is_empty()));
+
+        // PartialEq on Ty::Named ignores source span.
+        let p2 = lex_and_parse("fn g(x: Option[int], y: Option[int]) {}", "t.quill").unwrap();
+        assert_eq!(p2.fns[0].params[0].1, p2.fns[0].params[1].1);
+    }
+
+    #[test]
+    fn generic_type_expr_syntax_is_rejected() {
+        for src in [
+            "fn main() { let x = Option[int].None; }",
+            "fn main() { let x = Option[int].Some(1); }",
+            "fn main() { let x = Option[[int]].None; }",
+            "fn main() { let x = Option[()].None; }",
+            "fn main() { let x = Result[int, str].Ok(1); }",
+        ] {
+            let errs = parse_err(src);
+            assert_eq!(errs.len(), 1, "{}: {:?}", src, errs);
+            assert_eq!(errs[0].code, "E008", "{}: {:?}", src, errs);
+        }
+    }
+
+    #[test]
+    fn malformed_generic_types_are_rejected() {
+        for src in [
+            "fn f(a: Foo[]) {}",
+            "fn f(a: Foo[int) {}",
+        ] {
+            assert!(lex_and_parse(src, "t.quill").is_err(), "{}", src);
+        }
+        // `Map` arity is validated in sema (E107), not hardcoded in the parser.
+        for src in [
+            "fn f(a: Map[int]) {} fn main() {}",
+            "fn f(a: Map[int, str, int]) {} fn main() {}",
+            "fn f(a: Map) {} fn main() {}",
+            "fn f(a: Json[int]) {} fn main() {}",
+            "struct Foo {} fn main() { let x = Foo {}; let y = x as Foo[int]; }",
+        ] {
+            let errs = gen_errors(src);
+            assert!(
+                errs.contains(&"E107") || errs.contains(&"E101"),
+                "{}: {:?}",
+                src,
+                errs
+            );
+        }
+        assert!(gen_errors("fn f(a: Map[int]) {} fn main() {}").contains(&"E107"));
+        assert!(gen_errors("fn f(a: Map[int, str, int]) {} fn main() {}").contains(&"E107"));
+        assert!(gen_errors("fn f(a: Json[int]) {} fn main() {}").contains(&"E107"));
+        assert!(gen_errors("struct Foo {} fn main() { let x = Foo {}; let y = x as Foo[int]; }").contains(&"E107"));
+    }
+
+    #[test]
+    fn unit_expression_and_pattern() {
+        let u = init_of("()");
+        assert!(matches!(u.kind, ExprKind::Unit));
+        assert_eq!((u.span.start, u.span.end), (20, 22));
+        // Parenthesized expressions are unaffected.
+        assert!(matches!(init_of("(1)").kind, ExprKind::Int(1)));
+        let p = lex_and_parse("fn main() { match x { () => 1, _ => 2 }; }", "t.quill").unwrap();
+        let Stmt::Expr { expr, .. } = &p.fns[0].body.as_ref().unwrap()[0] else { panic!() };
+        let ExprKind::Match { arms, .. } = &expr.kind else { panic!() };
+        assert!(matches!(arms[0].pat, Pat::Unit));
+    }
+
+    #[test]
+    fn variant_pattern_qualifier_is_preserved() {
+        let p = lex_and_parse(
+            "fn main() { match x { Shape.Circle(r) => 1, Square(s) => 2, Shape.Dot => 3, Mode.fast => 4, Option.none => 5, _ => 6 }; }",
+            "t.quill",
+        ).unwrap();
+        let Stmt::Expr { expr, .. } = &p.fns[0].body.as_ref().unwrap()[0] else { panic!() };
+        let ExprKind::Match { arms, .. } = &expr.kind else { panic!() };
+        let q = |i: usize| match &arms[i].pat {
+            Pat::Variant { qualifier, name, fields } => (qualifier.clone(), name.clone(), matches!(fields, PatFields::None)),
+            p => panic!("{:?}", p),
+        };
+        assert_eq!(q(0), (Some("Shape".into()), "Circle".into(), false));
+        assert_eq!(q(1), (None, "Square".into(), false));
+        assert_eq!(q(2), (Some("Shape".into()), "Dot".into(), true));
+        assert_eq!(q(3), (Some("Mode".into()), "fast".into(), true));
+        assert_eq!(q(4), (Some("Option".into()), "none".into(), true));
+    }
+
+    #[test]
+    fn ast_json_covers_new_nodes() {
+        let p = lex_and_parse(
+            "fn f(m: Map[str, int]) { let a = (); let b = g()?; match a { () => 1, E.V(x) => 2, _ => 3 }; }",
+            "t.quill",
+        ).unwrap();
+        let j = ast_json_full(&p);
+        assert!(j.contains("\"kind\":\"unit\""), "{}", j);
+        assert!(j.contains("\"kind\":\"try\"") && j.contains("\"q_span\""), "{}", j);
+        assert!(j.contains("\"qualifier\":\"E\""), "{}", j);
+        assert!(j.contains("Map[str, int]"), "{}", j);
+
+        let sym = symbols_json(&[(String::new(), p, "t.quill".into())]);
+        assert!(sym.contains("Map[str, int]"), "{}", sym);
+        assert!(sym.contains("\"name\":\"g\""), "{}", sym);
+
+        let mut refs = Vec::new();
+        let e = init_of("g()?");
+        assert!(matches!(e.kind, ExprKind::Try { .. }));
+        collect_refs(&e, &mut refs);
+        assert_eq!(refs.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), vec!["g"]);
+    }
+
+    #[test]
+    fn try_analysis_predicates_are_conservative() {
+        let e = init_of("k?");
+        assert!(!codegen::expr_is_straight_line(&e));
+        assert!(!codegen::expr_is_pure_key(&e));
+        assert!(codegen::may_mutate(&e));
+        let p = lex_and_parse("fn main() { let y = k?; }", "t.quill").unwrap();
+        let body = p.fns[0].body.as_ref().unwrap();
+        assert!(codegen::block_unsafe_for_fusion(body, "m", &[]));
+    }
+
+    #[test]
+    fn backend_rejects_new_nodes_with_diagnostics_not_panics() {
+        let unit_errs = gen_errors("fn main() { let x = (); }");
+        assert!(unit_errs.contains(&"E108"), "{:?}", unit_errs);
+        assert!(!unit_errs.contains(&"E300"), "{:?}", unit_errs);
+        assert!(gen_errors("fn main() { let x = f()?; }").contains(&"E109"));
+        assert!(gen_errors("fn main() { match 1 { () => 1, _ => 2 }; }").contains(&"E108"));
+        assert!(gen_errors("fn f(a: Option[int]) {} fn main() {}").contains(&"E107"));
+        // Existing generic builtin still works through the Named{Map,[k,v]} adapter.
+        assert!(gen_errors("fn main() { let m: Map[str, int] = Map.new(); m.set(\"a\", 1); }").is_empty());
+        assert!(gen_errors("fn f(m: Map[str, int]) -> int { return m.len(); } fn main() { }").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod import_security_tests {
+    use super::*;
+
+    #[test]
+    fn import_path_rejects_absolute_and_windows_prefixes() {
+        for p in [
+            "/etc/passwd",
+            "\\server\\share",
+            "C:\\tmp\\evil",
+            "C:evil",
+            "//server/share",
+        ] {
+            assert!(import_path_lexically_unsafe(p), "should reject {:?}", p);
+        }
+        for p in ["helper", "lib/util", "../inside", "sub/mod.quill"] {
+            assert!(!import_path_lexically_unsafe(p), "should allow {:?}", p);
+        }
+    }
+
+    #[test]
+    fn containment_is_component_aware() {
+        let root = Path::new("/tmp/proj");
+        assert!(path_within_root(root, Path::new("/tmp/proj/src/a.quill")));
+        assert!(path_within_root(root, Path::new("/tmp/proj")));
+        assert!(!path_within_root(root, Path::new("/tmp/proj2/a.quill")));
+        assert!(!path_within_root(root, Path::new("/tmp/outside.quill")));
+    }
+
+    #[test]
+    fn loader_refuses_escaping_imports_but_allows_inside_parent() {
+        let base = env::temp_dir().join(format!("quill_import_test_{}", unique_suffix()));
+        let proj = base.join("proj");
+        let src = proj.join("src");
+        fs::create_dir_all(src.join("lib")).unwrap();
+        fs::write(base.join("outside.quill"), "fn secret() -> int { return 123; }\n").unwrap();
+        fs::write(src.join("helper.quill"), "fn help() -> int { return 7; }\n").unwrap();
+        fs::write(src.join("lib").join("util.quill"), "fn val() -> int { return 9; }\n").unwrap();
+        fs::write(src.join("lib").join("up.quill"), "import \"../helper\";\nimport \"rootmod\";\nfn up() -> int { return helper.help() + rootmod.r(); }\n").unwrap();
+        fs::write(src.join("rootmod.quill"), "fn r() -> int { return 3; }\n").unwrap();
+
+        let legit = src.join("legit.quill");
+        fs::write(
+            &legit,
+            "import \"lib/up\";\nimport \"lib/util\";\nfn main() { println(up.up(), util.val()); }\n",
+        )
+        .unwrap();
+        assert!(
+            load_programs(&legit, &proj).is_ok(),
+            "legitimate imports should stay allowed"
+        );
+
+        let outside = base.join("outside.quill");
+        let abs = src.join("abs.quill");
+        fs::write(
+            &abs,
+            format!("import \"{}\" as o;\nfn main() {{}}\n", outside.with_extension("").display()),
+        )
+        .unwrap();
+        let abs_err = load_programs(&abs, &proj).expect_err("absolute import must fail");
+        assert_eq!(abs_err[0].code, "E020");
+
+        let trav = src.join("trav.quill");
+        fs::write(&trav, "import \"../../outside\";\nfn main() {}\n").unwrap();
+        let trav_err = load_programs(&trav, &proj).expect_err("traversal import must fail");
+        assert_eq!(trav_err[0].code, "E020");
+
+        let _ = fs::remove_dir_all(&base);
+    }
+}

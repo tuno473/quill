@@ -1,0 +1,274 @@
+# Modelo de memoria de Quill
+
+Documento de arquitectura de la Fase 2. Decide y formaliza el modelo de memoria
+de Quill tras la auditoría (`docs/AUDIT.md`).
+
+Nota de método: la búsqueda web no estaba disponible en esta sesión (HTTP 402), así
+que el estado del arte se describe de memoria y sin citas verificables online.
+
+---
+
+## 1. Punto de partida (evidencia)
+
+- RC manual insertado por el codegen: dueños por variable/temporal, liberación en
+  ámbitos y caminos de salida.
+- Tras la Fase 1: ownership field-wise en structs/enums, hooks en contenedores,
+  retain-antes-de-release, UAF de `get_or`/`for`/receptor de método cerrados.
+- Huecos que quedaban: ciclos, contrato de préstamo implícito, claves de Map de
+  tipos propios, UTF-8, colisiones de tipos entre módulos, RC no atómico.
+
+## 2. Criterios
+
+1. Seguridad de memoria · 2. Corrección semántica · 3. Rendimiento ·
+4. Predictibilidad · 5. Facilidad de uso · 6. Facilidad de análisis por IA ·
+y además: coste de memoria, complejidad del compilador, concurrencia futura.
+
+## 3. Modelos evaluados
+
+| Modelo | Seguridad | Rendim. | Memoria | Compl. compilador | Compl. programador | Concurrencia | Análisis por IA |
+|---|---|---|---|---|---|---|---|
+| RC (actual) | media: UAF si se rompe el contrato, ciclos | buena, O(1)/copia | baja | baja | baja | requiere atómicos | alta |
+| ARC | igual que RC | overhead atómico | baja | baja | baja | buena | alta |
+| RC + colector de ciclos | alta (sin fugas) | pausas acotadas | media | media-alta | baja | atómicos | media |
+| Weak refs | alta (ciclos rompibles) | buena | baja-media | media (tipos) | media | buena | alta |
+| Ownership estático + borrow checking | muy alta, cero runtime | máxima | muy baja | **muy alta** | **alta** | excelente | **baja-media** |
+| Regiones / arena | alta dentro de la región | excelente | media (retiene) | media | media | complicada | media |
+| Inferencia de lifetimes | alta | máxima | baja | muy alta | alta | excelente | baja |
+| Generational references (Vale) | alta (check dinámico) | buena | media (generación por objeto) | media | baja | media | alta |
+| Perceus (Koka) | alta sin ciclos | muy buena (drop-en-uso) | baja | media | baja-media | atómicos | media |
+| Value semantics + COW | muy alta (sin alias) | buena si no copia | media (copias) | media | baja | excelente (inmutable) | muy alta |
+
+La tabla es cualitativa; las cifras de desempeño de la Fase 1 están en `docs/AUDIT.md`.
+
+### Análisis
+
+- **RC / ARC**: determinista, simple, predecible. No rompe ciclos; en ARC el coste es
+  atómico. El UAF no desaparece solo: depende del contrato de copia/préstamo. Es lo
+  que ya hay, y la auditoría demostró que sus fallos eran de *implementación* del
+  ownership, no del modelo.
+- **RC + colector de ciclos** (trial deletion estilo Bacon-Rajan): resuelve fugas
+  cíclicas con pausas acotadas y algo de complejidad. Con tipos de usuario haría falta
+  que el colector supiera recorrer sus campos (los hooks actuales no exponen eso).
+- **Weak refs**: solución explícita para ciclos intencionados (padre↔hijo). Requiere
+  soporte de tipos (p.ej. `Weak[T]`), un contador débil en la cabecera y reglas de
+  promoción a fuerte. Coste bajo, semántica clara.
+- **Borrow checking**: máxima seguridad y cero coste en runtime, pero es el modelo
+  con mayor complejidad de compilador y de uso, y el peor para la meta AI-first: los
+  errores de lifetimes son los que más le cuestan a un agente. Además Quill aún no
+  tiene genéricos ni traits, que son prerrequisito para un checker útil.
+- **Generacional references**: alternativa interesante (sin checker, check en runtime
+  por acceso). Pero no evita ciclos y añade overhead por acceso; con el backend C
+  sería un check por acceso a todos los valores.
+- **Perceus**: compilación precisa de RC con reutilización; encaja con un IR propio
+  que Quill no tiene (backend C). Es una dirección de optimización, no un cambio de
+  modelo.
+- **Value semantics + COW**: la más prometedora a largo plazo para concurrencia (los
+  valores inmutables compartidos son seguros por construcción, y un valor no puede
+  contenerse a sí mismo: los ciclos son imposibles). Pero exige cambiar la semántica
+  de mutación de todo el lenguaje y penaliza patrones imperativos sin una buena COW.
+
+## 4. Problemas pendientes y solución adoptada
+
+### A. Ciclos de referencias
+
+Estado: confirmado (auto-ciclo de `Json`: 32.8 MB filtrados en 100k iteraciones).
+
+Decisiones:
+
+1. **Prevención de auto-inserción** (implementado, siempre): `a.push(a)`,
+   `m.set(k, m)`, `j.set(k, j)`, `j.push(j)` → panic controlado.
+2. **Detección de ciclos indirectos de `Json`** en builds sin `NDEBUG`
+   (implementado): DFS del subárbol insertado antes de insertar. Coste O(subárbol)
+   solo en debug. Verificado: `a.set("b", b); b.set("a", a)` → panic.
+3. **Solución general** (diseñada, no implementada): `Weak[T]` en el lenguaje para
+   ciclos intencionados, y colector de trial-deletion opcional para contenedores
+   puramente built-in (se puede garantizar que nunca libera un objeto vivo porque
+   un contenedor con hooks se trata como raíz). La condición necesaria para el
+   colector es que los hooks expongan el grafo de hijos de cada tipo, que hoy no
+   lo hacen.
+
+Garantía actual: un ciclo sin pasar por tipos de usuario se detecta en debug al
+insertarse; en release, los ciclos son responsabilidad del programador (documentado)
+hasta que exista `Weak[T]`.
+
+### B. Préstamos de elementos de contenedores
+
+Contrato formal (el que implementa hoy el codegen):
+
+- **Qué es prestar**: obtener un valor que vive dentro de otro (índice, campo,
+  binding de `match`/`for`, retorno de `get`).
+- **Duración**: hasta el final de la sentencia C en que se obtiene, salvo que se
+  consuma. Consumirlo (asignarlo a una variable, pasarlo a una función, llamar a un
+  método sobre él) lo **retiene** y lo extiende hasta el final de su ámbito.
+- **Qué invalida**: mutar el contenedor (`push/pop/clear/remove/[]=`, y liberarlo).
+- **Detección**: el codegen retiene todo préstamo que se consume; el receptor de
+  un método prestado se retiene durante la llamada. Un préstamo usado solo dentro
+  de la misma sentencia sin mutar el contenedor es seguro.
+- **Garantía**: no hay referencias colgantes en el subconjunto donde toda mutación
+  pasa por el codegen; el aliasing con mutación en la misma expresión queda cubierto
+  por la retención del receptor (verificado con ASan).
+
+Lo que NO se garantiza estáticamente: mutaciones mutuamente excluyentes en la misma
+expresión más allá del receptor. Es un contrato documentado, no un checker.
+
+### C. Claves de Map de tipos propios
+
+Implementado: claves de struct/enum con hash/eq generados campo a campo
+(`q_hash_elem_*`, `q_eq_elem_*`), retención/liberación de claves (`kretain/kdrop`),
+tamaño de clave correcto (`q_map_new2`) y error estático `E103` si un tipo no es
+hasheable (contiene `[T]`, `Map` o `Json`). Hasheable = int, float, bool, str o
+struct/enum compuesto de hasheables. Verificado con colisiones, sobrescritura,
+`remove`, `keys()` y 2000 claves.
+
+### D. UTF-8
+
+Diseño: los strings almacenan bytes UTF-8; `len()` es en bytes (como Rust).
+`char_at(i)`/`s[i]` devuelven el **code point completo** que contiene el byte `i`
+(si cae en un byte de continuación, retrocede al inicio). `chars()` devuelve code
+points y `char_len()` cuenta code points. `split/lines/find/slice` siguen siendo por
+bytes: correcto porque los delimitadores son ASCII y los índices devueltos son offsets
+de byte. `upper/lower` Unicode están implementados con tablas Unicode 16 generadas
+offline y comprimidas por runs (`scripts/gen_unicode_case.py`); los grapheme clusters
+siguen siendo roadmap.
+
+### E. Namespacing de módulos
+
+Implementado: los tipos se identifican por nombre cualificado (`mod::Tipo`, raíz
+`::Tipo`); el nombre C se manglea (`Q_mod__Tipo`). Resolución determinista: módulo
+propio → único módulo importado que lo define → raíz. Ambigüedad → error `E104`.
+Dos archivos con el mismo nombre de módulo → error `E021`. Verificado con dos
+módulos que definen `Config`.
+
+## 5. Decisión arquitectónica
+
+**Modelo: valores con ownership + RC para valores compartidos + capa estática de
+préstamos incremental.** Justificación:
+
+- RC ya funciona y su fallo era de contrato, ya cerrado; sustituirlo por completo
+  no mejora la seguridad sin un checker estático, que hoy no cabe razonablemente.
+- La meta AI-first penaliza fuertemente el borrow checking completo; un contrato
+  explícito con retención conserva la predictibilidad.
+- La concurrency futura se resuelve con "RC por hilo + transferencia de ownership +
+  atómicos explícitos para compartir", no reescribiendo el modelo.
+- Si en el futuro el rendimiento del RC se vuelve crítico, la ruta es Perceus-style
+  optimización en un IR propio, no un cambio de modelo.
+- La dirección de largo plazo es value semantics + COW para estructuras compartidas
+  entre hilos, que elimina ciclos por construcción.
+
+Alternativa descartada por ahora: borrow checking completo (máxima seguridad, pero
+prerrequisito genéricos/traits y peor ergonomía para agentes); sustitución por
+arena/regiones (no general).
+
+## 6. Semántica del modelo
+
+- **Ownership**: cada valor con dueño (str, [T], Map, Json, struct/enum) tiene un
+  dueño lógico. Las copias por valor de structs comparten los campos RC reteniéndolos.
+- **Borrowing**: contiene (no posee) hasta el final de la sentencia; consumir retiene.
+- **Aliasing**: permitido entre valores compartidos; la mutación a través de un
+  handle es visible por todos (los contenedores son mutables in situ).
+- **Mutabilidad**: `let` no reasigna la variable; `var` sí. Los campos e índices
+  requieren base `var` para asignarse.
+  - *Nota M-3 (post-M6):* la regla de `var` se aplica recorriendo la base del lvalue: cadenas de campos hasta una raíz local, y un elemento de array cuyo contenedor es una raíz local (`var arr: [S]; arr[0].x = 5` y `arr[0].x += 1` se aceptan; con `let arr` dan `E307`). Un elemento de `Map` no es una dirección estable para un campo y se rechaza con `E307`. Se conserva la regla P2 para bases no-identificador: `let s = S { arr: [1, 2] }; s.arr[0] = 9;`, `get_arr()[0] = 8;` y `get_arr()[0].x = 9;` están permitidos porque mutan el contenedor compartido, no reasignan la variable. En codegen la base y el índice del elemento se evalúan una vez y se congelan en temporales antes del RHS. Pruebas: `tests/array_field_assign_test.quill`, `check_tests::p2_indexed_assignment_mutability_rules`. Decisión de especificación pendiente y alternativas: `docs/QUILL_STABLE_REPORT.md` §3 (no se cambió semántica en el hito Quill Stable).
+- **Transferencia**: pasar a una función transfiere (el callee libera); retornar
+  transfiere al llamador. Desde la Fase 8, si el análisis de escape demuestra que el
+  callee no almacena ni devuelve el parámetro (y no aparece en `requires`/`ensures`),
+  se pasa por préstamo: el caller conserva la propiedad y el call-site retiene los
+  argumentos prestados que no sean raíces locales. Los contenedores prestados siguen
+  siendo mutables compartidos.
+- **Movimientos y literales (Fase 8)**: se omite el retain/release de literales
+  inmortales y se mueve una variable local en su último uso directo en línea recta
+  cuando no hay ramas, `ensures` ni más menciones. Las operaciones de identidad de
+  strings (`repeat(1)`, `slice` completo, `concat` con vacío) retienen el original,
+  de modo que `q_str_append` sigue copiando si hay algún alias (`rc > 1`).
+- **Copias y movimientos**: los temporales se mueven; las copias de valores RC
+  retienen; los escalares se copian.
+- **Lifetimes**: no hay lifetimes explícitos; la vida útil coincide con la del
+  dueño y los préstamos consumidos se extienden por retención.
+- **Liberación determinista**: al salir de cada ámbito, en orden inverso; en
+  `return/break/continue` se liberan exactamente los ámbitos que se abandonan.
+- **Destrucción**: `q_drop_<T>` campo a campo; enums por tag; contenedores por hooks.
+- **Seguridad**: sin doble liberación (RC), sin UAF en el subconjunto seguro
+  (retención de préstamos consumidos), sin carreras hasta que existan hilos.
+- **Errores**: `panic` aborta el proceso sin unwinding: no se ejecutan destructores;
+  el SO reclama la memoria. No hay corrupción porque el aborto es el fin del proceso.
+
+### 6.1 Orden de evaluación (post-M6 P0–P2)
+
+El backend HIR por defecto evalúa **estrictamente de izquierda a derecha** en el orden de
+aparición en el código fuente: argumentos de funciones, builtins, stdlib y métodos (eager,
+incluidos los valores por defecto de `get_or`/`unwrap_or`/`ok_or`), operandos de binarios
+no cortocircuitados, `value` y luego `count` en `[value; count]`, `from` y luego `to` en
+`a..b`, base y luego índice en una lectura indexada, y componentes del lugar (base, luego
+índice/clave) antes del RHS en una asignación. `&&`/`||` conservan el cortocircuito. Si un
+`?` posterior falla, todos los subexpresiones anteriores ya se ejecutaron y sus temporales
+pendientes se liberan antes de la salida anticipada.
+
+### 6.2 Lugares de asignación (`H-1`/`H-2`)
+
+El lugar se captura antes del RHS: la base (contenedor con dueño retenido en un temporal
+registrado; valor no-propio copiado a un local `_mv_N`) y después la clave/índice (con
+dueño retenido; escalar copiado). La escritura se hace a través de la instantánea, es
+decir, al contenedor/clave **antiguo** aunque el RHS reasigne la base o la clave; la
+asignación compuesta lee el valor viejo antes del RHS. La asignación simple a campo
+(`p.f = rhs`) vuelve a resolver la raíz local en el momento de escribir (la dirección de
+pila es estable): si el RHS reasigna `p`, se escribe el campo del struct actual. Esta
+asimetría con los lugares indexados es intencional y documentada.
+
+### 6.3 Contrato `ensures` y ceros válidos (`H-3`)
+
+Los locales de raíz `let`/`var` referenciados por `ensures` se izan al inicio de la función
+y se inicializan con un **cero válido** de su tipo: escalares `0`/`false`/unit; `str`
+`q_empty_str`; `[T]` un `QArr*` vacío con hooks; `Map` un `QMap*` vacío con hooks; `Json`
+`q_json_nullv()`; structs y ADTs recursivamente (tag 0 + variante 0: `Option` = `None`,
+`Result` = `Ok(zero)`, enum de usuario = primera variante declarada). Al sobrescribir un
+local izado (`let`), se libera primero el cero anterior (sin fugas). Las salidas sin `tail`
+usan el mismo cero válido. El resto de slots internos (scratch, `rv` de SingleEpilogue,
+slot de `?`) conserva el cero inerte `(T){0}` porque se leen solo tras comprobar el tag.
+
+Regla del verificador (`verify.rs`): todo local referenciado por `ensures` debe ser un
+parámetro, el binding `result`, un `let`/`var` de raíz, o un binder interno de la propia
+cláusula (patrón de `match` / `let` anidado dentro de `ensures`); en otro caso
+`verify_hir_post_m4` lo rechaza (`E999`: `ensures reads local ...`). Un `ensures` puede
+mutar estado; sigue siendo seguro. En una salida anticipada, una cláusula que indexa un
+contenedor vacío válido (p. ej. `xs.first()`) produce un pánico limpio de postcondición
+(memoria segura), no UB.
+
+## 7. Garantías: estáticas, dinámicas y del programador
+
+| Garantía | Tipo |
+|---|---|
+| Aritmética de tamaños sin overflow | estática (checked) |
+| Tipos, campos, variantes, aridad | estática |
+| Claves de Map hasheables | estática |
+| Índices, división por cero, claves ausentes, match no exhaustivo | dinámica (panic) |
+| No doble liberación | dinámica (RC) |
+| No UAF de préstamos consumidos | dinámica (retención) + contrato |
+| Ciclos en release | programador (weak/colector en roadmap) |
+| Mutación concurrente | no aplica aún (sin hilos) |
+
+## 8. Concurrencia
+
+El RC actual **no es atómico**: compartir un valor RC entre hilos sería una carrera.
+Regla futura: los valores son thread-local; cruzar hilos transfiere ownership
+(move); compartir requiere un handle atómico explícito (`Shared[T]`) o canales.
+Los tipos `Send`-like se validarán cuando exista `spawn`. Las estructuras inmutables
+compartidas (value semantics) serán seguras por construcción. No se implementan
+hilos en esta fase.
+
+## 9. Verificación
+
+- `quill test tests/`: 30/30 (2026-12-23, post-M6 P0–P2 remediation; 22 previos + 8 nuevos).
+- `scripts/check_memory.sh`: ASan+UBSan+LSan limpio (18/18 con GCC y 18/18 con Clang).
+- `scripts/fuzz.sh`: fuzz determinista del frontend (20k) y del runtime (100k operaciones) limpio.
+- `scripts/mutation_check.sh`: la suite falla con defectos inyectados (17/17 detectados) → la suite verde es evidencia real.
+- `bench/run.sh`: sin regresión en el bench escalar; bench de RC añadido
+  (Quill 44 ms, C strdup/free 13 ms, Rust Rc 6 ms): el modelo es correcto pero hay
+  margen de elisión de retains. (Medido antes de la remediación; el snapshot de `s +=` añade una copia — ver informe post-M6 P0–P2.)
+
+## 10. Límites conocidos y riesgos
+
+- Ciclos en release: no se recolectan (documentado).
+- Mutación y préstamo en la misma expresión: contrato, no checker.
+- `upper/lower` y grapheme clusters: solo ASCII (UTF-8 plano correcto).
+- RC no atómico: compartir entre hilos está prohibido hasta implementar `Shared`.
+- El bench de RC muestra overhead frente a `Rc`; optimizarlo requiere IR propio.

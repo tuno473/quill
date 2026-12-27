@@ -1,0 +1,17 @@
+// In an `ensures` clause referring to a body local of generic enum type,
+// the pattern qualifier keeps the source name instead of the monomorphized
+// concrete enum name, producing E312. Unqualified A(s)/B works.
+enum GEnum[T] { A(T), B }
+
+fn f(x: int) -> Option[int]
+    ensures { match e { GEnum.A(s) => s.len() == 0, GEnum.B => false } || x < 0 }
+{
+    let v = None?;
+    let e = GEnum[str].A("nope".repeat(2));
+    return Some(v);
+}
+
+fn main() {
+    assert(f(-1).is_none());
+    println("ok");
+}

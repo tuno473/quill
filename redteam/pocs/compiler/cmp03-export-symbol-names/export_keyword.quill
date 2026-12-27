@@ -1,0 +1,4 @@
+// CMP-03: an exported extern fn named after a C keyword is accepted by the
+// front end but emitted as a raw C symbol -> C backend failure.
+extern fn int() -> int { return 1; }
+fn main() { println("ok"); }

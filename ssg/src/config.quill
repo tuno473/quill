@@ -1,0 +1,333 @@
+import json;
+import os;
+import fs;
+import util;
+
+struct SiteConfig {
+    root: str,
+    config_path: str,
+    raw: str,
+    title: str,
+    description: str,
+    base_url: str,
+    content_dir: str,
+    templates_dir: str,
+    static_dir: str,
+    output_dir: str,
+    default_template: str,
+    index_template: str,
+    pretty_urls: bool,
+    incremental: bool,
+    jobs: int,
+    nav: Json,
+    params: Json,
+    section_titles: Json,
+    has_static: bool,
+}
+
+struct Options {
+    command: str,
+    config_path: str,
+    out_override: str,
+    jobs_override: int,
+    clean: bool,
+    no_incremental: bool,
+    drafts: bool,
+    quiet: bool,
+    strict: bool,
+    show_help: bool,
+}
+
+fn max_jobs() -> int { return 8; }
+
+fn default_options() -> Options {
+    return Options {
+        command: "help",
+        config_path: "site.json",
+        out_override: "",
+        jobs_override: 0,
+        clean: false,
+        no_incremental: false,
+        drafts: false,
+        quiet: false,
+        strict: false,
+        show_help: false,
+    };
+}
+
+fn usage_text() -> str {
+    return "quill-ssg - static site generator written in Quill\n\nUSAGE:\n  quill-ssg build [options]     build the site\n  quill-ssg check [options]     validate config, content and templates\n  quill-ssg clean [options]     remove the output directory\n  quill-ssg version             print version\n  quill-ssg help                show this help\n\nOPTIONS:\n  --config PATH     site config file (default: site.json)\n  --out DIR         override output_dir from the config\n  --jobs N          worker threads for page rendering (1..8)\n  --clean           remove the output directory before building\n  --no-incremental  disable the incremental cache\n  --drafts          include documents marked draft: true\n  --strict          treat warnings as errors\n  --quiet           only print errors and the final summary\n  -h, --help        show help\n  --version         print version\n";
+}
+
+fn version_text() -> str {
+    return "quill-ssg 0.1.0";
+}
+
+fn parse_options(args: [str]) -> Result[Options, str] {
+    var opt = default_options();
+    if args.len() == 0 {
+        opt.show_help = true;
+        return Ok(opt);
+    }
+    let first = args[0];
+    if first == "help" || first == "--help" || first == "-h" {
+        opt.command = "help";
+        opt.show_help = true;
+        return Ok(opt);
+    }
+    if first == "version" || first == "--version" || first == "-V" {
+        opt.command = "version";
+        return Ok(opt);
+    }
+    if first == "build" || first == "check" || first == "clean" {
+        opt.command = first;
+    } else if first.starts_with("-") {
+        opt.command = "build";
+        // flags-only invocation: fall through to flag parsing from index 0
+    } else {
+        return Err("unknown command '" + first + "' (try: quill-ssg help)");
+    }
+    var i = if opt.command == "build" && first.starts_with("-") { 0 } else { 1 };
+    while i < args.len() {
+        let a = args[i];
+        if a == "--config" {
+            if i + 1 >= args.len() { return Err("--config requires a path"); }
+            opt.config_path = args[i + 1];
+            i += 2;
+        } else if a == "--out" {
+            if i + 1 >= args.len() { return Err("--out requires a directory"); }
+            opt.out_override = args[i + 1];
+            i += 2;
+        } else if a == "--jobs" {
+            if i + 1 >= args.len() { return Err("--jobs requires a number"); }
+            let raw = args[i + 1];
+            let n = parse_positive_int(raw);
+            if n <= 0 { return Err("--jobs must be an integer between 1 and " + max_jobs().to_str()); }
+            if n > max_jobs() { return Err("--jobs must be between 1 and " + max_jobs().to_str()); }
+            opt.jobs_override = n;
+            i += 2;
+        } else if a == "--clean" {
+            opt.clean = true;
+            i += 1;
+        } else if a == "--no-incremental" {
+            opt.no_incremental = true;
+            i += 1;
+        } else if a == "--drafts" {
+            opt.drafts = true;
+            i += 1;
+        } else if a == "--strict" {
+            opt.strict = true;
+            i += 1;
+        } else if a == "--quiet" {
+            opt.quiet = true;
+            i += 1;
+        } else if a == "--help" || a == "-h" {
+            opt.show_help = true;
+            i += 1;
+        } else if a == "--version" {
+            opt.command = "version";
+            i += 1;
+        } else {
+            return Err("unknown option '" + a + "' (try: quill-ssg help)");
+        }
+    }
+    return Ok(opt);
+}
+
+fn parse_positive_int(raw: str) -> int {
+    let s = raw.trim();
+    if s.len() == 0 { return -1; }
+    var all_digits = true;
+    for ch in s.chars() {
+        if ch < "0" || ch > "9" {
+            all_digits = false;
+        }
+    }
+    if !all_digits { return -1; }
+    // avoid overflow on absurdly long numeric flags
+    if s.len() > 9 { return -1; }
+    let n = s.to_int();
+    if n <= 0 { return -1; }
+    return n;
+}
+
+fn is_safe_rel_path(p: str) -> bool {
+    return util.is_safe_rel_path(p);
+}
+
+fn paths_overlap(a: str, b: str) -> bool {
+    let x = util.normalize_path(a);
+    let y = util.normalize_path(b);
+    if x == y { return true; }
+    if x.starts_with(y + "/") { return true; }
+    if y.starts_with(x + "/") { return true; }
+    return false;
+}
+
+fn load_config(path: str) -> Result[SiteConfig, str] {
+    let config_path = util.normalize_path(path);
+    if config_path.len() == 0 {
+        return Err("config path must not be empty");
+    }
+    // The config's lexical parent becomes the site root, so a symlinked
+    // config component would read JSON from outside the site. Check every
+    // component before reading (matches the template/source symlink policy).
+    var config_prefix = if config_path.starts_with("/") { "/" } else { "" };
+    for seg in config_path.split("/") {
+        if seg.len() == 0 { continue; }
+        config_prefix = util.join_path(config_prefix, seg);
+        if fs.is_symlink(config_prefix) {
+            return Err("refusing symbolic link in config path '" + config_path + "'");
+        }
+    }
+    let raw_r = util.read_text(config_path);
+    if raw_r.is_err() { return Err(raw_r.unwrap_err()); }
+    let raw = raw_r.unwrap();
+    let parsed = json.try_parse(raw);
+    if parsed.is_err() {
+        return Err("invalid config JSON in '" + config_path + "': " + parsed.unwrap_err());
+    }
+    let obj = parsed.unwrap();
+    if obj.kind() != "object" {
+        return Err("config '" + config_path + "' must be a JSON object");
+    }
+    let parent = util.dir_name(config_path);
+    let root = if parent.len() == 0 { "." } else { parent };
+
+    let title = util.json_get_str(obj, "title", "");
+    if title.trim().len() == 0 {
+        return Err("config field 'title' is required and must be a non-empty string");
+    }
+    let content_dir = util.normalize_path(util.json_get_str(obj, "content_dir", "content"));
+    let templates_dir = util.normalize_path(util.json_get_str(obj, "templates_dir", "templates"));
+    let static_dir = util.normalize_path(util.json_get_str(obj, "static_dir", "static"));
+    let output_dir = util.normalize_path(util.json_get_str(obj, "output_dir", "dist"));
+    if !is_safe_rel_path(content_dir) { return Err("config 'content_dir' must be a relative path inside the project"); }
+    if !is_safe_rel_path(templates_dir) { return Err("config 'templates_dir' must be a relative path inside the project"); }
+    if !is_safe_rel_path(static_dir) { return Err("config 'static_dir' must be a relative path inside the project"); }
+    if !is_safe_rel_path(output_dir) { return Err("config 'output_dir' must be a relative path inside the project (not '.' or absolute)"); }
+    if paths_overlap(output_dir, content_dir) || paths_overlap(output_dir, templates_dir) || paths_overlap(output_dir, static_dir) {
+        return Err("config 'output_dir' must not overlap content_dir, templates_dir or static_dir");
+    }
+    if paths_overlap(content_dir, templates_dir) {
+        return Err("config 'content_dir' and 'templates_dir' must be separate directories");
+    }
+    let pretty = util.json_get_bool(obj, "pretty_urls", true);
+    let incremental = util.json_get_bool(obj, "incremental", true);
+    let jobs = util.json_get_int(obj, "jobs", 1);
+    if jobs < 1 || jobs > max_jobs() {
+        return Err("config 'jobs' must be between 1 and " + max_jobs().to_str());
+    }
+    let default_template = util.json_get_str(obj, "default_template", "page.html");
+    let index_template = util.json_get_str(obj, "index_template", "index.html");
+    if !util.valid_template_name(default_template) {
+        return Err("config 'default_template' must be a safe relative template name inside templates_dir");
+    }
+    if !util.valid_template_name(index_template) {
+        return Err("config 'index_template' must be a safe relative template name inside templates_dir");
+    }
+    var nav = util.json_get_json(obj, "nav");
+    if nav.kind() == "null" { nav = json.array(); }
+    if nav.kind() != "array" {
+        return Err("config 'nav' must be an array of {title, url} objects");
+    }
+    for i in 0 .. nav.len() {
+        let item = nav.at(i);
+        if item.kind() != "object" {
+            return Err("config 'nav[" + i.to_str() + "]' must be an object with title and url");
+        }
+        if !item.has("title") || !item.has("url") {
+            return Err("config 'nav[" + i.to_str() + "]' requires 'title' and 'url'");
+        }
+        let nt = item.get("title");
+        let nu = item.get("url");
+        if nt.kind() != "str" || nu.kind() != "str" {
+            return Err("config 'nav[" + i.to_str() + "]' title and url must be strings");
+        }
+    }
+    let params = util.json_get_json(obj, "params");
+    let safe_params = if params.kind() == "object" { params } else { json.object() };
+    let section_titles = util.json_get_json(obj, "section_titles");
+    let safe_titles = if section_titles.kind() == "object" { section_titles } else { json.object() };
+
+    // A configured source directory may sit under a symlinked ancestor inside
+    // the site root (e.g. content_dir "link/content"); resolve every component
+    // from root, not just the final directory.
+    let content_abs_r = util.resolve_confined(root, content_dir);
+    if content_abs_r.is_err() {
+        return Err("config 'content_dir' is unsafe: " + content_abs_r.unwrap_err());
+    }
+    let templates_abs_r = util.resolve_confined(root, templates_dir);
+    if templates_abs_r.is_err() {
+        return Err("config 'templates_dir' is unsafe: " + templates_abs_r.unwrap_err());
+    }
+    let static_abs_r = util.resolve_confined(root, static_dir);
+    if static_abs_r.is_err() {
+        return Err("config 'static_dir' is unsafe: " + static_abs_r.unwrap_err());
+    }
+    let cfg_path_in_root = util.file_name(config_path);
+    let content_abs = content_abs_r.unwrap();
+    let templates_abs = templates_abs_r.unwrap();
+    let static_abs = static_abs_r.unwrap();
+    if !fs.exists(content_abs) || !fs.is_dir(content_abs) {
+        return Err("content directory not found: '" + content_abs + "'");
+    }
+    if !fs.exists(templates_abs) || !fs.is_dir(templates_abs) {
+        return Err("templates directory not found: '" + templates_abs + "'");
+    }
+    let has_static = fs.exists(static_abs) && fs.is_dir(static_abs);
+    return Ok(SiteConfig {
+        root: root,
+        config_path: config_path,
+        raw: raw,
+        title: title,
+        description: util.json_get_str(obj, "description", ""),
+        base_url: util.json_get_str(obj, "base_url", "/"),
+        content_dir: content_dir,
+        templates_dir: templates_dir,
+        static_dir: static_dir,
+        output_dir: output_dir,
+        default_template: default_template,
+        index_template: index_template,
+        pretty_urls: pretty,
+        incremental: incremental,
+        jobs: jobs,
+        nav: nav,
+        params: safe_params,
+        section_titles: safe_titles,
+        has_static: has_static,
+    });
+}
+
+fn rel_root(cfg: SiteConfig, p: str) -> str {
+    return util.join_path(cfg.root, p);
+}
+
+fn output_dir_abs(cfg: SiteConfig, opt: Options) -> str {
+    let out = if opt.out_override.len() > 0 { util.normalize_path(opt.out_override) } else { cfg.output_dir };
+    return util.join_path(cfg.root, out);
+}
+
+fn output_rel(cfg: SiteConfig, opt: Options) -> str {
+    return if opt.out_override.len() > 0 { util.normalize_path(opt.out_override) } else { cfg.output_dir };
+}
+
+fn effective_jobs(cfg: SiteConfig, opt: Options) -> int {
+    if opt.jobs_override > 0 { return opt.jobs_override; }
+    return cfg.jobs;
+}
+
+fn effective_incremental(cfg: SiteConfig, opt: Options) -> bool {
+    if opt.no_incremental || opt.clean { return false; }
+    return cfg.incremental;
+}
+
+fn site_json(cfg: SiteConfig) -> Json {
+    let s = json.object();
+    s.set("title", json.str(cfg.title));
+    s.set("description", json.str(cfg.description));
+    s.set("base_url", json.str(cfg.base_url));
+    s.set("nav", cfg.nav);
+    s.set("params", cfg.params);
+    return s;
+}

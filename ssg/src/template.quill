@@ -1,0 +1,355 @@
+import json;
+import util;
+
+// ---------------------------------------------------------------------------
+// Quill SSG - template engine
+// Syntax:
+//   {{ path }}            HTML-escaped variable
+//   {{{ path }}}          raw variable (also {{& path }})
+//   {{#if path}}..{{else}}..{{/if}}
+//   {{#unless path}}..{{/unless}}
+//   {{#each array}}..{{else}}..{{/each}}   ({{@index}}, {{@first}}, {{@last}})
+//   {{#with path}}..{{/with}}
+//   {{> partial.html}}
+//   {{! comment }}
+// Paths use dots (page.title, site.params.author, ../site.title).
+// Missing values render as empty text.
+// ---------------------------------------------------------------------------
+
+struct SegOut {
+    text: str,
+    pos: int,
+    marker: str,
+    close: str,
+}
+
+fn null_json() -> Json {
+    return json.null();
+}
+
+fn parse_index_seg(seg: str) -> int {
+    if seg.len() == 0 || seg.len() > 9 { return -1; }
+    for ch in seg.chars() {
+        if ch < "0" || ch > "9" { return -1; }
+    }
+    return seg.to_int();
+}
+
+fn lookup_segments(v: Json, segs: [str], from: int) -> Json {
+    var cur = v;
+    for i in from .. segs.len() {
+        let seg = segs[i];
+        if seg.len() == 0 { return null_json(); }
+        let k = cur.kind();
+        if k == "object" {
+            if !cur.has(seg) { return null_json(); }
+            cur = cur.get(seg);
+        } else if k == "array" {
+            let idx = parse_index_seg(seg);
+            if idx < 0 || idx >= cur.len() { return null_json(); }
+            cur = cur.at(idx);
+        } else {
+            return null_json();
+        }
+    }
+    return cur;
+}
+
+fn lookup(vals: [Json], idxs: [int], lens: [int], raw_path: str) -> Json {
+    var path = raw_path.trim();
+    if path.len() == 0 { return null_json(); }
+    var ups = 0;
+    while path.starts_with("../") {
+        ups += 1;
+        path = path.slice(3, path.len());
+    }
+    while path.starts_with("./") {
+        path = path.slice(2, path.len());
+    }
+    let top = vals.len() - 1;
+    if top < 0 { return null_json(); }
+    var start = top - ups;
+    if start < 0 { start = 0; }
+
+    if path == "@index" {
+        if idxs[start] < 0 { return null_json(); }
+        return json.int(idxs[start]);
+    }
+    if path == "@first" {
+        if idxs[start] < 0 { return null_json(); }
+        return json.bool(idxs[start] == 0);
+    }
+    if path == "@last" {
+        if idxs[start] < 0 || lens[start] <= 0 { return null_json(); }
+        return json.bool(idxs[start] == lens[start] - 1);
+    }
+    if path == "this" || path == "." {
+        return vals[start];
+    }
+    let segs = path.split(".");
+    let first = segs[0];
+    if first == "this" {
+        return lookup_segments(vals[start], segs, 1);
+    }
+    if first.len() == 0 { return null_json(); }
+    // Resolve the first segment in the innermost frame that has it, walking
+    // outward to the root (Handlebars-like lexical fallback).
+    var f = start;
+    while f >= 0 {
+        let v = vals[f];
+        if v.kind() == "object" && v.has(first) {
+            return lookup_segments(v, segs, 0);
+        }
+        f -= 1;
+    }
+    return null_json();
+}
+
+fn valid_partial_name(name: str) -> bool {
+    return util.valid_template_name(name);
+}
+
+fn line_at(tpl: str, pos: int) -> int {
+    return util.count_newlines_before(tpl, pos);
+}
+
+fn render_range(
+    tpl: str,
+    start: int,
+    vals: [Json],
+    idxs: [int],
+    lens: [int],
+    templates_dir: str,
+    depth: int
+) -> Result[SegOut, str] {
+    if depth > 64 {
+        return Err("template nesting exceeds 64 levels");
+    }
+    var out = "";
+    var pos = start;
+    while pos < tpl.len() {
+        let rest = tpl.slice(pos, tpl.len());
+        let open_rel = rest.find("{{");
+        if open_rel < 0 {
+            out += rest;
+            pos = tpl.len();
+            break;
+        }
+        out += rest.slice(0, open_rel);
+        let tag_start = pos + open_rel;
+        let after_open = tag_start + 2;
+        var triple = false;
+        if after_open < tpl.len() && tpl.char_at(after_open) == "{" {
+            triple = true;
+        }
+        let content_start = if triple { after_open + 1 } else { after_open };
+        let closer = if triple { "}}}" } else { "}}" };
+        let tail = tpl.slice(content_start, tpl.len());
+        let close_rel = tail.find(closer);
+        if close_rel < 0 {
+            return Err("unclosed template tag at line " + line_at(tpl, tag_start).to_str());
+        }
+        let content = tail.slice(0, close_rel).trim();
+        let tag_end = content_start + close_rel + closer.len();
+        pos = tag_end;
+        if content.len() == 0 {
+            return Err("empty template tag at line " + line_at(tpl, tag_start).to_str());
+        }
+        let c0 = content.char_at(0);
+        if c0 == "!" {
+            continue;
+        }
+        if c0 == ">" {
+            let name = content.slice(1, content.len()).trim();
+            if !valid_partial_name(name) {
+                return Err("invalid partial name '" + name + "' at line " + line_at(tpl, tag_start).to_str());
+            }
+            let resolved = util.resolve_confined(templates_dir, name);
+            if resolved.is_err() {
+                return Err("partial '" + name + "': " + resolved.unwrap_err() + " (at line " + line_at(tpl, tag_start).to_str() + ")");
+            }
+            var partial_path = resolved.unwrap();
+            if !name.ends_with(".html") && !util.exists_file(partial_path) {
+                let alt = name + ".html";
+                if util.valid_template_name(alt) {
+                    let alt_r = util.resolve_confined(templates_dir, alt);
+                    if alt_r.is_err() {
+                        return Err("partial '" + alt + "': " + alt_r.unwrap_err() + " (at line " + line_at(tpl, tag_start).to_str() + ")");
+                    }
+                    if util.exists_file(alt_r.unwrap()) { partial_path = alt_r.unwrap(); }
+                }
+            }
+            let pr = util.read_text(partial_path);
+            if pr.is_err() {
+                return Err("partial '" + name + "': " + pr.unwrap_err() + " (at line " + line_at(tpl, tag_start).to_str() + ")");
+            }
+            let sub = render_range(pr.unwrap(), 0, vals, idxs, lens, templates_dir, depth + 1);
+            if sub.is_err() { return Err("partial '" + name + "': " + sub.unwrap_err()); }
+            let so = sub.unwrap();
+            if so.marker != "" {
+                return Err("partial '" + name + "' contains an unmatched block tag");
+            }
+            out += so.text;
+            continue;
+        }
+        if c0 == "/" {
+            let name = content.slice(1, content.len()).trim();
+            if name.len() == 0 {
+                return Err("empty closing tag at line " + line_at(tpl, tag_start).to_str());
+            }
+            return Ok(SegOut { text: out, pos: pos, marker: "close", close: name });
+        }
+        if content == "else" {
+            return Ok(SegOut { text: out, pos: pos, marker: "else", close: "" });
+        }
+        if c0 == "#" {
+            let spec = content.slice(1, content.len()).trim();
+            let sp = spec.find(" ");
+            var bname = spec;
+            var barg = "";
+            if sp >= 0 {
+                bname = spec.slice(0, sp);
+                barg = spec.slice(sp + 1, spec.len()).trim();
+            }
+            if bname != "if" && bname != "unless" && bname != "each" && bname != "with" {
+                return Err("unknown block '#" + bname + "' at line " + line_at(tpl, tag_start).to_str());
+            }
+            if barg.len() == 0 {
+                return Err("block '#" + bname + "' requires an argument at line " + line_at(tpl, tag_start).to_str());
+            }
+            let body_start = pos;
+            // Always render the body once: validates its syntax even when the
+            // branch is not selected, and supplies the first iteration's text.
+            let body = render_range(tpl, body_start, vals, idxs, lens, templates_dir, depth + 1);
+            if body.is_err() { return Err(body.unwrap_err()); }
+            let bo = body.unwrap();
+            var else_text = "";
+            var else_ok = false;
+            if bo.marker == "else" {
+                let er = render_range(tpl, bo.pos, vals, idxs, lens, templates_dir, depth + 1);
+                if er.is_err() { return Err(er.unwrap_err()); }
+                let eo = er.unwrap();
+                if eo.marker != "close" {
+                    return Err("block '#" + bname + "' is missing closing tag at line " + line_at(tpl, tag_start).to_str());
+                }
+                if eo.close != bname {
+                    return Err("mismatched closing tag '/" + eo.close + "' for '#" + bname + "' at line " + line_at(tpl, eo.pos).to_str());
+                }
+                else_text = eo.text;
+                else_ok = true;
+                pos = eo.pos;
+            } else if bo.marker == "close" {
+                if bo.close != bname {
+                    return Err("mismatched closing tag '/" + bo.close + "' for '#" + bname + "' at line " + line_at(tpl, bo.pos).to_str());
+                }
+                pos = bo.pos;
+            } else {
+                return Err("block '#" + bname + "' is missing closing tag at line " + line_at(tpl, tag_start).to_str());
+            }
+            if bname == "if" || bname == "unless" {
+                let v = lookup(vals, idxs, lens, barg);
+                let truth = util.json_truthy(v);
+                let take = if bname == "if" { truth } else { !truth };
+                if take { out += bo.text; }
+                else if else_ok { out += else_text; }
+                continue;
+            }
+            if bname == "with" {
+                let v = lookup(vals, idxs, lens, barg);
+                if util.json_truthy(v) {
+                    vals.push(v);
+                    idxs.push(-1);
+                    lens.push(0);
+                    let inner = render_range(tpl, body_start, vals, idxs, lens, templates_dir, depth + 1);
+                    vals.pop();
+                    idxs.pop();
+                    lens.pop();
+                    if inner.is_err() { return Err(inner.unwrap_err()); }
+                    let io = inner.unwrap();
+                    if io.marker != "" && io.marker != "close" && io.marker != "else" {
+                        return Err("internal template marker error");
+                    }
+                    out += io.text;
+                } else if else_ok {
+                    out += else_text;
+                }
+                continue;
+            }
+            // each
+            let v = lookup(vals, idxs, lens, barg);
+            if v.kind() != "array" {
+                if v.kind() == "null" && else_ok { out += else_text; }
+                continue;
+            }
+            let count = v.len();
+            if count == 0 {
+                if else_ok { out += else_text; }
+                continue;
+            }
+            for i in 0 .. count {
+                if i == 0 {
+                    // reuse the already rendered body for the first item; it was
+                    // rendered with the outer frames, which is correct only when the
+                    // body does not reference the loop item before push.
+                    vals.push(v.at(0));
+                    idxs.push(0);
+                    lens.push(count);
+                    let first = render_range(tpl, body_start, vals, idxs, lens, templates_dir, depth + 1);
+                    vals.pop();
+                    idxs.pop();
+                    lens.pop();
+                    if first.is_err() { return Err(first.unwrap_err()); }
+                    out += first.unwrap().text;
+                } else {
+                    vals.push(v.at(i));
+                    idxs.push(i);
+                    lens.push(count);
+                    let ir = render_range(tpl, body_start, vals, idxs, lens, templates_dir, depth + 1);
+                    vals.pop();
+                    idxs.pop();
+                    lens.pop();
+                    if ir.is_err() { return Err(ir.unwrap_err()); }
+                    out += ir.unwrap().text;
+                }
+            }
+            continue;
+        }
+        // Variable tag
+        var rpath = content;
+        var raw = triple;
+        if c0 == "&" {
+            rpath = content.slice(1, content.len()).trim();
+            raw = true;
+        }
+        if rpath.contains(" ") || rpath.contains("\t") || rpath.contains("(") {
+            return Err("unsupported template expression '{{ " + content + " }}' at line " + line_at(tpl, tag_start).to_str());
+        }
+        let v = lookup(vals, idxs, lens, rpath);
+        let text = util.json_to_display(v);
+        if raw { out += text; } else { out += util.html_escape(text); }
+    }
+    return Ok(SegOut { text: out, pos: pos, marker: "", close: "" });
+}
+
+fn render_template(tpl: str, root: Json, templates_dir: str) -> Result[str, str] {
+    var vals: [Json] = [root];
+    var idxs: [int] = [-1];
+    var lens: [int] = [0];
+    let r = render_range(tpl, 0, vals, idxs, lens, templates_dir, 0);
+    if r.is_err() { return Err(r.unwrap_err()); }
+    let so = r.unwrap();
+    if so.marker == "close" {
+        return Err("unexpected closing tag '/" + so.close + "'");
+    }
+    if so.marker == "else" {
+        return Err("unexpected {{else}} outside a block");
+    }
+    return Ok(so.text);
+}
+
+fn validate_template(tpl: str, templates_dir: str) -> Result[(), str] {
+    let empty = json.object();
+    let r = render_template(tpl, empty, templates_dir);
+    if r.is_err() { return Err(r.unwrap_err()); }
+    return Ok(());
+}

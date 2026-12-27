@@ -1,0 +1,130 @@
+// quill-test: hir-only
+// H-2 regression: an owned map key must remain alive and be captured BEFORE
+// the assignment RHS runs, even if the RHS rebinds the key variable or clears
+// the map first. Map method arguments (set/get_or/has/remove) are evaluated
+// left-to-right with owned keys materialized before later arguments.
+
+struct K {
+    name: str,
+    id: int,
+}
+
+// Evaluates both arguments left-to-right (first argument materialized before
+// the second is evaluated) and returns the first.
+fn first_bool(a: bool, b: int) -> bool {
+    return a;
+}
+
+fn main() {
+    // Plain key rebind to a fresh string with a different value: the write
+    // uses the captured old key, so only "keykeykey" is stored.
+    var k = "key".repeat(3);
+    var m: Map[str, str] = Map.new();
+    m[k] = { k = "other".repeat(3); "x".repeat(2) };
+    assert(m.len() == 1);
+    assert(m.has("keykeykey"));
+    assert(!m.has("otherotherother"));
+    assert(m["keykeykey"] == "xx");
+
+    // Same through Map.set(key, value); value reassigns the key variable.
+    var k1 = "key".repeat(3);
+    var m1: Map[str, str] = Map.new();
+    m1.set(k1, { k1 = "other".repeat(3); "y".repeat(2) });
+    assert(m1.len() == 1);
+    assert(m1.has("keykeykey") && !m1.has("otherotherother"));
+    assert(m1["keykeykey"] == "yy");
+
+    // RHS clears the map (releasing its stored key) before rebinding k.
+    var k2 = "key".repeat(3);
+    var m2: Map[str, str] = Map.new();
+    m2[k2] = "old".repeat(2);
+    m2[k2] = { m2.clear(); k2 = "other".repeat(3); "x".repeat(2) };
+    assert(m2.len() == 1);
+    assert(m2.has("keykeykey"));
+    assert(m2["keykeykey"] == "xx");
+
+    // Map.set with clear + key rebind in the value argument.
+    var k4 = "key".repeat(3);
+    var m4: Map[str, str] = Map.new();
+    m4.set(k4, "old".repeat(2));
+    m4.set(k4, { m4.clear(); k4 = "other".repeat(3); "q".repeat(2) });
+    assert(m4.len() == 1);
+    assert(m4.has("keykeykey") && !m4.has("otherotherother"));
+    assert(m4["keykeykey"] == "qq");
+
+    // Compound map index: the old value is read from the captured old key
+    // before the RHS clears the map and rebinds the key; the sum is written
+    // under the same captured key.
+    var k3 = "key".repeat(3);
+    var m3: Map[str, str] = Map.new();
+    m3[k3] = "a".repeat(2);
+    m3[k3] += { m3.clear(); k3 = "other".repeat(3); "b".repeat(2) };
+    assert(m3.len() == 1);
+    assert(m3.has("keykeykey") && !m3.has("otherotherother"));
+    assert(m3["keykeykey"] == "aabb");
+
+    // Compound map index where the RHS only rebinds the key variable.
+    var k5 = "key".repeat(3);
+    var m5: Map[str, str] = Map.new();
+    m5[k5] = "a".repeat(2);
+    m5[k5] += { k5 = "other".repeat(3); "b".repeat(2) };
+    assert(m5.len() == 1);
+    assert(m5.has("keykeykey"));
+    assert(m5["keykeykey"] == "aabb");
+
+    // Custom struct key with an owned str field.
+    var ks = K { name: "key".repeat(3), id: 1 };
+    var mk: Map[K, str] = Map.new();
+    mk[ks] = { ks = K { name: "other".repeat(3), id: 2 }; "x".repeat(2) };
+    assert(mk.len() == 1);
+    let old = K { name: "keykeykey", id: 1 };
+    assert(mk.has(old));
+    assert(mk[old] == "xx");
+    assert(!mk.has(K { name: "otherotherother", id: 2 }));
+
+    // Map.get_or hit: the key is captured before the default argument rebinds
+    // the key variable, so the existing entry is still found.
+    var kg = "key".repeat(3);
+    var mg: Map[str, str] = Map.new();
+    mg.set(kg, "val".repeat(3));
+    assert(mg.get_or(kg, { kg = "other".repeat(3); "def".repeat(2) }) == "valvalval");
+    assert(mg.len() == 1);
+
+    // Map.get_or miss: returns the (eagerly evaluated) default, adds nothing.
+    var km = "key".repeat(3);
+    var mm: Map[str, str] = Map.new();
+    assert(mm.get_or(km, { km = "other".repeat(3); "def".repeat(2) }) == "defdef");
+    assert(mm.len() == 0);
+
+    // Map.has / Map.remove are ordered before a later argument that rebinds
+    // the key variable (first_bool materializes its first argument).
+    var kh = "key".repeat(3);
+    var mh: Map[str, str] = Map.new();
+    mh.set(kh, "val".repeat(3));
+    let had = first_bool(mh.has(kh), { kh = "other".repeat(3); 0 });
+    assert(had);
+    assert(mh.has("keykeykey"));
+    var kh2 = "key".repeat(3);
+    let removed = first_bool(mh.remove(kh2), { kh2 = "other".repeat(3); 0 });
+    assert(removed);
+    assert(mh.len() == 0);
+    assert(!mh.has("keykeykey"));
+
+    // Repeated key churn.
+    var i = 0;
+    while i < 200 {
+        var kk = "key".repeat(3);
+        var mm2: Map[str, int] = Map.new();
+        mm2[kk] = { kk = "other".repeat(3); i + 1 };
+        assert(mm2.len() == 1);
+        assert(mm2["keykeykey"] == i + 1);
+        assert(!mm2.has("otherotherother"));
+
+        var kk2 = "key".repeat(3);
+        var ms: Map[str, str] = Map.new();
+        ms.set(kk2, { kk2 = "other".repeat(3); "v".repeat(2) });
+        assert(ms.has("keykeykey") && ms["keykeykey"] == "vv");
+        i += 1;
+    }
+    println("ok");
+}

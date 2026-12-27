@@ -1,0 +1,336 @@
+// quill-test: hir-only
+// Phase 10B M5: Option[T] and Result[T, E] runtime semantics.
+
+fn test_constructors_and_predicates() {
+    let a: Option[int] = Some(1);
+    let b: Option[int] = None;
+    assert(a.is_some());
+    assert(!a.is_none());
+    assert(b.is_none());
+    assert(!b.is_some());
+
+    let c: Option[int] = Option.Some(2);
+    let d: Option[int] = Option.None;
+    let e: Option[int] = Option.None {};
+    assert(c.is_some() && c.unwrap() == 2);
+    assert(d.is_none());
+    assert(e.is_none());
+
+    let r: Result[int, str] = Ok(3);
+    let s: Result[int, str] = Err("bad");
+    let q: Result[int, str] = Result.Ok(4);
+    let w: Result[int, str] = Result.Err("worse");
+    assert(r.is_ok() && !r.is_err());
+    assert(s.is_err() && !s.is_ok());
+    assert(q.is_ok() && q.unwrap() == 4);
+    assert(w.is_err() && w.unwrap_err() == "worse");
+
+    // Discarded constructor expression whose type parameters are all bound.
+    Some(1);
+}
+
+fn test_option_methods() {
+    let x: Option[int] = Some(10);
+    assert(x.unwrap() == 10);
+    assert(x.expect("must be present") == 10);
+    assert(x.unwrap_or(99) == 10);
+    assert(x.ok_or("missing").unwrap() == 10);
+
+    let y: Option[int] = None;
+    assert(y.unwrap_or(99) == 99);
+    let r: Result[int, str] = y.ok_or("missing");
+    assert(r.is_err());
+    assert(r.unwrap_err() == "missing");
+}
+
+fn test_result_methods() {
+    let a: Result[int, str] = Ok(5);
+    assert(a.unwrap() == 5);
+    assert(a.expect("must be ok") == 5);
+    assert(a.unwrap_or(77) == 5);
+    assert(a.ok().unwrap() == 5);
+    assert(a.err().is_none());
+
+    let b: Result[int, str] = Err("boom");
+    assert(b.unwrap_or(77) == 77);
+    assert(b.ok().is_none());
+    assert(b.err().unwrap() == "boom");
+    assert(b.unwrap_err() == "boom");
+}
+
+fn test_qualified_patterns() {
+    let a: Option[int] = Some(8);
+    match a {
+        Option.Some(v) => { assert(v == 8); }
+        Option.None => { assert(false); }
+    }
+    let b: Option[int] = None;
+    match b {
+        Option.Some(_) => { assert(false); }
+        Option.None => {}
+    }
+    let c: Result[int, str] = Ok(9);
+    match c {
+        Result.Ok(v) => { assert(v == 9); }
+        Result.Err(_) => { assert(false); }
+    }
+    let d: Result[int, str] = Err("no");
+    match d {
+        Result.Ok(_) => { assert(false); }
+        Result.Err(e) => { assert(e == "no"); }
+    }
+    // Bare patterns and None() zero-field form.
+    match b {
+        Some(_) => { assert(false); }
+        None() => {}
+    }
+    match c {
+        Ok(v) => { assert(v == 9); }
+        Err(_) => { assert(false); }
+    }
+}
+
+fn test_widening_and_inference() {
+    let x: Option[float] = Some(1);
+    assert(x.unwrap() == 1.0);
+    let y: Result[float, str] = Ok(2);
+    assert(y.unwrap() == 2.0);
+    let z: Result[float, int] = Err(3);
+    assert(z.unwrap_err() == 3);
+
+    // Context from array element type.
+    let xs: [Option[int]] = [None, Some(3)];
+    assert(xs[0].is_none());
+    assert(xs[1].unwrap() == 3);
+
+    // Context from assignment after an unannotated None.
+    var w = None;
+    w = Some(4);
+    assert(w.unwrap() == 4);
+    w = None;
+    assert(w.is_none());
+
+    // Context from function return type.
+    assert(maybe(1).unwrap() == 11);
+    assert(maybe(-1).is_none());
+    let r: Result[int, str] = res_for(true);
+    assert(r.unwrap() == 7);
+    assert(res_for(false).unwrap_err() == "no");
+}
+
+fn maybe(n: int) -> Option[int] {
+    if n > 0 { return Some(n + 10); }
+    return None;
+}
+
+fn res_for(ok: bool) -> Result[int, str] {
+    if ok { return Ok(7); }
+    return Err("no");
+}
+
+fn test_unit_payloads() {
+    let a: Option[()] = Some(());
+    assert(a.is_some());
+    assert(a.unwrap() == ());
+    let b: Option[()] = None;
+    assert(b.unwrap_or(()) == ());
+
+    let c: Result[(), str] = Ok(());
+    assert(c.is_ok());
+    assert(c.unwrap() == ());
+    let d: Result[(), str] = Err("e");
+    assert(d.is_err());
+    assert(d.unwrap_err() == "e");
+
+    let e: Result[int, ()] = Ok(2);
+    assert(e.unwrap() == 2);
+    let f: Result[int, ()] = Err(());
+    assert(f.is_err());
+    assert(f.unwrap_err() == ());
+    assert(f.unwrap_or(5) == 5);
+}
+
+fn eq_opt(a: Option[int], b: Option[int]) -> bool {
+    return a == b;
+}
+
+fn test_equality_and_maps() {
+    let a: Option[int] = Some(1);
+    let b: Option[int] = Some(1);
+    let c: Option[int] = Some(2);
+    let n: Option[int] = None;
+    assert(a == b);
+    assert(a != c);
+    assert(a != n);
+    assert(n == None);
+    assert(eq_opt(Some(1), Some(1)));
+
+    let r1: Result[int, str] = Ok(1);
+    let r2: Result[int, str] = Ok(1);
+    let r3: Result[int, str] = Err("x");
+    assert(r1 == r2);
+    assert(r1 != r3);
+    assert(r3 == Err("x"));
+
+    var m: Map[Option[str], int] = Map.new();
+    m[None] = 0;
+    m[Some("a")] = 1;
+    assert(m.has(None));
+    assert(m.has(Some("a")));
+    assert(!m.has(Some("b")));
+    assert(m[None] == 0);
+    assert(m[Some("a")] == 1);
+
+    var rm: Map[Result[int, str], int] = Map.new();
+    rm[Ok(1)] = 10;
+    rm[Err("e")] = 20;
+    assert(rm[Ok(1)] == 10);
+    assert(rm[Err("e")] == 20);
+    assert(!rm.has(Ok(2)));
+}
+
+fn test_nested_and_collections() {
+    let inner_some: Option[str] = Some("hi");
+    let nested: Option[Option[str]] = Some(inner_some);
+    assert(nested.is_some());
+    assert(nested.unwrap().unwrap() == "hi");
+    let nested_none: Option[Option[str]] = Some(None);
+    assert(nested_none.is_some());
+    assert(nested_none.unwrap().is_none());
+    let outer_none: Option[Option[str]] = None;
+    assert(outer_none.is_none());
+
+    var arr: [Option[str]] = [Some("x"), None, Some("y")];
+    assert(arr[0].unwrap() == "x");
+    assert(arr[1].is_none());
+    assert(arr[2].unwrap() == "y");
+    arr[1] = Some("z");
+    assert(arr[1].unwrap() == "z");
+    let lens = arr.len();
+    assert(lens == 3);
+}
+
+fn sum_results(xs: [Result[int, str]]) -> Result[int, str] {
+    var total = 0;
+    for i in 0..xs.len() {
+        let v = match xs[i] {
+            Ok(n) => n,
+            Err(e) => { return Err(e); }
+        };
+        total += v;
+    }
+    return Ok(total);
+}
+
+fn test_result_aggregation() {
+    let ok_all: [Result[int, str]] = [Ok(1), Ok(2), Ok(3)];
+    assert(sum_results(ok_all).unwrap() == 6);
+    let bad: [Result[int, str]] = [Ok(1), Err("stop"), Ok(3)];
+    let out = sum_results(bad);
+    assert(out.is_err());
+    assert(out.unwrap_err() == "stop");
+}
+
+fn test_rc_paths() {
+    // Borrowed receiver payload is retained; owned temporaries are moved.
+    var owned = Some("owned".upper());
+    assert(owned.unwrap() == "OWNED");
+    assert(owned.unwrap_or("d") == "OWNED");
+    owned = Some("again".upper());
+    assert(owned.expect("present") == "AGAIN");
+
+    // Move from an owned temporary.
+    assert(make_opt().unwrap() == "TEMP");
+    assert(make_opt().unwrap_or("x") == "TEMP");
+    assert(make_res(true).unwrap() == "OK");
+    assert(make_res(false).unwrap_err() == "ERR");
+    assert(make_res(true).ok().unwrap() == "OK");
+    assert(make_res(false).err().unwrap() == "ERR");
+
+    // ok_or on an owned temporary and on a borrowed local.
+    let t = make_opt().ok_or("e");
+    assert(t.unwrap() == "TEMP");
+    let borrow = Some("b".upper());
+    let t2 = borrow.ok_or("e");
+    assert(t2.unwrap() == "B");
+    assert(borrow.unwrap() == "B");
+
+    // unwrap_or with owned fallback and aliasing with the receiver.
+    var slot: Option[str] = Some("seed".upper());
+    let combined = slot.unwrap_or("fallback");
+    assert(combined == "SEED");
+    slot = None;
+    let fallback = "fb".upper();
+    let used = slot.unwrap_or(fallback);
+    assert(used == "FB");
+    assert(fallback == "FB");
+    var alias: Option[str] = None;
+    alias = Some(alias.unwrap_or("z".upper()));
+    assert(alias.unwrap() == "Z");
+
+    // Pattern bindings retain payloads from a borrowed scrutinee.
+    let src = make_opt();
+    match src {
+        Some(v) => { assert(v == "TEMP"); }
+        None => { assert(false); }
+    }
+    assert(src.unwrap() == "TEMP");
+}
+
+fn make_opt() -> Option[str] {
+    return Some("temp".upper());
+}
+
+fn make_res(ok: bool) -> Result[str, str] {
+    if ok { return Ok("ok".upper()); }
+    return Err("err".upper());
+}
+
+fn test_receiver_snapshot_argument_evaluation() {
+    // Arguments may mutate the receiver's local; the method must observe the
+    // receiver value captured before argument evaluation, and the mutation
+    // must persist after the call.
+    var o: Option[str] = Some("a");
+    let x = o.unwrap_or({ o = None; "d" });
+    assert(x == "a");
+    assert(o.is_none());
+
+    var p: Option[str] = Some("a");
+    let r = p.ok_or({ p = None; "e" });
+    assert(r.is_ok());
+    assert(r.unwrap() == "a");
+    assert(p.is_none());
+
+    var q: Option[str] = Some("a");
+    let v = q.expect({ q = None; "msg" });
+    assert(v == "a");
+    assert(q.is_none());
+
+    var s: Result[str, str] = Ok("a");
+    let y = s.unwrap_or({ s = Err("e"); "d" });
+    assert(y == "a");
+    assert(s.is_err());
+    assert(s.unwrap_err() == "e");
+
+    var t: Result[str, str] = Ok("a");
+    let w = t.expect({ t = Err("e"); "boom" });
+    assert(w == "a");
+    assert(t.is_err());
+    assert(t.unwrap_err() == "e");
+}
+
+fn test_result_returning_test_harness() -> Result[(), str] {
+    let a: Option[int] = Some(1);
+    if !a.is_some() {
+        return Err("expected Some");
+    }
+    let r: Result[int, str] = Ok(2);
+    if r.unwrap() != 2 {
+        return Err("unexpected Ok payload");
+    }
+    match r {
+        Ok(v) => { assert(v == 2); }
+        Err(_) => { return Err("unreachable Err"); }
+    }
+    return Ok(());
+}
