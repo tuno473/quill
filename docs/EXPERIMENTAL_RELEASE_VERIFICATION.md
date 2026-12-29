@@ -1,6 +1,6 @@
 # Quill v0.1.0 — Experimental Release Verification
 
-Date: 2026-12-27. Repository: `<repo>`, branch
+Date: 2026-12-27. Repository: `/path/to/quill`, branch
 `exp/concurrency-runtime`. Quill v0.1.0 is an **experimental release**, not a
 declaration of production maturity or full cross-platform compatibility.
 
@@ -65,11 +65,11 @@ Fresh `git archive` export of the verified commit (no `.git`, no `target/`, no
 
 - Verified tree: commit `c4f47477fea2e24085127d36c31371c8f4329e9b`
   (experimental-scope docs commit on top of the licensed tree), exported with
-  `git archive --format=tar <commit> | tar -x -C <tmp>/exp_verify`.
+  `git archive --format=tar <commit> | tar -x -C /tmp/quill/exp_verify`.
 - Command: `bash scripts/validate.sh` (default timeouts,
   `TEST_TIMEOUT=600`, `MUTATION_TIMEOUT=1200`, no `--fast`).
 - **Result: exit 0, `VALIDATION OK`, 1265 s, all 22 top-level steps PASS,
-  0 FAIL, 0 TIMEOUT, 0 SKIP.** Log: `<tmp>/exp_validation_full.log`
+  0 FAIL, 0 TIMEOUT, 0 SKIP.** Log: `/tmp/quill/exp_validation_full.log`
   (machine-local).
 - Highlights from the log:
   - `cargo build --release` from the fresh export;
@@ -142,9 +142,9 @@ no `target/`):
 
 - No mandatory external blocker. Hosted GitHub Actions is not required and was
   not executed. Optional owner items: set `publish = false` on the example
-  crates; scrub historical `<local-path>` paths; add a contribution policy;
-  run full native validation on other distributions/platforms and report
-  results.
+  crates; add a contribution policy; run full native validation on other
+  distributions/platforms and report results. Local paths were scrubbed in
+  the 2026-12-29 public update.
 
 ## 8. Intended publication commit
 

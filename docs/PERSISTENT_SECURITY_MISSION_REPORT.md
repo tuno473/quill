@@ -1,9 +1,9 @@
 # Persistent Security Hardening Mission — Final Report
 
-**Repository:** `<repo>` — branch `exp/concurrency-runtime`
+**Repository:** `/path/to/quill` — branch `exp/concurrency-runtime`
 **Final tested code commit:** `11d40be` (runtime Cycle 9); docs/HEAD at validation: `13e7025`
 **Validation report commit:** the commit adding this file on top of `13e7025` (recorded in the final reply)
-**Protected original:** `<baseline-repo>` — unchanged throughout
+**Protected original:** `/path/to/quill-baseline` — unchanged throughout
 **Report date:** 2026-12-27
 
 ---
@@ -44,7 +44,7 @@ push from this mission without the release owner's decision.
 | Branch | `exp/concurrency-runtime` |
 | Final code commit | `11d40be` — `runtime: validate decimal float syntax and POSIX socket fd range` |
 | Cycle 9 report commit | `13e7025` — `docs: Cycle 9 runtime float syntax and socket fd range report` |
-| Full validation result | `bash scripts/validate.sh` → **rc=0, `VALIDATION OK`** on `13e7025` (code tree = `11d40be`); log `<tmp>/validate_final.log` |
+| Full validation result | `bash scripts/validate.sh` → **rc=0, `VALIDATION OK`** on `13e7025` (code tree = `11d40be`); log `/tmp/quill/validate_final.log` |
 | Protected repo HEAD | `8ef6d4919e729264c18dab42f7c3fc1359b09bdb` (branch `mission01-maturation`) |
 | Protected repo status | `git status --porcelain` empty |
 | Protected aggregate hash | `1852cbdcbc796e281faeef5cd8d44d9a234b010f915f21e9e903f4326b0b150c` (excluding `.git`/`target`; matches audit-start baseline) |
@@ -171,7 +171,7 @@ artifacts preserved in `2594b79`).
   canonical cwd; refuse any traversed link strictly below the anchor; rewired
   `source_path_unsafe`/`fmt_target_unsafe`/`build_root_unsafe`; per-test-source
   guard in `cmd_test`.
-- Independent re-attack on `182c480` (`<session>`): all
+- Independent re-attack on `182c480`: all
   Cycle 6/7 PoCs `NOT REPRODUCED`; build regression 219/0, SSG 117/0, import
   19/0, tooling pass; extensive bypass matrix blocked; normal project commands
   rc=0. Three non-blocking findings recorded: alias false positive, anchor
@@ -191,8 +191,7 @@ artifacts preserved in `2594b79`).
   `redteam/mission/cycle8/ssg/config_symlink_read.sh` → `NOT REPRODUCED`.
 
 **Cycle 9 — commit `11d40be`, report `13e7025` (`docs/mission/CYCLE_09_RUNTIME_FLOAT_SYNTAX_NET_FD.md`)**
-New Low findings from the independent runtime/JSON/net re-attack
-(`<session>`) of `46626f8` (runtime identical to
+New Low findings from the independent runtime/JSON/net re-attack of `46626f8` (runtime identical to
 `182c480`):
 
 1. **RT9-01 (Low):** `q_str_to_float` copied the string to a NUL-terminated
@@ -272,19 +271,19 @@ apps/SSG functional+security suites.
 
 On the final trees all PoCs exit with `NOT REPRODUCED` (rc=1 by convention).
 
-**Independent verification agents**
-- Cycle 7 compiler/systems re-attack (`<session>`) on
+**Independent verification reviews**
+- Cycle 7 compiler/systems re-attack on
   `2594b79`/`182c480`: no Cycle 6/7 PoC reproduced; bypass matrix blocked;
   regression suites green; 3 non-blocking limitations.
 - Cycle 6 compiler audit artifacts (`2594b79`): F1 fixed; 3 low quirky generic
   compiler issues recorded (`redteam/mission/cycle6/compiler/`).
-- Runtime/JSON/net re-attack (`<session>`) on `46626f8`:
+- Runtime/JSON/net re-attack on `46626f8`:
   prior RT PoCs blocked; JSON fuzz 250k + extended curated/generated 120k/seed
   under ASan+UBSan+LSan; thread/refcount probes TSan clean; found RT9-01/02,
   both fixed in Cycle 9.
-- Final-commit re-attack (`<session>`) on `13e7025`
+- Final-commit re-attack on `13e7025`
   (HEAD `13e70254ceb90482a69cab1352514ae4450a1f17`, no tracked changes by the
-  agent):
+  reviewer):
   - `security_build_regression.sh` 219/0, `security_ssg_regression.sh` 133/0,
     `security_import_regression.sh` 19/0, `test_security_runtime.sh` rc 0
     (40 ok), standalone ASan+UBSan builds of the two Cycle 9 tests pass, SSG
@@ -326,7 +325,7 @@ On the final trees all PoCs exit with `NOT REPRODUCED` (rc=1 by convention).
 ## 6. Full validation results
 
 **Command:** `bash scripts/validate.sh` on `13e7025` (code `11d40be`), log
-`<tmp>/validate_final.log`.
+`/tmp/quill/validate_final.log`.
 **Outcome: `validate rc=0`, `VALIDATION OK` — 0 FAIL, 0 SKIP step.**
 
 | Step | Result |

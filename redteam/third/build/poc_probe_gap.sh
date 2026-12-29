@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 # Third-audit finding: check_exported_symbols' probe omits headers/symbols the
 # runtime actually calls (here <dirent.h>: opendir/readdir/closedir). An
 # exported `readdir` therefore passes E032 validation and interposes the
 # runtime's own readdir call at link time.
 set -euo pipefail
-QUILL="${QUILL:-./target/release/quill}"
-SCRATCH="${SCRATCH:-${TMPDIR:-/tmp}/quill-redteam-build}"
+QUILL="${QUILL:-$ROOT/target/release/quill}"
+SCRATCH="${SCRATCH:-/tmp/quill/redteam/third/build}"
 mkdir -p "$SCRATCH"
 WORK="$(mktemp -d "$SCRATCH/probe-gap.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT

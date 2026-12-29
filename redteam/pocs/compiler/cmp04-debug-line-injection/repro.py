@@ -4,8 +4,8 @@
 newline breaks out of the string literal and injects preprocessor directives."""
 import os, shutil, subprocess, sys, tempfile
 
-Q = sys.argv[1] if len(sys.argv) > 1 else "./target/release/quill"
-work = tempfile.mkdtemp(prefix="cmp04_", )
+Q = sys.argv[1] if len(sys.argv) > 1 else os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../..", "target/release/quill"))
+work = tempfile.mkdtemp(prefix="cmp04_")
 try:
     name = "d\n#error DBG_INJECT\n.quill"
     with open(os.path.join(work, name), "w") as f:

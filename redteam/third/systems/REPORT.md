@@ -1,6 +1,6 @@
 # Third Red-Team Audit — Systems (imports, runtime JSON, SSG, HTTP)
 
-Date: 2026-12-27. Target: `<repo>`, branch
+Date: 2026-12-27. Target: `/path/to/quill`, branch
 `exp/concurrency-runtime`, HEAD `8a9cb9e6817a906f7b4af9267d68fe7a0caf6a88`.
 
 ## (a) Methodology
@@ -10,7 +10,7 @@ followed by bounded dynamic runs of the existing regression suites, prior PoCs
 and new adversarial variants. Release binary `target/release/quill`, SSG binary
 `ssg/src/.quill/main`, example servers `apps/http_server/{server,server_rs,.quill/server}`.
 All files created for this audit are under `redteam/third/systems/` (scratch and
-logs under `<tmp>/redteam/third/systems/`). No protected repo or tracked
+logs under `/tmp/quill/redteam/third/systems/`). No protected repo or tracked
 file was modified; no server processes remained after tests.
 
 ## (b) Prior finding status
@@ -83,8 +83,8 @@ a release; the parser uses the same pair. Net ownership is identical
 - Runtime security: 22 checks pass (gcc+clang), `RUNTIME_RC=0`.
 - App security: `TOTAL checks=117 passed=117 failed=0`, `APPS_RC=0`.
 - Prior PoCs: SSG-01/02/03 `NOT REPRODUCED`; `ssg_variants.sh` 17 PASS/0 FAIL.
-- NET-05 logs: `<tmp>/redteam/third/systems/logs/net05_*.log`; resource
-  probe `<tmp>/redteam/third/systems/server_resources.py`.
+- NET-05 logs: `/tmp/quill/redteam/third/systems/logs/net05_*.log`; resource
+  probe `/tmp/quill/redteam/third/systems/server_resources.py`.
 - Final `pgrep` / probe confirmed no lingering server processes.
 
 ## (e) Residual / unverified

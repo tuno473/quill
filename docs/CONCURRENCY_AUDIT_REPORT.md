@@ -1,7 +1,7 @@
 # Auditoría de concurrencia, memoria y determinismo
 
 Informe de la misión de auditoría sobre `exp/concurrency-runtime`
-(`<repo>`), posterior a los commits `b5dc651`, `fcffd6b`
+(`/path/to/quill`), posterior a los commits `b5dc651`, `fcffd6b`
 y `9b01049` del runtime TLS. Se auditaron RNG y determinismo, JSON
 compartido, RSS del SSG con `jobs>1` y el soporte Windows. Solo se corrigieron
 problemas reales y medibles; las mejoras sin beneficio comprobado se dejaron
@@ -122,7 +122,7 @@ API de detach).
 ### SSG: benchmark integrado con JSONL
 
 Build completo, una muestra por escenario (misma máquina Linux x86_64, 12 CPUs;
-raw output excluded from this public copy):
+datos en `ssg/docs/bench-results.tsv`):
 
 | N | jobs | Pre-JSONL wall / RSS | Post-JSONL wall / RSS | Δ RSS | Speedup vs `jobs=1` post |
 | ---: | ---: | --- | --- | ---: | ---: |
@@ -179,7 +179,7 @@ Entorno: Linux `7.3.5-2-cachyos` x86_64, 12 CPUs; `gcc` del sistema;
 4. `cd ssg && BENCH_OUT=ssg/docs/bench-results.tsv bash scripts/bench.sh`:
    rc 0; `[determinism n=100..2000] identical`.
 5. `scripts/validate.sh`: **`VALIDATION OK`**, rc 0, 17 pasos `PASS`, ningún
-   `FAIL`/`SKIP`/`TIMEOUT` (log `<tmp>/audit/validate.log`);
+   `FAIL`/`SKIP`/`TIMEOUT` (log `/tmp/quill/audit/validate.log`);
    incluye tests, memoria, concurrencia, fuzzing, mutación y benchmarks.
 
 ---

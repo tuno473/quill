@@ -1,0 +1,1 @@
+Package { name: "mem_rc", src: ".", entry: "mem_rc.main" }

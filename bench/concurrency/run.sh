@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 
 CC="${CC:-cc}"
-OUT_DIR="${OUT_DIR:-${TMPDIR:-/tmp}/quill-bench-concurrency}"
+OUT_DIR="${OUT_DIR:-/tmp/quill/bench-concurrency}"
 mkdir -p "$OUT_DIR"
 BIN="${BIN:-}"
 if [ -z "$BIN" ]; then

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 # Third-audit finding: make_private_temp_dir's 0700 mode does not stop a
 # rename/replace of the directory by a process that can write its parent.
 # This PoC uses a non-sticky world-writable TMPDIR (the same would apply to any
@@ -8,8 +9,8 @@
 # replacement directory in its place. Quill's compiler then reads the replaced
 # quill_rt.h, whose constructor runs in the produced binary.
 set -euo pipefail
-QUILL="${QUILL:-./target/release/quill}"
-SCRATCH="${SCRATCH:-${TMPDIR:-/tmp}/quill-redteam-build}"
+QUILL="${QUILL:-$ROOT/target/release/quill}"
+SCRATCH="${SCRATCH:-/tmp/quill/redteam/third/build}"
 mkdir -p "$SCRATCH"
 WORK="$(mktemp -d "$SCRATCH/tmpdir-swap.XXXXXX")"
 trap 'kill ${WATCH_PID:-} 2>/dev/null || true; rm -rf "$WORK"' EXIT

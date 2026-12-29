@@ -15,7 +15,7 @@ if [ ! -x "$QUILL" ]; then
 fi
 
 TMPBASE="$TMPDIR"
-if [ -z "$TMPBASE" ]; then TMPBASE=/tmp; fi
+if [ -z "$TMPBASE" ]; then TMPBASE=/tmp/quill; fi
 mkdir -p "$TMPBASE"
 WORK="$(mktemp -d "$TMPBASE/security-build.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
@@ -364,10 +364,11 @@ WRAP
 chmod +x "$T/ccwrap"
 : > "$T/.cc.log"
 check_rc "build with logging cc wrapper succeeds (default)" 0 run_proj "$T" build --cc "$T/ccwrap"
-if grep 'quill_rt\.c' "$T/.cc.log" | tail -1 | grep -q -- '-O2'; then
-    pass "default runtime compile uses -O2"
+if grep 'quill_rt\.c' "$T/.cc.log" | tail -1 | grep -q -- '-O2' \
+    && grep 'quill_rt\.c' "$T/.cc.log" | tail -1 | grep -q -- '-flto'; then
+    pass "default runtime compile uses -O2 -flto"
 else
-    fail "default runtime compile missing -O2"
+    fail "default runtime compile missing -O2/-flto"
 fi
 if grep '^IDIR ' "$T/.cc.log" | grep -q '\.quill'; then
     fail "compiler include path passed project .quill"

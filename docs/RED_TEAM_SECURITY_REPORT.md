@@ -1,7 +1,7 @@
 # Quill Red-Team Security Assessment
 
-**Target:** `<repo>` (branch `exp/concurrency-runtime`, HEAD `91db288`)
-**Protected comparison repository:** `<baseline-repo>` (left untouched)
+**Target:** `/path/to/quill` (branch `exp/concurrency-runtime`, HEAD `91db288`)
+**Protected comparison repository:** `/path/to/quill-baseline` (left untouched)
 **Date:** 2026-12-27
 **Type:** Authorized adversarial white-hat assessment with minimal, reproducible proofs of concept
 
@@ -26,24 +26,19 @@ Several important areas held up under adversarial testing: lexer/parser fuzz cas
 
 ---
 
-## 2. Agents, concurrency, and organization
+## 2. Review roles and organization
 
-### 2.1 Concurrency limit observed
-- Three attack subagents were started on the first turn in parallel and all were accepted.
-- A fourth (blind verification) subagent was accepted only after the three earlier agents completed. The observed practical concurrency cap was therefore **3 concurrent subagents**; whether a 4th would be admitted while 3 are still running was not tested.
-- Total spawned: **4 subagents** (3 attack + 1 blind verifier). The lead performed independent reproduction, source review, and BUILD-01 research directly.
+### 2.2 Reviewer roster and scopes
 
-### 2.2 Subagent roster and scopes
+| Agent | Scope | Report |
+|---|---|---|
+| Compiler / codegen attack | Lexer, parser, transform/macros, HIR construction/checking/borrow analysis, C codegen, CLI compiler paths | `redteam/findings/compiler.md` |
+| Runtime memory / concurrency attack | `runtime/quill_rt.c/.h`: strings, refcounts, pools, arrays, maps, JSON, I/O, threads, sockets, release flags | `redteam/findings/runtime.md` |
+| Network / SSG / filesystem attack | SSG path handling/symlinks, HTTP servers (Quill/C/Rust), JSON processor and notes CLI differentials, sanitizer fuzzing | `redteam/findings/network.md` |
+| Blind independent verifier | Fresh independent check of the three high-severity areas only; prompt gave source coordinates and PoC locations but **no conclusions**; did not read `redteam/findings/`; rebuilt compiler and SSG from source in scratch | Returned directly to lead (summary in Section 8) |
+| Lead reviewer | — | Coordination, independent reproduction of CMP-01/CMP-04/RT-01/SSG-01/SSG-02/SSG-03, build pipeline review, BUILD-01 discovery and PoC, final consolidation | This report + `redteam/findings/build.md` |
 
-| Agent | Session ID | Scope | Report |
-|---|---|---|---|
-| Compiler / codegen attack | `<session>` | Lexer, parser, transform/macros, HIR construction/checking/borrow analysis, C codegen, CLI compiler paths | `redteam/findings/compiler.md` |
-| Runtime memory / concurrency attack | `<session>` | `runtime/quill_rt.c/.h`: strings, refcounts, pools, arrays, maps, JSON, I/O, threads, sockets, release flags | `redteam/findings/runtime.md` |
-| Network / SSG / filesystem attack | `<session>` | SSG path handling/symlinks, HTTP servers (Quill/C/Rust), JSON processor and notes CLI differentials, sanitizer fuzzing | `redteam/findings/network.md` |
-| Blind independent verifier | `<session>` | Fresh independent check of the three high-severity areas only; prompt gave source coordinates and PoC locations but **no conclusions**; did not read `redteam/findings/`; rebuilt compiler and SSG from source in scratch | Returned directly to lead (summary in Section 8) |
-| Lead (this agent) | — | Coordination, independent reproduction of CMP-01/CMP-04/RT-01/SSG-01/SSG-02/SSG-03, build pipeline review, BUILD-01 discovery and PoC, final consolidation | This report + `redteam/findings/build.md` |
-
-Agents were instructed not to modify `<baseline-repo>` or tracked files of `<repo>`, and to use `<tmp>` for scratch. That was observed: the only additions to the working repository are `redteam/` and this report (plus `redteam/findings/build.md`).
+Reviewers were instructed not to modify `/path/to/quill-baseline` or tracked files of `/path/to/quill`, and to use `/tmp/quill` for scratch. That was observed: the only additions to the working repository are `redteam/` and this report (plus `redteam/findings/build.md`).
 
 ---
 
@@ -63,8 +58,8 @@ Agents were instructed not to modify `<baseline-repo>` or tracked files of `<rep
 - **Source review:** line-level inspection of the components above, tracing attacker-controlled data from filenames/content/config into generated code, filesystem paths, C identifiers, and runtime calls.
 - **Targeted PoCs:** minimal scripts/programs against fresh scratch directories; all compiler/build commands run with timeouts.
 - **Dynamic tools:** `cargo build --release` from source; `gcc`/`clang` with `-fsanitize=address,undefined` (ASan/UBSan), LeakSanitizer (`detect_leaks=1`), ThreadSanitizer; `gdb` backtraces; raw-socket Python differential/fuzz harnesses; `timeout`; `ulimit -s 8192` for stack-limit tests.
-- **Independent verification:** a blind verifier rebuilt the compiler and SSG from source in `<tmp>/verify_agent`, examined only source coordinates and PoC inputs, and reproduced or falsified each high-severity area without seeing the attack agents' conclusions. The lead then freshly re-checked the verifier's strongest new claims (CMP-01 code execution, SSG-02 ancestor-symlink `--clean`, SSG-03 ancestor-symlink read).
-- **Constraints:** no production source or test files were modified to fix findings; PoCs and reports live under `redteam/`; scratch data under `<tmp>`. The protected repository `<baseline-repo>` was never modified (verified clean at `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`).
+- **Independent verification:** a blind verifier rebuilt the compiler and SSG from source in `/tmp/quill/verify_agent`, examined only source coordinates and PoC inputs, and reproduced or falsified each high-severity area without seeing the attack agents' conclusions. The lead then freshly re-checked the verifier's strongest new claims (CMP-01 code execution, SSG-02 ancestor-symlink `--clean`, SSG-03 ancestor-symlink read).
+- **Constraints:** no production source or test files were modified to fix findings; PoCs and reports live under `redteam/`; scratch data under `/tmp/quill`. The protected repository `/path/to/quill-baseline` was never modified (verified clean at `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`).
 
 ---
 
@@ -82,7 +77,7 @@ Severity labels reflect demonstrated impact **and preconditions**. Where a findi
 - **Preconditions:** A project built by Quill imports a module file whose name is attacker-controlled. No special flags required; normal `quill build`. The module body itself can be benign.
 - **Minimal reproduction:**
   - Existing PoCs: `redteam/pocs/compiler/cmp01-module-name-injection/hyphen/` and `.../newline/repro.py` (injects `#error PWNED_BY_MODULE_NAME`).
-  - Independent verifier constructed a full payload at `<tmp>/verify_agent/cmp_tests/rce_mod2`: module stem
+  - Independent verifier constructed a full payload at `/tmp/quill/verify_agent/cmp_tests/rce_mod2`: module stem
     `x(void);\n#ifndef Q_PWN\n#define Q_PWN\n__attribute__((constructor)) static void pwn(void) { system("touch PWNED_RCE"); }\n#endif\nstatic int64_t `
     imported normally from `main.quill`; the module body defines an ordinary `fn foo() -> int { return 7; }`.
     Running `quill build --emit-c main.quill` exits **0**, and running `.quill/main` creates `PWNED_RCE` before `main`.
@@ -116,7 +111,7 @@ Severity labels reflect demonstrated impact **and preconditions**. Where a findi
 - **Location:** `ssg/src/util.quill:61` (`normalize_path` does `p.replace("\\", "/")`), `ssg/src/util.quill:107` (`dir_name`), `ssg/src/pages.quill:211,143,157,261` (`output_rel` construction), `ssg/src/builder.quill:212` (join with `out_abs`). `ssg/src/config.quill:154` has `is_safe_rel_path`, but it is not applied to per-document output paths.
 - **Root cause:** On POSIX, backslash is a valid filename character. `walk_files` returns a raw directory name such as `a\..\..\..\escaped`. `normalize_path` replaces backslashes with `/`, producing `a/../../../escaped` with real `..` segments. `dir_name` then yields a section path with traversal, and output joining/writing follows `..` outside the site. The hidden-file check operates on the raw segment (which does not start with `.`), so it passes.
 - **Preconditions:** Build runs on Linux/POSIX; content tree contains a directory whose name includes backslashes and `..` components (e.g., from an untrusted archive/checkout/content drop). Default `output_dir` and `incremental:false` suffice.
-- **Minimal reproduction:** `bash redteam/pocs/network/ssg01_backslash_traversal.sh` (self-contained; creates `site/content/a\..\..\..\escaped/pwn.md` and runs SSG). Observed: build exits **0**, and writes `<tmp>/ssg01.XXXXXX/escaped/pwn/index.html` and `.../escaped/index.html` outside `site/`. Lead reproduced the same output.
+- **Minimal reproduction:** `bash redteam/pocs/network/ssg01_backslash_traversal.sh` (self-contained; creates `site/content/a\..\..\..\escaped/pwn.md` and runs SSG). Observed: build exits **0**, and writes `/tmp/quill/ssg01.XXXXXX/escaped/pwn/index.html` and `.../escaped/index.html` outside `site/`. Lead reproduced the same output.
 - **Expected vs actual:** Expected directory names treated literally or rejected, all output inside `output_dir`. Actual: directories created and `index.html` files written outside the site root with zero diagnostics.
 - **Security impact:** A crafted content directory can create arbitrary directories and overwrite/create `index.html` (and section `index.html`) files anywhere the build user can write, using page/template-controlled content. Demonstrated file names are constrained to index/page outputs, but that is sufficient to clobber sites or plant files outside the project.
 - **Reproducibility:** 100% deterministic.
@@ -158,7 +153,7 @@ Severity labels reflect demonstrated impact **and preconditions**. Where a findi
 - **Root cause:** Path validation is lexical (`is_safe_rel_path`/`validate_output`) and never resolves symlinks or checks canonical containment. Writes follow symlinked `output_dir`, pre-existing output file symlinks, and symlinked ancestor directories. `remove_tree` unlinks a direct output symlink itself, but when an ancestor is a symlink it traverses through the symlink and removes/writes files inside the external directory.
 - **Preconditions:** A symlink exists in the project tree or output path (untrusted repo/archive/copy), pointing outside the project; user runs build (and optionally `--clean`).
 - **Minimal reproduction:**
-  - `bash redteam/pocs/network/ssg02_out_symlink.sh`: `site/dist -> ../escaped2`; build exits 0 and writes `<tmp>/ssg02.XXXXXX/escaped2/index.html`. Lead reproduced.
+  - `bash redteam/pocs/network/ssg02_out_symlink.sh`: `site/dist -> ../escaped2`; build exits 0 and writes `/tmp/quill/ssg02.XXXXXX/escaped2/index.html`. Lead reproduced.
   - Blind verifier case `site6`: pre-existing `dist/post.html -> outside_target.txt`; build exits 0 and overwrites the external target with rendered page content.
   - Blind verifier case `site7`: `out -> outside_parent`, config `output_dir: "out/dist"`, external `outside_parent/dist/sentinel.txt` present; `build --clean` exits 0, **deletes the external sentinel**, and writes `outside_parent/dist/index.html`. Lead freshly reproduced: sentinel_exists=NO, outside_index=YES, rc=0.
   - Direct output symlink plus `--clean`/clean unlinks the symlink itself (verifier site2), so only ancestor symlinks trigger external deletion.
@@ -339,7 +334,7 @@ The Low findings above are the confirmed non-security correctness defects: **CMP
 
 ## 8. Independent verification
 
-A blind verifier subagent (`<session>`) was given only source coordinates and general areas — no prior conclusions — and was instructed not to read `redteam/findings/`. It rebuilt both the compiler and SSG from source in `<tmp>/verify_agent` and reported:
+A blind verifier was given only source coordinates and general areas — no prior conclusions — and was instructed not to read `redteam/findings/`. It rebuilt both the compiler and SSG from source in `/tmp/quill/verify_agent` and reported:
 
 1. **Compiler/codegen — CONFIRMED:** Constructed a clean-exit-0 full code-execution payload via a module filename (constructor running `system("touch PWNED_RCE")`); build succeeded, running the binary created the marker. For the root filename + `--debug` `#line` path, it reproduced a build failure (exit 1, no binary) rather than code execution.
 2. **Runtime — CONFIRMED:** `deep_nodrop.quill` built iteratively; with `exit(0)` before teardown, depth 640,000 succeeded, while normal teardown crashed at 320,000 with SIGSEGV (rc 139); gdb backtrace and ASan stack-overflow identified `q_arr_release` ↔ `q_elem_release` ↔ generated `q_drop_*`.
@@ -371,11 +366,11 @@ The verifier's findings did not contradict the attack agents' core conclusions, 
 
 ## 10. Reproduction and PoC index
 
-All PoCs are under `<repo>/redteam/pocs/` and write only to temporary directories under `<tmp>` (SSG/PoC scripts clean up via traps). Detailed report per area: `redteam/findings/{compiler,runtime,network,build}.md`.
+All PoCs are under `/path/to/quill/redteam/pocs/` and write only to temporary directories under `/tmp/quill` (SSG/PoC scripts clean up via traps). Detailed report per area: `redteam/findings/{compiler,runtime,network,build}.md`.
 
 | Finding | PoC / harness |
 |---|---|
-| CMP-01 | `redteam/pocs/compiler/cmp01-module-name-injection/hyphen/`; `.../newline/repro.py`; verifier RCE directory `<tmp>/verify_agent/cmp_tests/rce_mod2` (description in Section 8) |
+| CMP-01 | `redteam/pocs/compiler/cmp01-module-name-injection/hyphen/`; `.../newline/repro.py`; verifier RCE directory `/tmp/quill/verify_agent/cmp_tests/rce_mod2` (description in Section 8) |
 | CMP-02 | `redteam/pocs/compiler/cmp02-macro-hygiene/capture.quill` |
 | CMP-03 | `redteam/pocs/compiler/cmp03-export-symbol-names/export_keyword.quill`, `export_prologue_collision.quill` |
 | CMP-04 | `redteam/pocs/compiler/cmp04-debug-line-injection/repro.py` |
@@ -386,7 +381,7 @@ All PoCs are under `<repo>/redteam/pocs/` and write only to temporary directorie
 | SSG-01 | `redteam/pocs/network/ssg01_backslash_traversal.sh` |
 | SSG-02 | `redteam/pocs/network/ssg02_out_symlink.sh`; ancestor-`--clean` reproduction described in Section 8 |
 | SSG-03 | `redteam/pocs/network/ssg03_template_symlink.sh`; ancestor-`read` reproduction described in Section 8 |
-| NET-01..04 | `redteam/pocs/network/http_diff.py`, `http_fuzz.py` (expect built servers in `<tmp>/redteam_network/http`) |
+| NET-01..04 | `redteam/pocs/network/http_diff.py`, `http_fuzz.py` (expect built servers in `/tmp/quill/redteam_network/http`) |
 | STD-01/02 | `redteam/pocs/network/std_processor_diff.py`, `std_notes_diff.py`, `std_asan_fuzz.py` |
 | BUILD-01 | `redteam/pocs/build/cache_poison.sh` |
 
@@ -394,21 +389,21 @@ Quick start examples:
 
 ```sh
 # SSG findings (self-contained temp sites, cleanup on exit)
-bash <repo>/redteam/pocs/network/ssg01_backslash_traversal.sh
-bash <repo>/redteam/pocs/network/ssg02_out_symlink.sh
-bash <repo>/redteam/pocs/network/ssg03_template_symlink.sh
+bash /path/to/quill/redteam/pocs/network/ssg01_backslash_traversal.sh
+bash /path/to/quill/redteam/pocs/network/ssg02_out_symlink.sh
+bash /path/to/quill/redteam/pocs/network/ssg03_template_symlink.sh
 
 # BUILD-01 (fresh temp project)
-bash <repo>/redteam/pocs/build/cache_poison.sh
+bash /path/to/quill/redteam/pocs/build/cache_poison.sh
 
 # RT-01 (fresh scratch)
-W=<tmp>/verify_rt01; rm -rf "$W"; mkdir -p "$W"; cd "$W"
-cp <repo>/redteam/pocs/runtime/rt_deep_array_release.quill main.quill
-<repo>/target/release/quill build main.quill
+W=/tmp/quill/verify_rt01; rm -rf "$W"; mkdir -p "$W"; cd "$W"
+cp /path/to/quill/redteam/pocs/runtime/rt_deep_array_release.quill main.quill
+/path/to/quill/target/release/quill build main.quill
 (ulimit -s 8192; ./.quill/main 300000; echo "exit=$?")   # SIGSEGV 139
 
 # CMP-04
-python3 <repo>/redteam/pocs/compiler/cmp04-debug-line-injection/repro.py
+python3 /path/to/quill/redteam/pocs/compiler/cmp04-debug-line-injection/repro.py
 ```
 
 ---
@@ -429,11 +424,11 @@ python3 <repo>/redteam/pocs/compiler/cmp04-debug-line-injection/repro.py
 - **Not secure for untrusted build/content inputs:** The confirmed High issues are real and reproducible. CMP-01 now has a clean-exit-0 native code execution proof (via a crafted module filename); RT-01 crashes ordinary language-legal programs during cleanup; SSG-01 writes outside the site root; and SSG-02/SSG-03 allow symlink-based escape, including external file deletion under `--clean` and silent reads of external templates/content via symlinked ancestors.
 - **Important scoping caveats:** CMP-01/CMP-04 require attacker-influenced filenames, and fully untrusted Quill source can already use `extern fn` to reach libc (confirmed `getpid` works), so the incremental boundary is strongest when filenames/content—not full source authorship—are untrusted, or when CI/archive processing assumes filenames are inert. CMP-04 is debug-only and only demonstrated build failure/directive execution. RT-01 is availability/memory-safety crash, not code execution. RT-02 is a leak, not corruption. BUILD-01 requires write access to the gitignored `.quill/` cache, so normal git clones are unaffected.
 - **Strong areas observed:** The lexer/parser resisted fuzzing; borrow/escape attempts did not produce UAF/double-free; HTTP framing/smuggling probes showed no divergence; sanitizer runs on the C/Quill servers and C apps found no memory errors; concurrency probes under TSan were clean. These are bounded by the coverage gaps above—absence of evidence in those corpora is not proof of absence.
-- **No production source changes were made in this assessment.** Only `redteam/` artifacts and this report were added to `<repo>`; `<baseline-repo>` remains untouched and clean at `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`.
+- **No production source changes were made in this assessment.** Only `redteam/` artifacts and this report were added to `/path/to/quill`; `/path/to/quill-baseline` remains untouched and clean at `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`.
 
 ---
 
 ## 13. Protected repository and working-tree state
 
-- `<baseline-repo>`: `git status --short` empty; HEAD `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`.
-- `<repo>`: no tracked source/test/doc files modified; new files are `redteam/` (findings reports + PoCs) and `docs/RED_TEAM_SECURITY_REPORT.md`. Generated scratch/cache artifacts were cleaned from the evidence tree before commit.
+- `/path/to/quill-baseline`: `git status --short` empty; HEAD `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`.
+- `/path/to/quill`: no tracked source/test/doc files modified; new files are `redteam/` (findings reports + PoCs) and `docs/RED_TEAM_SECURITY_REPORT.md`. Generated scratch/cache artifacts were cleaned from the evidence tree before commit.

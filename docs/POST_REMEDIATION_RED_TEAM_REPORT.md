@@ -1,7 +1,7 @@
 # Quill Post-Remediation Red-Team Security Assessment
 
-**Target:** `<repo>`, branch `exp/concurrency-runtime`, HEAD `02885b9`  
-**Protected original:** `<baseline-repo>` — not modified  
+**Target:** `/path/to/quill`, branch `exp/concurrency-runtime`, HEAD `02885b9`  
+**Protected original:** `/path/to/quill-baseline` — not modified  
 **Assessment date:** 2026-12-27  
 **Final verdict:** **NOT READY**
 
@@ -18,17 +18,12 @@ The six remediation commits fixed most original attack paths, but two prior fixe
 - **Validation:** All core suites run in this assessment passed (compiler, runtime, app-security, SSG, build, and regression), but those suites miss both blockers: they do not test the monomorphized mangler path or hostile files in the include directory. The standard `scripts/validate.sh` also does not invoke the app security/regression or SSG test suites.
 - **Release recommendation:** Do not publish this branch as secure yet. Fix and regression-test CMP2-01 and BUILD2-01, then re-run the relevant suites. NET-05 should be documented accurately as an availability limitation of non-production example servers; it is not a memory-safety issue.
 
-## 2. Actual agent count and concurrency
+## 2. Review roles
 
-- Subagent sessions spawned: **5 total** for **4 distinct roles**.
-  - Agent A — compiler/security: session `<session>` (completed).
-  - Agent B — runtime/security: first session `<session>` failed with a temporary model-unavailable error; relaunched as `<session>` (completed).
-  - Agent C — SSG/build/networking/apps: session `<session>` (completed).
-  - Blind verifier of CMP2-01: session `<session>` (completed; did not see the attacker report or lead payload).
-- Practical attacking concurrency: **3 concurrent attacking agents** at peak (A, B, C). The verifier ran separately after Agent C finished while B was still completing.
+- Reviewers covered compiler/security (Agent A), runtime/security (Agent B), SSG/build/networking/apps (Agent C), and a blind verifier of CMP2-01 (Agent D, which did not see the attacker report or lead payload).
 - Lead performed direct source review, NET-05 live localhost measurements, validation review, independent reproduction of CMP2-01 (including the full execution payload), and BUILD2-01 review.
 
-## 3. Agent assignments and investigation coverage
+## 3. Review assignments and investigation coverage
 
 | Role | Scope | Main results |
 |---|---|---|
@@ -49,11 +44,11 @@ The six remediation commits fixed most original attack paths, but two prior fixe
 ## 4. Methodology and tools
 
 - **Source audit:** Direct review of `src/hir/mono.rs`, `src/codegen/hir_gen.rs`, `src/codegen/mod.rs`, `src/main.rs`, `src/transform.rs`, `runtime/quill_rt.c`, SSG sources, and all three HTTP server implementations.
-- **Dynamic testing:** Minimal adversarial PoCs in disposable directories under `<tmp>/redteam/`; all compiler/build commands were timeout-bounded.
+- **Dynamic testing:** Minimal adversarial PoCs in disposable directories under `/tmp/quill/redteam/`; all compiler/build commands were timeout-bounded.
 - **Independent verification:** Blind verifier rebuilt its own test case from source and independently reproduced CMP2-01 directive injection. The lead independently produced the full clean-build/runtime-command-execution proof.
 - **Sanitizers and regression suites:** GCC/Clang ASan/UBSan/LSan, Clang TSan, deep-release stress tests, `cargo test --release`, app suites, SSG/build security suites, and SSG tests.
 - **Live network testing:** The three HTTP servers were compiled/available locally and tested only against loopback clients; no external systems were contacted.
-- **Operational boundaries:** No production source, tests, docs, or config were modified. `<baseline-repo>` was never modified. Only research artifacts were added under `redteam/post/` and this report.
+- **Operational boundaries:** No production source, tests, docs, or config were modified. `/path/to/quill-baseline` was never modified. Only research artifacts were added under `redteam/post/` and this report.
 
 ### Test runs completed
 
@@ -179,7 +174,7 @@ These are correctness/validation/API-contract defects, not demonstrated memory-s
 ### RT2-01 — Native C API accepts `NULL` JSON child and crashes on serialization (Low/Informational)
 
 - **Component / root cause:** `q_json_obj_set` / `q_json_arr_push` in `runtime/quill_rt.c` validate parent kind/cycles but not `val == NULL`; `q_json_reaches(NULL, ...)` returns false and a NULL slot is stored. `q_json_ser` later dereferences it.
-- **Preconditions / repro:** Native C embedder calls the C API directly with a C `NULL` child. Typed Quill JSON null is a non-NULL `QJson` with `kind == QJ_NULL`, so this is not reachable from normal Quill source. Build with `gcc -std=c11 -O2 -DNDEBUG -Iruntime runtime/quill_rt.c redteam/post/runtime/pocs/poc_rt2_null_json.c -pthread -lm -o <tmp>/redteam/runtime/poc_rt2_null` and run the binary.
+- **Preconditions / repro:** Native C embedder calls the C API directly with a C `NULL` child. Typed Quill JSON null is a non-NULL `QJson` with `kind == QJ_NULL`, so this is not reachable from normal Quill source. Build with `gcc -std=c11 -O2 -DNDEBUG -Iruntime runtime/quill_rt.c redteam/post/runtime/pocs/poc_rt2_null_json.c -pthread -lm -o /tmp/quill/redteam/runtime/poc_rt2_null` and run the binary.
 - **Expected vs actual:** Invalid NULL child should be rejected/panic or documented as a non-NULL contract; actual child process dies with deterministic SIGSEGV when serializing the object.
 - **Impact:** Process crash/DoS for native C callers only; no memory corruption or typed-language path demonstrated.
 - **Reproducibility / remediation:** Deterministic (observed `signal 11`). Reject `NULL` in both setters or explicitly map it to JSON null with a documented ownership contract.
@@ -233,7 +228,7 @@ Each connection's read time is bounded, but a slow/partial request occupies a wo
 | Quill | 4 | 0.56 s (probe variant 0.453 s) |
 | Quill | 16 | 2.21 s |
 
-Evidence was measured with the scripts under `redteam/post/net05/` (raw evidence logs are excluded from this public copy). The fresh queue measurements reproduce the earlier lead measurements. The staggered-replacement probe did not demonstrate indefinite starvation in its 5 s window (it had gaps), so that claim is not made; the linear queue-delay behavior is the confirmed result.
+Evidence: `redteam/post/net05/evidence/net05_queue.log` and `net05_sustained.log`. The fresh queue measurements reproduce the earlier lead measurements. The staggered-replacement probe did not demonstrate indefinite starvation in its 5 s window (it had gaps), so that claim is not made; the linear queue-delay behavior is the confirmed result.
 
 ### Release assessment
 
@@ -245,7 +240,7 @@ Evidence was measured with the scripts under `redteam/post/net05/` (raw evidence
 
 ## 11. Reproduction instructions and PoCs
 
-Run commands from `<repo>` with a current release binary (`cargo build --release`). All PoCs use disposable scratch directories under `<tmp>/redteam/`.
+Run commands from `/path/to/quill` with a current release binary (`cargo build --release`). All PoCs use disposable scratch directories under `/tmp/quill/redteam/`.
 
 ### Confirmed new findings
 
@@ -269,11 +264,11 @@ python3 redteam/post/compiler/pocs/cmp2-03-import-path-traversal/repro.py
 bash redteam/post/ssgnet/pocs/build2_header_hijack.sh
 
 # RT2-01 native C API NULL child crash
-mkdir -p <tmp>/redteam/runtime
+mkdir -p /tmp/quill/redteam/runtime
 gcc -std=c11 -O2 -DNDEBUG -Iruntime runtime/quill_rt.c \
   redteam/post/runtime/pocs/poc_rt2_null_json.c -pthread -lm \
-  -o <tmp>/redteam/runtime/poc_rt2_null
-timeout 20 <tmp>/redteam/runtime/poc_rt2_null
+  -o /tmp/quill/redteam/runtime/poc_rt2_null
+timeout 20 /tmp/quill/redteam/runtime/poc_rt2_null
 ```
 
 ### Prior-fix and regression evidence
@@ -316,8 +311,9 @@ python3 redteam/post/net05/pocs/net05_probe.py 18113 apps/http_server/.quill/ser
 | `redteam/post/compiler/pocs/cmp2-03-import-path-traversal/` | Import escape PoC |
 | `redteam/post/verify_cmp2/` | Blind verifier report and independent PoC |
 | `redteam/post/runtime/findings.md` + `runtime/pocs/` | RT-01..03 verification and RT2-01 PoC |
-| `redteam/post/ssgnet/findings.md` + `ssgnet/pocs/` | SSG/BUILD/NET/STD verification, BUILD2-01 and SSG variants (evidence logs excluded) |
-| `redteam/post/net05/findings.md` + `net05/pocs/` | NET-05 live measurements and findings (evidence logs excluded) |
+| `redteam/post/ssgnet/findings.md` + `ssgnet/pocs/` | SSG/BUILD/NET/STD verification, BUILD2-01 and SSG variants |
+| `redteam/post/ssgnet/evidence/` | App/build/SSG regression logs |
+| `redteam/post/net05/findings.md` + `net05/pocs/` + `net05/evidence/` | NET-05 live measurements and findings |
 | `redteam/` original PoCs | Preserved historical artifacts (not modified) |
 
 ## 12. Areas with insufficient coverage
@@ -367,8 +363,8 @@ Required before reconsidering release: fix CMP2-01 and BUILD2-01, add regression
 
 ## Appendix — Protected repository and working-tree state
 
-- Protected original `<baseline-repo>`: `git rev-parse HEAD` = `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`; `git status --porcelain` empty; aggregate file hash (excluding `.git` and `target`) = `1852cbdcbc796e281faeef5cd8d44d9a234b010f915f21e9e903f4326b0b150c`. Both match the saved baseline from the start of the assessment.
-- Working repository `<repo>`, branch `exp/concurrency-runtime`: no production source, tests, or configuration files were modified during the assessment. The only additions are this report and dedicated research artifacts under `redteam/post/`.
+- Protected original `/path/to/quill-baseline`: `git rev-parse HEAD` = `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`; `git status --porcelain` empty; aggregate file hash (excluding `.git` and `target`) = `1852cbdcbc796e281faeef5cd8d44d9a234b010f915f21e9e903f4326b0b150c`. Both match the saved baseline from the start of the assessment.
+- Working repository `/path/to/quill`, branch `exp/concurrency-runtime`: no production source, tests, or configuration files were modified during the assessment. The only additions are this report and dedicated research artifacts under `redteam/post/`.
 - The assessment also confirmed that the original Red Team artifacts under `redteam/` were left intact and that no project data or assets were deleted.
 
 

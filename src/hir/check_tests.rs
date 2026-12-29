@@ -1215,8 +1215,8 @@ fn p5_unifier_forbids_nested_never_binding() {
 }
 
 #[test]
-fn review_hardening_regressions_helium_and_carbon() {
-    // Helium #1: top-level path-compression write rolled back on Err.
+fn review_hardening_regressions() {
+    // Reviewer A #1: top-level path-compression write rolled back on Err.
     let mut t = TyInterner::new();
     let mut u = Unifier::new();
     let v0 = u.fresh(&mut t, dummy_span(), InferOriginKind::General);
@@ -1227,7 +1227,7 @@ fn review_hardening_regressions_helium_and_carbon() {
     assert_eq!(u.shallow_resolve(&t, v0), t.int);
     assert_eq!(u.shallow_resolve(&t, v1), t.int);
 
-    // Helium #2: D3 span-containment deduplication.
+    // Reviewer A #2: D3 span-containment deduplication.
     let (_, d_same_line) = check_single(
         "fn main() { let a: Map[float, int] = Map.new(); let b: Map[float, str] = Map.new(); }",
     );
@@ -1238,7 +1238,7 @@ fn review_hardening_regressions_helium_and_carbon() {
     );
     assert_eq!(d_multiline.iter().filter(|d| d.code == "E103").count(), 1, "{:?}", d_multiline);
 
-    // Helium #3 & Carbon #5: missed poison_infers sites + E313/E314/E315/E108 pattern bindings.
+    // Reviewers A #3 / B #5: missed poison_infers sites + E313/E314/E315/E108 pattern bindings.
     let no_cascade_cases = [
         ("fn main() { var m = Map.new(); m.foo = 1; }", "E308"),
         ("fn main() { var xs = []; 1 = xs[0]; }", "E309"),
@@ -1270,7 +1270,7 @@ fn review_hardening_regressions_helium_and_carbon() {
         assert!(!cs.contains(&"E100"), "unexpected E100 for `{}`: {:?}", src, diags);
     }
 
-    // Carbon #1: concrete_exp returns resolved TyId, not raw Infer TyId.
+    // Reviewer B #1: concrete_exp returns resolved TyId, not raw Infer TyId.
     check_ok(
         "fn main() {
              var xs = [];
@@ -1288,14 +1288,14 @@ fn review_hardening_regressions_helium_and_carbon() {
     assert!(codes(&d_err_exp).contains(&"E100"), "{:?}", d_err_exp);
     assert!(!codes(&d_err_exp).contains(&"E135"), "unexpected E135: {:?}", d_err_exp);
 
-    // Carbon #2a: `if / else if` without final `else` emits E145, not E121.
+    // Reviewer B #2a: `if / else if` without final `else` emits E145, not E121.
     let (_, d_elseif) = check_single(
         "fn f(a: bool, b: bool) -> int { if a { return 1; } else if b { return 2; } } fn main() {}",
     );
     assert!(codes(&d_elseif).contains(&"E145"), "{:?}", d_elseif);
     assert!(!codes(&d_elseif).contains(&"E121"), "{:?}", d_elseif);
 
-    // Carbon #2b: unreachable trailing `match` after `return` is not promoted to tail.
+    // Reviewer B #2b: unreachable trailing `match` after `return` is not promoted to tail.
     check_ok(
         "fn g(c: bool) -> int {
              return 1;
@@ -1307,7 +1307,7 @@ fn review_hardening_regressions_helium_and_carbon() {
          fn main() { assert(g(true) == 1); }",
     );
 
-    // Carbon #3: verifier handles diamond DAG in linear time without stack overflow.
+    // Reviewer B #3: verifier handles diamond DAG in linear time without stack overflow.
     let mut prog = check_ok("fn main() { let _ = { panic(\"x\"); }; }");
     let mf = prog.main_fn.unwrap();
     let body = prog.fns[mf].body.as_mut().unwrap();
@@ -1349,7 +1349,7 @@ fn review_hardening_regressions_helium_and_carbon() {
     });
     verify_hir(&prog).unwrap();
 
-    // Carbon #4: independent verifier rejects TyKind::Never in headers and nested types.
+    // Reviewer B #4: independent verifier rejects TyKind::Never in headers and nested types.
     let mut prog = check_ok("struct S { x: int } fn main() {}");
     prog.structs[StructId(0)].fields[0].ty = prog.types.never;
     assert!(verify_hir_headers(&prog).unwrap_err().iter().any(|e| e.contains("Never")));

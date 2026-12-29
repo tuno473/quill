@@ -715,7 +715,7 @@ fn main() {
     }
 }
 
-/* ---------- 7. Helium Review Regression Tests ---------- */
+/* ---------- 7. Independent Review Regression Tests ---------- */
 
 #[test]
 fn review_if_expr_then_tail_owned_temps() {

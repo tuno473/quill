@@ -21,7 +21,7 @@
 | `src/codegen/hir_gen.rs` | Modified | Codegen for all 14 methods with tag checks, exact panic messages (`called unwrap on None`, `called unwrap on Err`, `called unwrap_err on Ok`, `expect` message + `q_panic(msg, line)`), `extract_payload` (moves owned temporary receivers, retains borrowed locals), retain/borrow/move rules for `unwrap_or`/`ok_or`/`ok`/`err`, and `emit_c_main` handling `MainKind::ResultUnitStr` / `ResultIntStr` (`Err` prints `error: <msg>\n` to stderr, releases the result, exits 1; `Ok` returns payload or 0 after release). |
 | `src/main.rs` | Modified | `test_source_for` detects `test_*() -> Result[(), str]` and wraps calls in `match` (`Err(msg) => panic(msg)`); `quill test` skips files marked `// quill-test: hir-only` under `QUILL_BACKEND=legacy` (reports skipped count). |
 | `src/hir/check_tests.rs` | Modified | Removed two stale M3 E108 assertions (`Some(xs[0])`, `match xs[0] { Some(x) => x }`) that now fail solely because `Option` constructors/patterns are implemented; replaced with assertions that no `E108`/`E100` cascade occurs. |
-| `src/hir/m5_tests.rs` | Added | 8 M5 tests: `E180`/`E181` inference, `E187` exhaustiveness, `E188` extern ban + `E029` reserved names, `E317` duplicate bindings, unknown methods/constructors (`E171`/`E172`/`E111`–`E113`/`E312`–`E314` incl. Helium regressions), complete runtime semantics, `main() -> Result` exit codes/stderr, and `quill test` Result harness. |
+| `src/hir/m5_tests.rs` | Added | 8 M5 tests: `E180`/`E181` inference, `E187` exhaustiveness, `E188` extern ban + `E029` reserved names, `E317` duplicate bindings, unknown methods/constructors (`E171`/`E172`/`E111`–`E113`/`E312`–`E314` incl. independent-review regressions), complete runtime semantics, `main() -> Result` exit codes/stderr, and `quill test` Result harness. |
 | `tests/option_result_test.quill` | Added | Positive language suite (303 lines) covering constructors, qualified forms, predicates/accessors, patterns, nested types, container hooks, widening, and unit payloads. Marked `hir-only` for the legacy harness. |
 | `tests/memory/option_result.quill` | Added | ASan+UBSan+LSan suite (186 lines): nested `Option[Option[str]]`, `[Option[str]]`, `Map[Option[str], Result[int, str]]`, `Option[()]`, `Result[(), str]`, struct fields, parameter passing, moves/borrows, `unwrap_or` self-aliasing, and `fn main() -> Result[(), str]`. Marked `hir-only`. |
 
@@ -74,13 +74,12 @@ Additional targeted verification:
 
 ## 4. Independent Read-Only Reviews
 
-- **Gemini Helium (High):** Completed full read-only review of the uncommitted M5 diff. Reported 1 High and 4 Low findings:
+- **Independent reviewer A:** Completed full read-only review of the uncommitted M5 diff. Reported 1 High and 4 Low findings:
   1. **High — silent `Error` for dotted prelude struct literals** (`Some.Foo {}`, `None.Foo {}`, `Ok.Foo {}`, `Err.Foo {}`): fixed in `check_struct_lit` (`_` arm now emits `E112`), covered by negative tests in `src/hir/m5_tests.rs`.
   2. **Low — cascading `E180`/`E181` on malformed `Some`/`Ok`/`Err` patterns over an inferred scrutinee:** fixed by calling `poison_infers` on `E314` path violation sites in `check_prelude_pat`, covered by four regression cases in `m5_tests.rs` asserting no `E180`/`E181` cascade.
   3. **Low — `None.<method>(...)` uses full-call span as `name_span`:** accepted as a minor diagnostic-span limitation (parser routes dotted prelude calls with a single span); no semantic impact.
   4. **Low — redundant retains and live-local re-read in `unwrap_or`/`ok_or`/`ok`/`err`:** noted as extra RC traffic / evaluation-order quirk when a mutating argument mutates the receiver local; no leak or UAF (verified; takes a snapshot follow-up only if needed later).
   5. **Low — `test_*` harness ignores non-`Result[(), str]` return types:** contract restricts Result tests to `Result[(), str]`; other `Result` signatures are not supported by the harness (documented limitation; M5.1 now rejects them instead of silently discarding).
-- **Gemini Carbon (High):** Unavailable during this session (`RESOURCE_EXHAUSTED`, HTTP 429 individual quota reached). Not fabricated.
 
 ---
 

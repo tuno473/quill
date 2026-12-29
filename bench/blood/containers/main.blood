@@ -1,0 +1,47 @@
+namespace containers
+
+struct P {
+    x: u64,
+    y: u64,
+}
+
+enum E {
+    A(u64),
+    B { s: str },
+    C,
+}
+
+pub fn main() fails { std.sys.IoError, std.NotFound } {
+    let arr: Vec<u64> = Vec.new()
+    let m: Map<u64, u64> = Map.new()
+    let s = ""
+    let acc: u64 = 0
+    let p = P { x: 1u64, y: 2u64 }
+    for i in 0..2000000u64 {
+        arr.push(i)
+        if arr.len() > 16u64 {
+            acc += arr.pop()?
+        }
+        m.insert(i % 1000u64, i)
+        if m.contains(i % 1000u64) {
+            acc += m.get(i % 1000u64)?
+        }
+        if i % 10u64 == 0u64 {
+            s.push("x")
+            if s.len() > 64u64 {
+                s = ""
+            }
+        }
+        p.x += 1u64
+        let e = E.A(i)
+        let t: u64 = match e {
+            E.A(v) => v % 3u64,
+            E.B { s } => s.len(),
+            E.C => 0u64,
+        }
+        acc += t
+    }
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("$acc ${s.len()} ${arr.len()} ${m.len()} ${p.x}\n")?
+    }
+}

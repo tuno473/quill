@@ -1,0 +1,1 @@
+Package { name: "json_rt", src: ".", entry: "json_rt.main" }

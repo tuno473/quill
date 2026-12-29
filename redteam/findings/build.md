@@ -1,9 +1,9 @@
 # Build pipeline findings (lead review)
 
-- **Target**: `<repo>`, branch `exp/concurrency-runtime`, HEAD `91db288`
+- **Target**: `/path/to/quill`, branch `exp/concurrency-runtime`, HEAD `91db288`
 - **Scope**: `src/main.rs` build pipeline (build lock, atomic writes, runtime cache, staging, `cmd_test`)
 - **PoC**: `redteam/pocs/build/cache_poison.sh` (verified)
-- `<baseline-repo>` and all tracked repository files were left untouched.
+- `/path/to/quill-baseline` and all tracked repository files were left untouched.
 
 ## Summary
 
@@ -30,7 +30,7 @@
   Note: `quill new` writes `.quill/` into the project `.gitignore`, so a plain `git clone` does not include a committed cache; the attack requires propagation through an archive/copy/shared directory or direct cache write access.
 - **Minimal reproduction** (self-contained, cleans up after itself):
   ```sh
-  bash <repo>/redteam/pocs/build/cache_poison.sh
+  bash /path/to/quill/redteam/pocs/build/cache_poison.sh
   ```
   The script builds a trivial project once to obtain the real runtime object name, links the genuine object together with a C object containing a `__attribute__((constructor))` payload into the same filename, then rebuilds the unmodified project and runs the resulting binary.
 - **Expected vs actual**:

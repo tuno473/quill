@@ -1,12 +1,12 @@
 # Red-team findings: Quill compiler/language security (post-remediation, Agent A)
 
-- **Target**: `<repo>`, branch `exp/concurrency-runtime`
+- **Target**: `/path/to/quill`, branch `exp/concurrency-runtime`
 - **HEAD observed**: `02885b9` (docs commit; fix commit `65d6245` present in history)
 - **Binary**: `target/release/quill` (`cargo build --release` up to date)
 - **Date**: 2026-12-27
-- **PoCs**: `<repo>/redteam/post/compiler/pocs/`
-- **Scratch**: `<tmp>/redteam/compiler/`
-- **Constraints observed**: `<baseline-repo>` not read or touched; no tracked source/test/doc/Cargo file modified; only new files added under `redteam/post/compiler/`; no state-changing git commands; all compiler invocations had timeouts.
+- **PoCs**: `/path/to/quill/redteam/post/compiler/pocs/`
+- **Scratch**: `/tmp/quill/redteam/compiler/`
+- **Constraints observed**: `/path/to/quill-baseline` not read or touched; no tracked source/test/doc/Cargo file modified; only new files added under `redteam/post/compiler/`; no state-changing git commands; all compiler invocations had timeouts.
 
 ## Summary
 
@@ -47,13 +47,13 @@ CMP2-01 is the same class and severity as the original CMP-01 (High, requires at
 - **Preconditions**: The build imports a `.quill` module whose filename (i.e., module name) is attacker-controlled, and the importing code instantiates a generic type over a user struct/enum from that module so the monomorphized wrapper is emitted (e.g., `Option[m.S]` via `fn make() -> Option[S]` and a `match`). A filename with a newline is required; ordinary invalid characters just cause a C syntax error.
 - **Reproduction**:
   ```
-  python3 <repo>/redteam/post/compiler/pocs/cmp2-01-mono-module-injection/repro.py
+  python3 /path/to/quill/redteam/post/compiler/pocs/cmp2-01-mono-module-injection/repro.py
   ```
-  The script creates a temp dir under `<tmp>/redteam/compiler/`, creates a module file named `m\n#error PWNED_MONO_CMP2\n.quill` defining `struct S { a: int }` and `fn make() -> Option[S]`, and `main.quill` importing it (with `\n` escapes in the import string) and matching on `m.make()`, then runs `quill build main.quill --emit-c`.
+  The script creates a temp dir under `/tmp/quill/redteam/compiler/`, creates a module file named `m\n#error PWNED_MONO_CMP2\n.quill` defining `struct S { a: int }` and `fn make() -> Option[S]`, and `main.quill` importing it (with `\n` escapes in the import string) and matching on `m.make()`, then runs `quill build main.quill --emit-c`.
 - **Actual**: The generated `.quill/main.c` contains 48 lines starting with `#error PWNED_MONO_CMP2` embedded where a type name should be (e.g., `typedef struct Q_GON23_m` newline `#error PWNED_MONO_CMP2` newline `_1_S_ { ... }`). gcc executes the directives and fails with `error: #error PWNED_MONO_CMP2`; the Quill CLI reports `error: C backend failed (this is a compiler bug)`.
 - **Full execution proof (lead-addendum)**: `rce_repro.py` uses a module filename of `m\n#define _1_S_\n#define q_println() system("touch PWNED_CMP2_RCE")\n`. The injected macros keep the generated C valid and redefine the print helper; `quill build` exits 0, the built binary runs successfully, and creates `PWNED_CMP2_RCE`.
   ```
-  python3 <repo>/redteam/post/compiler/pocs/cmp2-01-mono-module-injection/rce_repro.py
+  python3 /path/to/quill/redteam/post/compiler/pocs/cmp2-01-mono-module-injection/rce_repro.py
   ```
 - **Expected**: Module names used in C identifiers are encoded or rejected, as in `c_fn_name`/`c_type_name`; no filename bytes can alter the generated C token stream. Build should either encode safely or produce a clean module-name diagnostic.
 - **Impact**: An attacker who can influence a module filename in a built project can inject arbitrary C preprocessor directives into generated code compiled by the host C compiler. The full-execution PoC proves arbitrary native command execution inside the built program; the same path can also execute commands at binary runtime and enables supply-chain build artifact compromise. The existing CMP-01 fix does not cover the mono path.
@@ -70,7 +70,7 @@ CMP2-01 is the same class and severity as the original CMP-01 (High, requires at
 - **Preconditions**: A program declares an exported `extern fn` with one of these names. No special flags.
 - **Reproduction**:
   ```
-  python3 <repo>/redteam/post/compiler/pocs/cmp2-02-export-denylist-gaps/repro.py
+  python3 /path/to/quill/redteam/post/compiler/pocs/cmp2-02-export-denylist-gaps/repro.py
   ```
   Tries: `FILE`, `fpos_t`, `div_t`, `ldiv_t`, `lldiv_t`, `intmax_t`, `uintmax_t`, `NAN`, `INFINITY`, `HUGE_VAL`, `FP_NAN`, `QJ_ARR`, `QK_STR`; controls `int`, `q_add_i`.
 - **Actual**: All 13 candidates pass Quill validation and reach gcc, which fails; Quill reports `error: C backend failed (this is a compiler bug): .quill/e.c:150:9: error: 'FILE' redeclared as a different kind of symbol` (and similar for the others). Controls `int` and `q_add_i` are cleanly rejected with E032.
@@ -89,9 +89,9 @@ CMP2-01 is the same class and severity as the original CMP-01 (High, requires at
 - **Preconditions**: A Quill source file contains an `import` string with an absolute path or `..` traversal to a `.quill` file (or a directory with `mod.quill`) outside the project root. The target file must be readable and valid Quill source (or the failure diagnostic reveals its path/parse errors).
 - **Reproduction**:
   ```
-  python3 <repo>/redteam/post/compiler/pocs/cmp2-03-import-path-traversal/repro.py
+  python3 /path/to/quill/redteam/post/compiler/pocs/cmp2-03-import-path-traversal/repro.py
   ```
-  Creates `<tmp>/redteam/compiler/cmp2_03_outside.quill` with `fn secret() -> int { 123 }`, imports it from a temp project via its absolute path (`import "<tmp>/redteam/compiler/cmp2_03_outside" as o`), and runs `quill run main.quill`.
+  Creates `/tmp/quill/redteam/compiler/cmp2_03_outside.quill` with `fn secret() -> int { 123 }`, imports it from a temp project via its absolute path (`import "/tmp/quill/redteam/compiler/cmp2_03_outside" as o`), and runs `quill run main.quill`.
 - **Actual**: Build succeeds and prints `out=123`; the compiler reads and compiles the external file. (Relative `../` paths behave the same via `Path::join`.)
 - **Expected**: Import paths are constrained to the project (or dependency) root; absolute paths and `..` escaping the root are rejected with a diagnostic. Alternatively, document that imports may reference arbitrary paths relative to the importing file and treat this as intended; in that case no security claim should be made that imports are root-confined.
 - **Impact**: A project can make the compiler read/compile `.quill` files anywhere the build user can read, and diagnostics/emitted C can surface their contents to whoever sees build output or artifacts. Arbitrary non-`.quill` files are not directly readable (suffix appended), so this is a limited info/scope escape rather than general file disclosure. The module-identity check (`seen` keyed by module name) still reports E021 on stem collisions.

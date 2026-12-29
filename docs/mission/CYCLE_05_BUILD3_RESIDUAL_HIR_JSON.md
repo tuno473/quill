@@ -1,7 +1,7 @@
 # Cycle 5 — BUILD3 residual bypasses and HIR JSON missing-key guard
 
 **Base commit:** `8759034` (after Cycle 4, CMP3-02). **Branch:** `exp/concurrency-runtime`.
-**Protected original `<baseline-repo>`:** unchanged (HEAD `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`, aggregate hash `1852cbdcbc796e281faeef5cd8d44d9a234b010f915f21e9e903f4326b0b150c`).
+**Protected original `/path/to/quill-baseline`:** unchanged (HEAD `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`, aggregate hash `1852cbdcbc796e281faeef5cd8d44d9a234b010f915f21e9e903f4326b0b150c`).
 
 ## Finding 1 — BUILD3 residual: symlinked `tests/` receives build cache
 

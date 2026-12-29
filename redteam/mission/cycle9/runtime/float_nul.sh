@@ -5,7 +5,7 @@
 set -u
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 CC="${CC:-cc}"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/quill-float9.XXXXXX")"
+WORK="$(mktemp -d /tmp/quill-float9.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 cat > "$WORK/probe.c" <<'EOF'
 #include "quill_rt.h"

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 # Cycle 6 PoC: SSG incremental-worker work dir symlink escape -> read of a file
 # outside the site root into a published page.
 #
@@ -9,8 +10,8 @@
 # symlink target via util.read_text(), and renders the attacker-supplied
 # templates_dir/template with the job id of a real task.
 set -u
-SSG_BIN="${SSG_BIN:-./ssg/src/.quill/main}"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/quill-ssg_workdir.XXXXXX")"
+SSG_BIN="${SSG_BIN:-$ROOT/ssg/src/.quill/main}"
+WORK="$(mktemp -d /tmp/quill-ssg_workdir.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 
 mkdir -p "$WORK/secret" "$WORK/site/content" "$WORK/site/templates" "$WORK/site/static"

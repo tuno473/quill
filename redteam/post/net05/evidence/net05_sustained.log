@@ -1,0 +1,9 @@
+=== C server ===
+legit request with 4 slow clients: 2.202s first-line=b'HTTP/1.1 200 OK'
+sustained slow-client probes=7 max_delay=1.199s failed=0 median=0.000s
+=== Rust server ===
+legit request with 4 slow clients: 1.999s first-line=b'HTTP/1.1 200 OK'
+sustained slow-client probes=7 max_delay=1.199s failed=0 median=0.000s
+=== Quill server ===
+legit request with 4 slow clients: 0.453s first-line=b'HTTP/1.1 200 OK'
+sustained slow-client probes=13 max_delay=0.558s failed=0 median=0.000s

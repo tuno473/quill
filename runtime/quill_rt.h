@@ -57,6 +57,7 @@ QUILL_EXPORT QStr q_str_concat(QStr a, QStr b);
    Contract: if the result differs from `a`, the caller still owns `a` and must release it;
    if it is equal, `a` was grown in place and must not be released separately. */
 QUILL_EXPORT QStr q_str_append(QStr a, QStr b);
+QUILL_EXPORT QStr q_str_append_move(QStr a, QStr b);
 QUILL_EXPORT QStr q_str_slice(QStr s, int64_t start, int64_t end);
 QUILL_EXPORT int64_t q_str_cmp(QStr a, QStr b);
 QUILL_EXPORT bool q_str_eq(QStr a, QStr b);

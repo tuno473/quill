@@ -11,7 +11,7 @@ if [ ! -x "$QUILL" ]; then
 fi
 
 TMPBASE="$TMPDIR"
-if [ -z "$TMPBASE" ]; then TMPBASE=/tmp; fi
+if [ -z "$TMPBASE" ]; then TMPBASE=/tmp/quill; fi
 mkdir -p "$TMPBASE"
 WORK="$(mktemp -d "$TMPBASE/security-import.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT

@@ -25,7 +25,7 @@ received equivalent native validation and are not guaranteed to work. See
   - **Final experimental release tree (2026-12-27):** fresh `git archive`
     export of `c4f4747`, default timeouts, `bash scripts/validate.sh` →
     **exit 0, `VALIDATION OK`, 1265 s, all 22 top-level steps PASS, 0 FAIL,
-    0 TIMEOUT, 0 SKIP**; log `<tmp>/exp_validation_full.log`; see
+    0 TIMEOUT, 0 SKIP**; log `/tmp/quill/exp_validation_full.log`; see
     `docs/EXPERIMENTAL_RELEASE_VERIFICATION.md`. Later commits (`2c0dba8` and
     the freeze-audit commit) are documentation only.
   - **Result on the licensed tree (2026-12-27):** fresh `git archive`
@@ -34,7 +34,7 @@ received equivalent native validation and are not guaranteed to work. See
     0 TIMEOUT, 0 SKIP**; see `docs/FINAL_LICENSE_AND_RELEASE_VERIFICATION.md`.
   - **Prior result (2026-12-27):** fresh `git archive` export of `1a14a3f` (the last
     commit with code/script/bench-runner changes; later commits are docs/CI
-    only) in `<tmp>/rc_release/final`, default timeouts,
+    only) in `/tmp/quill/rc_release/final`, default timeouts,
     `bash scripts/validate.sh` → **exit 0, `VALIDATION OK`, 0 FAIL, 0 TIMEOUT,
     0 SKIP, 1276 s**. All 22 top-level steps PASS, including the new `build
     compiler (cargo build --release)` step from a tree with no `target/`, cargo
@@ -42,7 +42,7 @@ received equivalent native validation and are not guaranteed to work. See
     informational skips), fuzzing (frontend 20,000 cases, runtime 100,000
     iterations), mutation testing (17/17 detected), Windows x86_64+x86
     cross-compile and Wine smoke, and benchmarks. Log:
-    `<tmp>/rc_release/validate_full_final.log`. The final tree for this
+    `/tmp/quill/rc_release/validate_full_final.log`. The final tree for this
     clearance differs only in docs and `.github/workflows/ci.yml`; no source,
     runtime, test, or validation-script change was made after `1a14a3f`.
 
@@ -52,7 +52,7 @@ received equivalent native validation and are not guaranteed to work. See
   verified at `5e60c68` on 2026-12-27:
   - `cargo build --release`: success, 25.7 s, 7 warnings, binary 3,200,880 B.
   - `cargo build`: success, 5.2 s, 7 warnings, binary 29,794,648 B.
-  - `cargo install --path . --root <tmp>/rc_release/install`: success;
+  - `cargo install --path . --root /tmp/quill/rc_release/install`: success;
     installed binary prints `quill 0.1.0` and compiles/runs a program.
   - Root `Cargo.toml` has no dependencies; root `Cargo.lock` contains only
     `quill 0.1.0`.
@@ -101,14 +101,14 @@ received equivalent native validation and are not guaranteed to work. See
 - [x] `bash scripts/validate.sh` full from a fresh export of the final commit:
   **exit 0, `VALIDATION OK`, 1276 s, all 22 top-level steps PASS, 0 FAIL, 0
   TIMEOUT, 0 SKIP** (2026-12-27, fresh export of `1a14a3f`, default timeouts;
-  log `<tmp>/rc_release/validate_full_final.log`, machine-local).
+  log `/tmp/quill/rc_release/validate_full_final.log`, machine-local).
 - [x] **Re-run on the final licensed tree (2026-12-27):** fresh `git archive`
   export of `38568f6` (license commit `aee4a74` + docs commit `38568f6`),
   default timeouts, `bash scripts/validate.sh` → **exit 0, `VALIDATION OK`,
   1247 s, all 22 top-level steps PASS, 0 FAIL, 0 TIMEOUT, 0 SKIP** (157 cargo
   tests; 34 Quill tests passed/0 failed/3 informational skips; fuzz
   20,000/100,000; mutation 17/17; Windows cross+Wine; benchmarks). Log:
-  `<tmp>/final_validation_full.log` (machine-local); details in
+  `/tmp/quill/final_validation_full.log` (machine-local); details in
   `docs/FINAL_LICENSE_AND_RELEASE_VERIFICATION.md`.
 - [x] `scripts/test_validation_scripts.sh` ran as part of the fast validation
   (18 checks, PASS).
@@ -131,12 +131,12 @@ received equivalent native validation and are not guaranteed to work. See
   `scripts/test_security_runtime.sh`, `scripts/security_ssg_regression.sh`,
   `scripts/security_build_regression.sh`, `scripts/security_import_regression.sh`,
   `apps/tests/test_security_apps.py`, `tests/security/*`.
-- [x] Red-team findings, mission scripts, and PoCs remain in `redteam/`;
-  machine-specific evidence logs are excluded from this public copy.
+- [x] Red-team evidence/PoCs remain in `redteam/` (findings, mission scripts,
+  PoCs, evidence logs).
 - [x] No secrets/tokens/emails/private keys found in tracked files. Local
-  absolute paths, harness session IDs and scratch paths were scrubbed from
-  this public copy; host hardware details remain in historical benchmark
-  notes (not credentials).
+  absolute paths and unrelated host-specific details were scrubbed from
+  tracked files for the public update; benchmark host/compiler metadata is
+  retained only for reproducibility and is not sensitive.
 - [x] Full security mission evidence is in
   `docs/PERSISTENT_SECURITY_MISSION_REPORT.md` and preserved in history.
 
@@ -194,10 +194,10 @@ received equivalent native validation and are not guaranteed to work. See
   `docs/PERFORMANCE_REPORT.md` sections 5-6. The atomic-refcount investigation
   is in section 4 (generated loop is minimal; glibc single-threaded fast-path
   prototype documented but not applied).
-- [x] Machine-specific benchmark result snapshots (`apps/bench/results`,
-  `bench/suite/results`, `ssg/docs/bench-results.tsv`) and red-team evidence
-  logs are excluded from this public copy; they can be regenerated locally
-  with the documented scripts.
+- [x] Tracked benchmark result snapshots (`apps/bench/results`,
+  `bench/suite/results`, `ssg/docs/bench-results.tsv`) are retained as
+  historical; README/performance report state they are historical and not
+  refreshed.
 - [x] Benchmark native binaries are regenerated from source by `bench/run.sh`;
   the previously tracked ELFs are removed and ignored.
 
@@ -209,11 +209,11 @@ received equivalent native validation and are not guaranteed to work. See
   (17.41 MiB).
 - [x] `git ls-files` audit: no `.quill/`, `target/`, `__pycache__/`, `.pyc`, or
   temp artifacts tracked; no tracked ELF binaries remain.
-- [x] Generated snapshots deliberately retained: 31 files in `ssg/demo/dist/`
-  (deliberately committed per `ssg/.gitignore` comment). Machine-specific
-  benchmark result snapshots and red-team evidence logs are excluded from
-  this public copy. The C files in `apps/*` are hand-written comparison
-  implementations.
+- [x] Generated snapshots deliberately retained: 10 files in
+  `apps/bench/results/`, 14 in `bench/suite/results/`, `ssg/docs/bench-results.tsv`,
+  31 in `ssg/demo/dist/` (deliberately committed per `ssg/.gitignore` comment),
+  and red-team evidence logs. The C files in `apps/*` are hand-written
+  comparison implementations.
 - [x] Third-party/vendor audit: no `vendor/` directory, vendored crate source
   or embedded third-party copyright/SPDX notices; root crate dependency-free;
   `apps/*/rust` depend on permissive crates.io crates (pinned
@@ -262,8 +262,8 @@ received equivalent native validation and are not guaranteed to work. See
 
 ## 9. Mission constraints and protected repository
 
-- [x] All work performed in `<repo>` and `<tmp>`;
-  `<baseline-repo>` was never modified or built by this mission.
+- [x] All work performed in `/path/to/quill` and `/tmp/quill`;
+  `/path/to/quill-baseline` was never modified or built by this mission.
 - [x] No push, publish, merge, or history change.
 - [x] Lead: re-confirm the protected original repository is unchanged (HEAD
   `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`, clean status, aggregate hash

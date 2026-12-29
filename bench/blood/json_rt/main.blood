@@ -1,0 +1,18 @@
+namespace json_rt
+
+pub fn main() fails { std.sys.IoError, std.json.Bad, std.NotFound } {
+    let doc = "{\"name\":\"quill\",\"version\":1,\"items\":[1,2,3,4,5],\"meta\":{\"ok\":true,\"tags\":[\"sys\",\"ai\"]}}"
+    let total: u64 = 0
+    let last_len: u64 = 0
+    for _ in 0..10000u64 {
+        let j: std.json.Value = std.json.Value.parse(doc)?
+        let ver: u64 = j.get("version")?.as_u64() ?? 0u64
+        let items_len: u64 = j.get("items")?.len()
+        total += ver + items_len
+        let enc = j.encode()
+        last_len = enc.len()
+    }
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("$total $last_len\n")?
+    }
+}

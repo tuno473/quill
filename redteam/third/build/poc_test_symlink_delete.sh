@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 # Third-audit finding: cmd_test treats .quill/tests as trusted.
 # 1) It unconditionally unlinks .quill/tests/<stem>.quill even when the file was
 #    never created by the test harness. If .quill/tests is a symlink (for
@@ -7,8 +8,8 @@
 # 2) When the source tree is read-only, the fallback writes the transformed
 #    test and a build cache through the symlink into the target directory.
 set -euo pipefail
-QUILL="${QUILL:-./target/release/quill}"
-SCRATCH="${SCRATCH:-${TMPDIR:-/tmp}/quill-redteam-build}"
+QUILL="${QUILL:-$ROOT/target/release/quill}"
+SCRATCH="${SCRATCH:-/tmp/quill/redteam/third/build}"
 mkdir -p "$SCRATCH"
 WORK="$(mktemp -d "$SCRATCH/test-symlink.XXXXXX")"
 trap 'chmod -R u+rwX "$WORK" 2>/dev/null || true; rm -rf "$WORK"' EXIT

@@ -8,9 +8,9 @@ all variants equally. Reports wall time, child CPU time, and peak RSS.
 
 Example:
   bench/suite/rc_overhead.py \
-      --base /path/to/baseline-quill \
+      --base /tmp/quill/rc_perf/base/target/release/quill \
       --current ./target/release/quill \
-      --reps 5 --output /tmp/rc_overhead.json
+      --reps 5 --output /tmp/quill/rc_perf/rc_overhead.json
 """
 import argparse
 import json
@@ -211,7 +211,7 @@ def main():
         },
     }
     report = {"meta": meta, "results": {}}
-    tmp_parent = None
+    tmp_parent = "/tmp/quill" if os.path.isdir("/tmp/quill") else None
 
     with tempfile.TemporaryDirectory(prefix="quill_rc_", dir=tmp_parent) as work:
         helper_src = os.path.join(work, "measure.c")

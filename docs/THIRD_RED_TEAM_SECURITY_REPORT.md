@@ -1,10 +1,10 @@
 # Quill Third Independent Red-Team Security Audit
 
-**Target:** `<repo>`
+**Target:** `/path/to/quill`
 **Branch / tested commit:** `exp/concurrency-runtime` @ `8a9cb9e6817a906f7b4af9267d68fe7a0caf6a88`
 **Release binary:** `target/release/quill` (current; `cargo build --release` no-op at audit start)
 **Audit date:** 2026-12-27
-**Protected original:** `<baseline-repo>` — HEAD `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`, branch `mission01-maturation`, `git status --porcelain` empty, aggregate file hash (excluding `.git`/`target`) `1852cbdcbc796e281faeef5cd8d44d9a234b010f915f21e9e903f4326b0b150c` (matches audit-start baseline).
+**Protected original:** `/path/to/quill-baseline` — HEAD `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`, branch `mission01-maturation`, `git status --porcelain` empty, aggregate file hash (excluding `.git`/`target`) `1852cbdcbc796e281faeef5cd8d44d9a234b010f915f21e9e903f4326b0b150c` (matches audit-start baseline).
 **Final verdict:** **NOT READY**
 
 ## 1. Executive summary
@@ -25,10 +25,10 @@ The second remediation closed every prior finding at its original attack path, a
 ## 2. Scope, methodology, and tested commit
 
 - **Scope:** independent third audit of the second remediation (`docs/SECOND_REMEDIATION_REPORT.md`) and every prior finding/bypass. Three scoped attack streams ran in parallel: compiler/codegen (CMP/CMP2), build/file isolation (BUILD-01/BUILD2-01/`--link`), and systems (imports, runtime JSON, SSG, NET-05/apps). The lead independently re-verified every significant new finding and re-ran all prior PoCs and core security regressions.
-- **Constraints respected:** no production source, build scripts, runtime code, existing tests/PoCs/docs, or remediation commits were modified; findings were not fixed. Only new audit artifacts under `redteam/third/` and this report were created. No merge/push/publish. A local audit commit of artifacts/report only is made at the end. The protected original `<baseline-repo>` was only read and its HEAD/status/hash match the audit-start baseline.
+- **Constraints respected:** no production source, build scripts, runtime code, existing tests/PoCs/docs, or remediation commits were modified; findings were not fixed. Only new audit artifacts under `redteam/third/` and this report were created. No merge/push/publish. A local audit commit of artifacts/report only is made at the end. The protected original `/path/to/quill-baseline` was only read and its HEAD/status/hash match the audit-start baseline.
 - **Method:** source review of trust boundaries (`src/main.rs`, `src/codegen/mod.rs`, `src/hir/mono.rs`, `src/codegen/hir_gen.rs`, `runtime/quill_rt.c`, `ssg/src/{util,builder,pages,config}.quill`) plus isolated PoCs in fresh temp projects against the release binary and current SSG binary. Bounded loopback-only NET-05 tests. No external network.
-- **Agent roster:** compiler `<session>`; build `<session>`; systems first session `<session>` hit a transient model-unavailable error and was relaunched as `<session>`. Up to 3 concurrent attack agents; the lead ran independent checks and regression suites.
-- **Artifacts:** `redteam/third/compiler/cmp3-01-export-probe-posix-bypass/repro.py`; `redteam/third/build/{RESULTS.md,poc_*.sh}`; `redteam/third/systems/{REPORT.md,ssg04_ancestor_symlink.sh,json_null_parent.c}`. Scratch/logs: `<tmp>/redteam/third/...`, `<tmp>/lead-*.log`.
+- **Reviewer roster:** compiler/codegen, build/filesystem, and systems reviewers; the lead ran independent checks and regression suites.
+- **Artifacts:** `redteam/third/compiler/cmp3-01-export-probe-posix-bypass/repro.py`; `redteam/third/build/{RESULTS.md,poc_*.sh}`; `redteam/third/systems/{REPORT.md,ssg04_ancestor_symlink.sh,json_null_parent.c}`. Scratch/logs: `/tmp/quill/redteam/third/...`, `/tmp/quill/lead-*.log`.
 
 ## 3. New findings summary
 
@@ -83,7 +83,7 @@ All 23 known finding IDs (18 first-round + 5 new second-round, with NET-05 track
 - **PoC / commands:**
 
 ```
-cd <repo>
+cd /path/to/quill
 python3 redteam/third/compiler/cmp3-01-export-probe-posix-bypass/repro.py
 # rc=0
 BYPASS: 13/13 POSIX/libc names pass E032 + export probe
@@ -108,7 +108,7 @@ CONFIRMED: CMP3-01 export-probe bypass + runtime symbol interposition
 - **PoC / output:**
 
 ```
-cd <repo>
+cd /path/to/quill
 bash redteam/third/systems/ssg04_ancestor_symlink.sh
 # build rc=0
 # VULNERABLE: files from outside site root were published:
@@ -126,7 +126,7 @@ bash redteam/third/systems/ssg04_ancestor_symlink.sh
 - **PoC / output:**
 
 ```
-cd <repo>
+cd /path/to/quill
 bash redteam/third/build/poc_test_symlink_delete.sh
 # ok check_test.quill (1 test) / 1 passed, 0 failed
 # case1 rc=0
@@ -146,7 +146,7 @@ bash redteam/third/build/poc_test_symlink_delete.sh
 - **PoC / output:**
 
 ```
-cd <repo>
+cd /path/to/quill
 bash redteam/third/build/poc_tmpdir_swap.sh
 # build rc=0
 # swapped .../shared_tmp/.rt_tmp_<pid>.<seq>.<nanos>
@@ -196,7 +196,7 @@ The lead did not rely on agent transcripts for any new finding or prior-finding 
 | BUILD-01 / BUILD2-01 | `bash redteam/pocs/build/cache_poison.sh` rc=2 (cache object no longer exists); `SCRATCH=... bash redteam/post/ssgnet/pocs/build2_header_hijack.sh` rc=1 `NOT REPRODUCED`; `poc_headers.sh` clean | Fixed / not reproduced |
 | Prior compiler PoCs | CMP-01 `repro.py` rc=1; CMP-02 `capture.quill` prints `pick=7`; CMP-03 `export_keyword` E032; CMP-04 fresh debug newline-filename build rc=0 with escaped `#line` (old `repro.py` false-positive substring oracle noted); CMP2-01 `repro.py`/`rce_repro.py` rc=1; CMP2-02 `repro.py` rc=1 (13 denylist names rejected); CMP2-03 `repro.py` rc=1 plus import regression | Fixed (CMP2-02 only for original denylist; see CMP3-01) |
 | Prior SSG/build PoCs | SSG-01/02/03 `NOT REPRODUCED`; `redteam/post/ssgnet/pocs/ssg_variants.sh` 17 PASS / 0 FAIL; output-symlink and temp-edge probes as above | Fixed for build; `ssg check` read-only gap accepted |
-| Protected repo | `git -C <baseline-repo> rev-parse HEAD` = `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`; `git status --porcelain` empty; aggregate hash `find . -path ./.git -prune -o -path ./target -prune -o -type f -print0 \| sort -z \| xargs -0 sha256sum \| sha256sum` = `1852cbdcbc796e281faeef5cd8d44d9a234b010f915f21e9e903f4326b0b150c` | Matches audit-start baseline |
+| Protected repo | `git -C /path/to/quill-baseline rev-parse HEAD` = `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`; `git status --porcelain` empty; aggregate hash `find . -path ./.git -prune -o -path ./target -prune -o -type f -print0 \| sort -z \| xargs -0 sha256sum \| sha256sum` = `1852cbdcbc796e281faeef5cd8d44d9a234b010f915f21e9e903f4326b0b150c` | Matches audit-start baseline |
 
 ## 7. Validation results, skips, and platform limits
 
@@ -260,5 +260,5 @@ Until the four Medium blockers are fixed and re-verified, the branch should be c
 
 - Tested commit: `8a9cb9e6817a906f7b4af9267d68fe7a0caf6a88` (`exp/concurrency-runtime`). No tracked production source, build script, runtime, existing test/PoC, or remediation commit was modified.
 - Changes introduced by this audit are limited to new files under `redteam/third/` and this report; they are committed together as audit artifacts only, with the working tree left clean.
-- Protected `<baseline-repo>` remained untouched (HEAD, status, and aggregate hash verified against the audit-start baseline). No merge, push, or publish was performed.
-- Ephemeral logs under `<tmp>/redteam/third/...` and `<tmp>/lead-*.log` were not committed; the committed scripts/reports and command outputs quoted above are the reproducible evidence.
+- Protected `/path/to/quill-baseline` remained untouched (HEAD, status, and aggregate hash verified against the audit-start baseline). No merge, push, or publish was performed.
+- Ephemeral logs under `/tmp/quill/redteam/third/...` and `/tmp/quill/lead-*.log` were not committed; the committed scripts/reports and command outputs quoted above are the reproducible evidence.

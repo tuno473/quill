@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import subprocess, os, random, tempfile, shutil, sys, json
 
-ROOT = os.path.join(tempfile.gettempdir(), "quill-redteam-network", "std")
+ROOT = "/tmp/quill/redteam_network/std"
 ENV = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
 PROC = ROOT + "/processor/processor_c_asan"
 TASKS = ROOT + "/notes/tasks_c_asan"

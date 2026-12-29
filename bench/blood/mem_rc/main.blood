@@ -1,0 +1,20 @@
+namespace mem_rc
+
+pub fn main() fails { std.sys.IoError } {
+    let slots: Vec<Shared<str>> = Vec.new()
+    let base = Shared.new<str>(std.text.repeat("abcdefghij", 4u64))
+    for _ in 0..3000000u64 {
+        if slots.len() >= 8u64 {
+            let old = try { slots.pop()? } catch { std.NotFound { .. } => base.share() }
+            Shared.release<str>(move old)
+        } else {
+            slots.push(base.share())
+        }
+    }
+    let n = slots.len()
+    slots.drain_with(|move v: Shared<str>| { Shared.release<str>(move v) })
+    Shared.release<str>(move base)
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("$n\n")?
+    }
+}

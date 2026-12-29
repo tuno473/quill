@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 # BUILD-01: planted runtime object in project .quill cache is linked without validation.
 set -euo pipefail
-QUILL="${QUILL:-./target/release/quill}"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/quill-build01.XXXXXX")"
+QUILL="${QUILL:-$ROOT/target/release/quill}"
+WORK="$(mktemp -d /tmp/quill-build01.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 cd "$WORK"
 mkdir -p src

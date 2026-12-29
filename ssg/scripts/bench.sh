@@ -9,7 +9,7 @@ QUILL="$ROOT/target/release/quill"
 BIN="$ROOT/ssg/src/.quill/main"
 GEN="$ROOT/ssg/src/.quill/gen_site"
 MEASURE_SRC="$ROOT/ssg/tools/measure.rs"
-TMPBASE="${TMPDIR:-/tmp}"
+TMPBASE="${TMPDIR:-/tmp/quill}"
 mkdir -p "$TMPBASE"
 WORK="$(mktemp -d "$TMPBASE/ssg-bench.XXXXXX")"
 if [ "${BENCH_KEEP:-0}" = "1" ]; then echo "keeping work dir: $WORK" >&2; else trap 'rm -rf "$WORK"' EXIT; fi

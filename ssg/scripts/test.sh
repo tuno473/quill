@@ -6,7 +6,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 QUILL="$ROOT/target/release/quill"
 BIN="$ROOT/ssg/src/.quill/main"
-TMPBASE="${TMPDIR:-/tmp}"
+TMPBASE="${TMPDIR:-/tmp/quill}"
 mkdir -p "$TMPBASE"
 WORK="$(mktemp -d "$TMPBASE/ssg-test.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT

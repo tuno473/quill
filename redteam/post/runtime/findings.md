@@ -1,6 +1,6 @@
 # Runtime / Memory / Concurrency Post-Remediation Assessment
 
-Target: `<repo>` (branch `exp/concurrency-runtime`, hardened tree)
+Target: `/path/to/quill` (branch `exp/concurrency-runtime`, hardened tree)
 Assessor role: Agent B — runtime, memory, concurrency
 Date: 2026-12-27
 
@@ -26,7 +26,7 @@ Evidence:
 - Generated struct drop/retain hooks (`q_drop_*`/`q_ret_*`) release arrays and maps
   through `q_arr_release`/`q_map_release`; strings and plain scalar values do not
   create recursive C frames.
-- Full suite: `cd <repo> && timeout 200 bash scripts/test_security_runtime.sh`
+- Full suite: `cd /path/to/quill && timeout 200 bash scripts/test_security_runtime.sh`
   passed all 16 checks, including GCC/Clang deep-release at depth 300000,
   default-optimized depth 300000, and ASan/UBSan deep runs at depth 40000 for both
   compilers.
@@ -91,11 +91,11 @@ surface.
 
 Repro:
 ```sh
-cd <repo>
+cd /path/to/quill
 gcc -std=c11 -O2 -DNDEBUG -Iruntime runtime/quill_rt.c \
   redteam/post/runtime/pocs/poc_rt2_null_json.c -pthread -lm \
-  -o <tmp>/redteam/runtime/poc_rt2_null
-timeout 20 <tmp>/redteam/runtime/poc_rt2_null
+  -o /tmp/quill/redteam/runtime/poc_rt2_null
+timeout 20 /tmp/quill/redteam/runtime/poc_rt2_null
 ```
 Observed: `RT2-01 confirmed: child died with signal 11 (C NULL child accepted)`.
 PoC: `pocs/poc_rt2_null_json.c`.

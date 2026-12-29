@@ -1,0 +1,14 @@
+namespace str_ops
+
+pub fn main() fails { std.sys.IoError } {
+    let s = ""
+    for _ in 0..20000u64 {
+        s.push("alpha,beta,gamma;")
+    }
+    let parts = std.text.split(s, ";")
+    let replaced = std.text.replace(s, "beta", "BETA")
+    let joined = std.text.join(parts, ":")
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("${parts.len()} ${replaced.len()} ${joined.len()}\n")?
+    }
+}

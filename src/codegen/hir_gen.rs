@@ -87,6 +87,247 @@ fn looks_like_float_literal(s: &str) -> bool {
     has_digit && has_dot_or_exp
 }
 
+const I64_MIN_I128: i128 = i64::MIN as i128;
+const I64_MAX_I128: i128 = i64::MAX as i128;
+
+fn c_i64_lit(n: i64) -> String {
+    if n == i64::MIN {
+        "(-9223372036854775807LL - 1)".to_string()
+    } else {
+        format!("{}LL", n)
+    }
+}
+
+/// Constant integer expression evaluator (used for counted-loop bounds).
+fn const_int_expr(body: &HirBody, eid: ExprId) -> Option<i64> {
+    let e = &body.exprs[eid];
+    match &e.kind {
+        HirExprKind::Int(n) => Some(*n),
+        HirExprKind::Unary { op: UnOp::Neg, expr } => {
+            let v = const_int_expr(body, *expr)? as i128;
+            let r = v.checked_neg()?;
+            (r >= I64_MIN_I128 && r <= I64_MAX_I128).then_some(r as i64)
+        }
+        HirExprKind::Binary { op, lhs, rhs, .. } => {
+            let a = const_int_expr(body, *lhs)? as i128;
+            let b = const_int_expr(body, *rhs)? as i128;
+            let r = match op {
+                BinOp::Add => a.checked_add(b)?,
+                BinOp::Sub => a.checked_sub(b)?,
+                BinOp::Mul => a.checked_mul(b)?,
+                BinOp::Div => {
+                    if b == 0 || (a == I64_MIN_I128 && b == -1) {
+                        return None;
+                    }
+                    a / b
+                }
+                BinOp::Rem => {
+                    if b == 0 || (a == I64_MIN_I128 && b == -1) {
+                        return None;
+                    }
+                    a % b
+                }
+                _ => return None,
+            };
+            (r >= I64_MIN_I128 && r <= I64_MAX_I128).then_some(r as i64)
+        }
+        _ => None,
+    }
+}
+
+/// Sound interval for a pure arithmetic expression over `loop_local` and
+/// literals. Every intermediate result must fit in i64 so plain C operators
+/// (without overflow/division checks) cannot invoke undefined behaviour.
+fn int_interval(
+    body: &HirBody,
+    eid: ExprId,
+    loop_local: LocalId,
+    ilo: i128,
+    ihi: i128,
+) -> Option<(i128, i128)> {
+    let e = &body.exprs[eid];
+    match &e.kind {
+        HirExprKind::Int(n) => Some((*n as i128, *n as i128)),
+        HirExprKind::Local(lid) if *lid == loop_local => Some((ilo, ihi)),
+        HirExprKind::Unary { op: UnOp::Neg, expr } => {
+            let (a, b) = int_interval(body, *expr, loop_local, ilo, ihi)?;
+            if a <= I64_MIN_I128 {
+                return None; // -INT64_MIN would overflow
+            }
+            let lo = -b;
+            let hi = -a;
+            (lo >= I64_MIN_I128 && hi <= I64_MAX_I128).then_some((lo, hi))
+        }
+        HirExprKind::Binary { op, lhs, rhs, .. } => {
+            let (a, b) = int_interval(body, *lhs, loop_local, ilo, ihi)?;
+            let (c, d) = int_interval(body, *rhs, loop_local, ilo, ihi)?;
+            let (lo, hi) = match op {
+                BinOp::Add => (a.checked_add(c)?, b.checked_add(d)?),
+                BinOp::Sub => (a.checked_sub(d)?, b.checked_sub(c)?),
+                BinOp::Mul => {
+                    let p = [
+                        a.checked_mul(c)?,
+                        a.checked_mul(d)?,
+                        b.checked_mul(c)?,
+                        b.checked_mul(d)?,
+                    ];
+                    (*p.iter().min()?, *p.iter().max()?)
+                }
+                BinOp::Div => {
+                    // Divisor must exclude zero (and keep a single sign side).
+                    if c <= 0 && d >= 0 {
+                        return None;
+                    }
+                    if a <= I64_MIN_I128
+                        && b >= I64_MIN_I128
+                        && c <= -1
+                        && d >= -1
+                    {
+                        return None; // INT64_MIN / -1
+                    }
+                    let q = [a / c, a / d, b / c, b / d];
+                    (*q.iter().min()?, *q.iter().max()?)
+                }
+                BinOp::Rem => {
+                    if c != d || c == 0 {
+                        return None; // constant divisor only, never zero
+                    }
+                    if c == -1 && a <= I64_MIN_I128 && b >= I64_MIN_I128 {
+                        return None; // INT64_MIN % -1
+                    }
+                    let m = c.abs() - 1;
+                    (
+                        if a < 0 { -m } else { 0 },
+                        if b > 0 { m } else { 0 },
+                    )
+                }
+                _ => return None,
+            };
+            (lo >= I64_MIN_I128 && hi <= I64_MAX_I128).then_some((lo, hi))
+        }
+        _ => None,
+    }
+}
+
+struct ReductionProof {
+    target: LocalId,
+    rhs: ExprId,
+    from: i64,
+    to: i64,
+    guard_lo: i64,
+    guard_hi: i64,
+    panic_line: u32,
+}
+
+/// Prove that `s += f(i)` over `for i in from..to` (exclusive, constant bounds)
+/// cannot overflow for `s` in the returned guard range. All prefix sums are
+/// bounded, and every intermediate `f(i)` operation is checked to stay in i64
+/// and avoid division/remainder traps.
+fn prove_unchecked_reduction(
+    body: &HirBody,
+    int_ty: TyId,
+    loop_local: LocalId,
+    from: ExprId,
+    to: ExprId,
+    inclusive: bool,
+    fbody: &[StmtId],
+) -> Option<ReductionProof> {
+    if inclusive || fbody.len() != 1 {
+        return None;
+    }
+    if body.exprs[from].ty != int_ty || body.exprs[to].ty != int_ty {
+        return None;
+    }
+    let f = const_int_expr(body, from)?;
+    let t = const_int_expr(body, to)?;
+    if f >= t {
+        return None; // zero iterations: no benefit, keep the normal path
+    }
+    let st = &body.stmts[fbody[0]];
+    let HirStmtKind::Assign { target, op: Some(BinOp::Add), value, op_span } = &st.kind else {
+        return None;
+    };
+    let HirExprKind::Local(tlid) = body.exprs[*target].kind else {
+        return None;
+    };
+    if tlid == loop_local
+        || body.exprs[*target].ty != int_ty
+        || body.exprs[*value].ty != int_ty
+        || body.locals[loop_local].ty != int_ty
+    {
+        return None;
+    }
+    let ilo = f as i128;
+    let ihi = (t as i128) - 1;
+    let (rlo, rhi) = int_interval(body, *value, loop_local, ilo, ihi)?;
+    let n = (t as i128) - (f as i128);
+    let min_prefix = if rlo < 0 { rlo.checked_mul(n)? } else { 0 };
+    let max_prefix = if rhi > 0 { rhi.checked_mul(n)? } else { 0 };
+    let lo = (I64_MIN_I128 - min_prefix).max(I64_MIN_I128);
+    let hi = (I64_MAX_I128 - max_prefix).min(I64_MAX_I128);
+    if lo > I64_MAX_I128 || hi < I64_MIN_I128 || lo > hi {
+        return None;
+    }
+    Some(ReductionProof {
+        target: tlid,
+        rhs: *value,
+        from: f,
+        to: t,
+        guard_lo: lo as i64,
+        guard_hi: hi as i64,
+        panic_line: op_span.line,
+    })
+}
+
+/// Render a proven-pure reduction RHS; `checked` keeps the normal checked
+/// helpers for the guard-failure fallback, unchecked uses plain C operators.
+fn reduction_rhs_c(
+    body: &HirBody,
+    eid: ExprId,
+    loop_local: LocalId,
+    i_name: &str,
+    checked: bool,
+) -> String {
+    let e = &body.exprs[eid];
+    match &e.kind {
+        HirExprKind::Int(n) => c_i64_lit(*n),
+        HirExprKind::Local(lid) if *lid == loop_local => i_name.to_string(),
+        HirExprKind::Unary { op: UnOp::Neg, expr } => {
+            let inner = reduction_rhs_c(body, *expr, loop_local, i_name, checked);
+            if checked {
+                format!("q_neg_i({}, {})", inner, e.span.line)
+            } else {
+                format!("(-({}))", inner)
+            }
+        }
+        HirExprKind::Binary { op, lhs, rhs, op_span } => {
+            let l = reduction_rhs_c(body, *lhs, loop_local, i_name, checked);
+            let r = reduction_rhs_c(body, *rhs, loop_local, i_name, checked);
+            if checked {
+                match op {
+                    BinOp::Add => format!("q_add_i({}, {}, {})", l, r, op_span.line),
+                    BinOp::Sub => format!("q_sub_i({}, {}, {})", l, r, op_span.line),
+                    BinOp::Mul => format!("q_mul_i({}, {}, {})", l, r, op_span.line),
+                    BinOp::Div => format!("q_div_i({}, {}, {})", l, r, op_span.line),
+                    BinOp::Rem => format!("q_rem_i({}, {}, {})", l, r, op_span.line),
+                    _ => "0LL".to_string(),
+                }
+            } else {
+                let sym = match op {
+                    BinOp::Add => "+",
+                    BinOp::Sub => "-",
+                    BinOp::Mul => "*",
+                    BinOp::Div => "/",
+                    BinOp::Rem => "%",
+                    _ => return "0LL".to_string(),
+                };
+                format!("(({}) {} ({}))", l, sym, r)
+            }
+        }
+        _ => "0LL".to_string(),
+    }
+}
+
 #[derive(Clone, Debug)]
 struct LoopFrame {
     scope_depth: usize,
@@ -1811,6 +2052,50 @@ static bool q_eq_elem_false(const void *a, const void *b) { (void)a; (void)b; re
                 false
             }
             HirStmtKind::ForRange { local, from, to, inclusive, body: fbody } => {
+                if let Some(p) = prove_unchecked_reduction(
+                    body,
+                    self.prog.types.int,
+                    *local,
+                    *from,
+                    *to,
+                    *inclusive,
+                    fbody,
+                ) {
+                    let i_var = self.local_cname(*local);
+                    let s_var = self.local_cname(p.target);
+                    self.line(&format!("int64_t {} = {};", i_var, c_i64_lit(p.from)));
+                    self.line(&format!(
+                        "if ({} >= {} && {} <= {}) {{",
+                        s_var,
+                        c_i64_lit(p.guard_lo),
+                        s_var,
+                        c_i64_lit(p.guard_hi)
+                    ));
+                    self.indent += 1;
+                    self.line(&format!("while ({} < {}) {{", i_var, c_i64_lit(p.to)));
+                    self.indent += 1;
+                    let rhs = reduction_rhs_c(body, p.rhs, *local, &i_var, false);
+                    self.line(&format!("{} = {} + {};", s_var, s_var, rhs));
+                    self.line(&format!("{} += 1;", i_var));
+                    self.indent -= 1;
+                    self.line("}");
+                    self.indent -= 1;
+                    self.line("} else {");
+                    self.indent += 1;
+                    self.line(&format!("while ({} < {}) {{", i_var, c_i64_lit(p.to)));
+                    self.indent += 1;
+                    let rhs_chk = reduction_rhs_c(body, p.rhs, *local, &i_var, true);
+                    self.line(&format!(
+                        "{} = q_add_i({}, {}, {});",
+                        s_var, s_var, rhs_chk, p.panic_line
+                    ));
+                    self.line(&format!("{} += 1;", i_var));
+                    self.indent -= 1;
+                    self.line("}");
+                    self.indent -= 1;
+                    self.line("}");
+                    return false;
+                }
                 let mark = self.temps.len();
                 let fv = self.gen_expr(*from);
                 if fv.ty == self.prog.types.never {
@@ -2061,12 +2346,9 @@ static bool q_eq_elem_false(const void *a, const void *b) { (void)a; (void)b; re
                         self.flush_temps_since(mark);
                         return true;
                     }
-                    let old = self.fresh("old");
                     let nr = self.fresh("ns");
-                    self.line(&format!("QStr {} = {};", old, cname));
-                    self.line(&format!("QStr {} = q_str_append({}, {});", nr, old, rv.code));
+                    self.line(&format!("QStr {} = q_str_append_move({}, {});", nr, cname, rv.code));
                     self.line(&format!("{} = {};", cname, nr));
-                    self.line(&format!("if ({} != {}) {{ q_str_release({}); }}", nr, old, old));
                     self.flush_temps_since(mark);
                     return false;
                 }
@@ -2082,12 +2364,9 @@ static bool q_eq_elem_false(const void *a, const void *b) { (void)a; (void)b; re
                                 self.flush_temps_since(mark);
                                 return true;
                             }
-                            let old = self.fresh("old");
                             let nr = self.fresh("ns");
-                            self.line(&format!("QStr {} = {};", old, cname));
-                            self.line(&format!("QStr {} = q_str_append({}, {});", nr, old, rv.code));
+                            self.line(&format!("QStr {} = q_str_append_move({}, {});", nr, cname, rv.code));
                             self.line(&format!("{} = {};", cname, nr));
-                            self.line(&format!("if ({} != {}) {{ q_str_release({}); }}", nr, old, old));
                             self.flush_temps_since(mark);
                             return false;
                         }

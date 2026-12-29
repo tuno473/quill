@@ -2,7 +2,7 @@
 
 `quill-ssg` es un generador de sitios estáticos (SSG) completo cuyo núcleo está
 escrito **íntegramente en Quill**. Vive en la rama de trabajo
-`exp/concurrency-runtime` de `<repo>`; el SSG no modifica
+`exp/concurrency-runtime` de `/path/to/quill`; el SSG no modifica
 el lenguaje. Los cambios de runtime de esa rama (pools TLS por hilo, refcounts
 atómicos) se documentan en `docs/CONCURRENCY_RUNTIME_REPORT.md` y
 `docs/ECOSYSTEM_MATURITY_REPORT.md`.
@@ -37,7 +37,7 @@ en [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md).
 
 ## Inicio rápido
 
-Desde la raíz del repositorio (`<repo>`):
+Desde la raíz del repositorio (`/path/to/quill`):
 
 ```sh
 # 1. Compilar el generador (genera ssg/src/.quill/main; por defecto -O2)
@@ -66,10 +66,9 @@ Los resultados aparecen en `dist/` (o en el `output_dir` configurado).
 ```
 
 Última ejecución de la suite: **172 passed, 0 failed** (incluye fuzzer de 500
-iteraciones con semilla 12345). Los resultados de referencia se resumen en
-[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md); el TSV crudo se regenera localmente
-con `./ssg/scripts/bench.sh` (`BENCH_OUT=...`) y no se incluye en esta copia
-pública porque contiene metadatos del host. `bench.sh` recompila el binario con
+iteraciones con semilla 12345). Los resultados de referencia están en
+[`docs/bench-results.tsv`](docs/bench-results.tsv) y resumidos en
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md). `bench.sh` recompila el binario con
 modo por defecto (`-O2`).
 
 > **Rendimiento honesto:** con el runtime actual (pools TLS por hilo, protocolo
@@ -114,7 +113,8 @@ ssg/
     ├── ARCHITECTURE.md  # Pipeline, módulos, caché, concurrencia, determinismo
     ├── BENCHMARKS.md    # Metodología, tablas y análisis de resultados
     ├── LIMITATIONS.md   # Limitaciones conocidas y decisiones descartadas
-    └── EVALUATION.md    # Evaluación honesta de Quill para este SSG
+    ├── EVALUATION.md    # Evaluación honesta de Quill para este SSG
+    └── bench-results.tsv# Resultados crudos de benchmarks
 ```
 
 `ssg/demo/dist` se versiona como muestra del sitio generado; el resto de
@@ -140,7 +140,7 @@ directorios `dist/`, cachés `.quill-ssg/` y binarios `.quill/` se ignoran
 - El núcleo SSG es 100 % Quill, como exige la misión. Rust solo se usa en
   `tools/measure.rs` como medidor independiente de benchmarks (`getrusage`),
   porque el entorno no trae `/usr/bin/time`; no forma parte del SSG.
-- `<baseline-repo>` permanece intacto. La rama estable de trabajo es
+- `/path/to/quill-baseline` permanece intacto. La rama estable de trabajo es
   `mission01-maturation`; esta rama (`exp/concurrency-runtime`) es experimental.
   Dentro de ella, `eda209f`..`b74182e` sí tocaron el runtime (refcounts
   atómicos, `fs.write_atomic`) y el SSG (lock de build, `write_atomic`).

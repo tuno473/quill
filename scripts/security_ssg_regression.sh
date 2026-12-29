@@ -19,7 +19,7 @@ fi
 if [ ! -x "$BIN" ]; then echo "error: ssg binary not found at $BIN" >&2; exit 1; fi
 
 TMPBASE="$TMPDIR"
-if [ -z "$TMPBASE" ]; then TMPBASE=/tmp; fi
+if [ -z "$TMPBASE" ]; then TMPBASE=/tmp/quill; fi
 mkdir -p "$TMPBASE"
 WORK="$(mktemp -d "$TMPBASE/security-ssg.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT

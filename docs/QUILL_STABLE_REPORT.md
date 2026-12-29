@@ -2,7 +2,7 @@
 
 **Fecha:** 2026-12-26
 **Rama:** `mission01-maturation` (base `f9c09d4`)
-**Ámbito:** `<repo>`; `<baseline-repo>` permanece intacto.
+**Ámbito:** `/path/to/quill`; `/path/to/quill-baseline` permanece intacto.
 **Objetivo:** resolver o clasificar con evidencia M-3, M-5, M-6 y M-7; corregir solo lo justificado; dejar documentado qué garantiza Quill y qué queda pendiente.
 
 ---
@@ -168,7 +168,7 @@ Añadir un método o función stdlib exige editar las cuatro ubicaciones de form
 
 ## 9. Validación y benchmarks
 
-**Validación completa (2026-12-26, `scripts/validate.sh`, log `<tmp>/audit/validate_stable.log`): `VALIDATION OK` (rc 0).**
+**Validación completa (2026-12-26, `scripts/validate.sh`, log `/tmp/quill/audit/validate_stable.log`): `VALIDATION OK` (rc 0).**
 
 | Paso | Resultado |
 | --- | --- |

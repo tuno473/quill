@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 # Cycle 6 compiler/build robustness: source-entry and build-root symlink
 # confinement added in 71faff8 (source_path_unsafe / build_root_unsafe /
 # fmt_target_unsafe) is bypassed when a symlink component is followed by `..`
@@ -8,8 +9,9 @@
 # ancestor two or more levels above the entry also bypasses both checks.
 set -u
 
-QUILL_BIN="${QUILL_BIN:-./target/release/quill}"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/quill-qc6sym.XXXXXX")"
+QUILL_BIN="${QUILL_BIN:-$ROOT/target/release/quill}"
+mkdir -p /tmp/quill
+WORK="$(mktemp -d /tmp/quill/qc6sym.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 
 fail() { echo "NOT REPRODUCED: $1"; exit 1; }

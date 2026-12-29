@@ -1,9 +1,9 @@
 # Quill — Evaluación de madurez, autonomía y criterio de ingeniería
 
 **Fecha:** 2026-12-26
-**Ámbito:** `<repo>` (ramas `mission01-maturation`; base de esta ronda `0065cc5`). El repositorio original `<baseline-repo>` no se modificó (HEAD `8ef6d49`, árbol limpio).
+**Ámbito:** `/path/to/quill` (ramas `mission01-maturation`; base de esta ronda `0065cc5`). El repositorio original `/path/to/quill-baseline` no se modificó (HEAD `8ef6d49`, árbol limpio).
 **Tipo de ronda:** auditoría de solo lectura con correcciones mínimas solo donde hubo defecto reproducido.
-**Evidencia:** pruebas y compilaciones locales; los logs de la ronda están en `<tmp>/audit/` (no versionados).
+**Evidencia:** pruebas y compilaciones locales; los logs de la ronda están en `/tmp/quill/audit/` (no versionados).
 
 ---
 
@@ -18,7 +18,7 @@ En esta ronda se verificó de nuevo, sin fallos:
 - **137 tests Rust** en release (`cargo test --release`), +3 nuevos del lexer.
 - **34 ficheros `quill test tests/`** (incluye los 19 de `tests/memory`) y 302/302 checks de las tres apps con Clang (se mantiene la suite compartida).
 - **19/19 ficheros de memoria** con GCC y Clang (ASan+UBSan+LSan), incluido el nuevo `try_single_epilogue_leak.quill`.
-- `arith` 54/54, `overflow` 5.819/5.819, tooling (verify/lsp/dwarf/ffi), features de fase 2, meta-tests 18/18, fuzz de frontend y runtime (100.000 iteraciones), **mutación 17/17** y benchmarks; **`VALIDATION OK`** (rc 0, log `<tmp>/audit/validate_madurez.log`).
+- `arith` 54/54, `overflow` 5.819/5.819, tooling (verify/lsp/dwarf/ffi), features de fase 2, meta-tests 18/18, fuzz de frontend y runtime (100.000 iteraciones), **mutación 17/17** y benchmarks; **`VALIDATION OK`** (rc 0, log `/tmp/quill/audit/validate_madurez.log`).
 
 ### 1.2 Madurez
 
@@ -65,7 +65,7 @@ Solo se corrigió lo que se reprodujo con evidencia directa antes del cambio.
 
 ## 3. Experimentos realizados
 
-Todos en copias o probes aislados (`<tmp>/audit/`); ninguno modificó datos del repositorio.
+Todos en copias o probes aislados (`/tmp/quill/audit/`); ninguno modificó datos del repositorio.
 
 | Experimento | Resultado | Lectura |
 | --- | --- | --- |
@@ -155,7 +155,7 @@ Los números de la suite de benchmarks y del benchmark de apps son **comparables
 ### 6.1 Autoevaluación
 
 - **Aciertos.** Encontré y reproduje tres defectos reales fuera de la suite (fuga LSan M-1, falso `E145` M-4, aceptación silenciosa de NUL y escapes Unicode inválidos) y los corregí con cambios pequeños, cada uno con regresión y sin tocar runtime ni legacy. La suite completa pasó después de los cambios (`VALIDATION OK`).
-- **Límites.** El fan-out externo planificado no funcionó (dos sesiones de subagentes fallaron por red: `invalid_request_error: Free Code could not reach its servers`), así que la auditoría se hizo localmente; lo digo para que la evidencia no se lea como revisión independiente. No encontré un cuarto defecto nuevo de runtime en esta ronda: los candidatos restantes (`q_net_try_recv`, `q_net_send`, `thread.join`, `q_mt_mode`) resultaron limitaciones o conjeturas sin repro, y se listan como tales. La corrección M-4 es una relajación de la condición de divergencia respaldada por E187; es más amplia que "reutilizar la cobertura de exhaustividad", y se dejó documentada y acotada por el orden del pipeline (Pass 4b bloquea el codegen si hay diagnósticos y verify corre después). El informe no cierra M-3, M-5, M-6, M-7 ni los L-*: sería deshonesto presentar esta ronda como madurez total.
+- **Límites.** La auditoría se hizo localmente, sin revisión externa independiente; lo digo para que la evidencia no se lea como revisión independiente. No encontré un cuarto defecto nuevo de runtime en esta ronda: los candidatos restantes (`q_net_try_recv`, `q_net_send`, `thread.join`, `q_mt_mode`) resultaron limitaciones o conjeturas sin repro, y se listan como tales. La corrección M-4 es una relajación de la condición de divergencia respaldada por E187; es más amplia que "reutilizar la cobertura de exhaustividad", y se dejó documentada y acotada por el orden del pipeline (Pass 4b bloquea el codegen si hay diagnósticos y verify corre después). El informe no cierra M-3, M-5, M-6, M-7 ni los L-*: sería deshonesto presentar esta ronda como madurez total.
 - **Fallo de proceso corregido a tiempo.** Un test de columna se escribió con un valor desfasado (14 vs 13) y se corrigió a tiempo, antes de la ejecución definitiva de la suite. Los benchmarks se han citado del JSON ya generado antes de esta ronda y de la salida de validate, sin mezclar ejecuciones.
 
 ### 6.2 ¿Habría empeorado alguna intervención?
@@ -179,4 +179,4 @@ Sí, varias de las que se pidieron evaluar o acariciaban el alcance:
 
 **Dónde es contraproducente la autonomía sin supervisión:** cambios de especificación (mutabilidad, contratos, evaluación), retirada de backends, rediseño de tablas de metadatos, cambios de API pública del runtime y optimizaciones sin perfil. Ahí el coste de una decisión equivocada es arquitectónico y no lo detecta una suite verde.
 
-**Conclusión:** Quill está **maduro como compilador utilizable y proyecto mantenible**, con una base de ingeniería por encima de la media y un rendimiento competitivo con C en su nicho, pero **no está listo para iniciar M7 sin cerrar antes M-6/M-7 y decidir M-3**; los defectos corregidos en esta ronda (M-1, M-4, NUL, escapes Unicode) eran reales y su corrección deja el árbol en un estado más seguro y verificable. El repositorio queda limpio tras el commit, con `VALIDATION OK` como último estado conocido y `<baseline-repo>` intacto.
+**Conclusión:** Quill está **maduro como compilador utilizable y proyecto mantenible**, con una base de ingeniería por encima de la media y un rendimiento competitivo con C en su nicho, pero **no está listo para iniciar M7 sin cerrar antes M-6/M-7 y decidir M-3**; los defectos corregidos en esta ronda (M-1, M-4, NUL, escapes Unicode) eran reales y su corrección deja el árbol en un estado más seguro y verificable. El repositorio queda limpio tras el commit, con `VALIDATION OK` como último estado conocido y `/path/to/quill-baseline` intacto.

@@ -2,21 +2,21 @@
 
 ## Quill Stable — hito 1 de estabilidad técnica (2026-12-26)
 
-Report: [`QUILL_STABLE_REPORT.md`](QUILL_STABLE_REPORT.md). Base `f9c09d4`; `<baseline-repo>` untouched.
+Report: [`QUILL_STABLE_REPORT.md`](QUILL_STABLE_REPORT.md). Base `f9c09d4`; `/path/to/quill-baseline` untouched.
 
 - **M-3 (spec decision pending):** current P2 mutability behavior kept unchanged and documented (var traversal to local root for field chains; shared containers mutable; `Map` element rejected as field base); alternatives A/B/C with consequences in report §3. Do not change code until the language owner chooses.
 - **M-5 (closed):** M6 matrix had 4 templates with literal `{{...}}` that never parsed; fixed -> 800/800 parse, **293 accepted / 507 rejected**, `?` contracts require exact `E185`; `quill test` skips helper modules and prints `(N tests)` (`tests/` **33 passed / 0 failed / 3 skipped**); sanitizer probe executes instrumented binary and `QUILL_REQUIRE_SANITIZERS=1` fails instead of skipping; mutation checks require expected failure signatures (17/17) and memory mutation runs GCC+Clang; frontend fuzz runs the HIR pipeline (20,000 cases, 498 parsed, 496 accepted); `?` interaction tests, exact asserts, and `m6_main_result_try_failure_contract` added; `m5_main_result_probe.sh` included in `validate.sh`.
 - **M-6 (accepted limitation):** legacy backend frozen compatibility oracle, not a stable target; `QUILL_BACKEND=legacy` documented in `--help` (no Option/Result/`?`; `check` always HIR).
 - **M-7 (design debt):** method/stdlib/builtin metadata still duplicated (declarative table requires decision); plan M7/M8 corrected to `src/hir/{mod,check,verify,analysis}.rs` + `src/codegen/hir_gen.rs` and mutation 17/17.
 - **Open:** M-3 decision, M-7 refactor, M-9 harness classification/temp sources, L-1..L-10, functional M7 not started.
-- **Validation this round:** see `QUILL_STABLE_REPORT.md` §9 (log `<tmp>/audit/validate_stable.log`).
+- **Validation this round:** see `QUILL_STABLE_REPORT.md` §9 (log `/tmp/quill/audit/validate_stable.log`).
 - **Exact next action:** pick M-3 semantics (A recommended short-term), decide M-7 declarative table scope, then M7 feature work with explicit authorization; do not treat legacy as supported.
 
 ---
 
 ## Maturity evaluation round (2026-12-26) — M-1 / M-4 / lexer hardening closed
 
-Report: [`QUILL_EVALUACION_MADUREZ.md`](QUILL_EVALUACION_MADUREZ.md). Base `0065cc5`; `<baseline-repo>` untouched.
+Report: [`QUILL_EVALUACION_MADUREZ.md`](QUILL_EVALUACION_MADUREZ.md). Base `0065cc5`; `/path/to/quill-baseline` untouched.
 
 - **M-1 fixed:** `compute_ensures_strategy` (`src/hir/analysis.rs`) now selects `Inline` whenever `body_has_try` (any `?`), keeping early-exit cleanup path-aware; the old `SingleEpilogue` shared epilogue consulted function-wide `moved_locals` and leaked a root owned local moved only later. New LSan regression: `tests/memory/try_single_epilogue_leak.quill`. Expectation updated in `m6_analysis_ensures_strategy_and_e145`.
 - **M-4 fixed:** `expr_diverges` (`src/hir/check.rs`) and `eval_stmts_diverge` (`src/hir/verify.rs`) treat a non-empty `Match` as divergent when the scrutinee or every arm diverges. Relies on `E187` being a hard error before codegen; non-exhaustive matches still fail (`E187`). Regression: `m6_statement_position_exhaustive_match_has_no_false_e145`.

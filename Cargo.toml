@@ -5,3 +5,7 @@ edition = "2024"
 license-file = "LICENSE"
 
 [dependencies]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

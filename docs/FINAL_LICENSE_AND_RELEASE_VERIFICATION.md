@@ -1,9 +1,9 @@
 # Quill v0.1.0 — Final License and Release Verification
 
-Date: 2026-12-27. Repository: `<repo>`, branch
+Date: 2026-12-27. Repository: `/path/to/quill`, branch
 `exp/concurrency-runtime`. No push, publish, tag, merge, or history rewrite was
 performed; those remain explicit owner actions. Work was confined to
-`<repo>` and `<tmp>`.
+`/path/to/quill` and `/tmp/quill`.
 
 ## 0. Verdict
 
@@ -67,7 +67,7 @@ Fresh export (`git archive` of the license commit; no `.git`/`target`):
   `apps/notes_cli/rust/Cargo.toml`) use `license-file = "../../../LICENSE"`
   (no SPDX `license` field); `cargo package --offline --allow-dirty --no-verify
   --list` in each app lists `Cargo.toml`, `LICENSE`, and `src/main.rs`.
-- `cargo install --path . --root <tmp>/final_meta_install --offline`
+- `cargo install --path . --root /tmp/quill/final_meta_install --offline`
   exited 0; installed binary printed `quill 0.1.0`.
 - Example crates remain compatible with the project license: all locked
   dependencies are permissive and none is copyleft; no exception is required.
@@ -121,13 +121,13 @@ Fresh export (`git archive` of the license commit; no `.git`/`target`):
   application commit `aee4a745f29a07fd84d5b36879f4d40eb5c66f98`), exported with
   `git archive --format=tar HEAD | tar -x -C <dir>`; no `.git`, `target/`, or
   `.quill/`.
-- Fresh export build (`<tmp>/final_verify`):
+- Fresh export build (`/tmp/quill/final_verify`):
   `cargo build --release` succeeded in 25.78 s (7 pre-existing warnings);
   `./target/release/quill --version` printed `quill 0.1.0`.
-- Installed binary: `<tmp>/final_meta_install/bin/quill --version` printed
-  `quill 0.1.0` (separate fresh export `<tmp>/final_meta`).
+- Installed binary: `/tmp/quill/final_meta_install/bin/quill --version` printed
+  `quill 0.1.0` (separate fresh export `/tmp/quill/final_meta`).
 - Documented examples compiled and executed with the installed binary in
-  `<tmp>/final_examples` (all exit 0):
+  `/tmp/quill/final_examples` (all exit 0):
   - `quill new my_app` + `cd my_app && quill run` (hello from Quill),
     `quill test` (1 passed, 0 failed; 2 tests), `quill build` + `.quill/main`;
   - README program (`area = 12.0`, `fact(10) = 3628800`);
@@ -138,9 +138,9 @@ Fresh export (`git archive` of the license commit; no `.git`/`target`):
     `quill verify` → ok, `quill fmt`, `quill ast`, `quill symbols`);
   - GETTING_STARTED Option/Result/`?` program (`12`, `odd`).
 - Full validation (`bash scripts/validate.sh`, default timeouts, no `--fast`)
-  from `<tmp>/final_verify` of the licensed tree: **exit 0,
+  from `/tmp/quill/final_verify` of the licensed tree: **exit 0,
   `VALIDATION OK`, 1247 s, 22 top-level steps PASS, 0 FAIL, 0 TIMEOUT,
-  0 SKIP** (log `<tmp>/final_validation_full.log`, machine-local). It
+  0 SKIP** (log `/tmp/quill/final_validation_full.log`, machine-local). It
   covered cargo tests (157 passed, 0 failed), Quill tests (34 passed, 0
   failed, 3 informational skips), GCC and Clang ASan+UBSan+LSan memory suites,
   concurrency/TSan, arith panics, security runtime/SSG/build/import
@@ -163,9 +163,9 @@ Fresh export (`git archive` of the license commit; no `.git`/`target`):
 - Secret-pattern scan of tracked files (private key blocks, GitHub/AWS/Slack/
   OpenAI-style tokens) found no matches.
 - Deliberate historical artifacts remain as before: benchmark result snapshots,
-  `ssg/demo/dist/`, and red-team evidence logs. Some historical docs contain
-  local absolute `<local-path>` paths and host details (not credentials);
-  optional owner scrub decision remains open.
+  `ssg/demo/dist/`, and red-team evidence logs. Local absolute paths and
+  unrelated details were scrubbed in the 2026-12-29 public update; benchmark
+  host metadata is retained for reproducibility.
 - `LICENSE` and `THIRD_PARTY_NOTICES.md` are tracked, included in the fresh
   export, and packaged in the root crate; no source, runtime, tests, validation
   scripts, or workflow were changed by the license application.
@@ -191,22 +191,19 @@ Fresh export (`git archive` of the license commit; no `.git`/`target`):
   runs `bash scripts/validate.sh --fast` with default timeouts and accepts exit
   77 only when no `^(FAIL|TIMEOUT|SKIP) ` line exists; uploads
   `validate-fast-${{ matrix.cc }}`.
-- **Status: unexecuted/unverified.** `git remote -v` is empty; no tags exist;
-  `gh` is authenticated as `tuno473` (scopes `gist`, `read:org`, `repo`,
-  `workflow`) but no `GH_TOKEN`/`GITHUB_*` environment variables are set, and
-  push/dispatch is an owner action. No hosted run exists and no claim is made
-  that hosted CI passed.
+- **Status: unexecuted/unverified.** No hosted GitHub Actions run has been
+  executed or is claimed; CI remains optional and is an owner action.
 - Exact owner procedure once a remote is authorized/configured:
 
 ```bash
-cd <repo>
+cd /path/to/quill
 git remote add origin <owner-remote-url>        # if not already configured
 git push origin exp/concurrency-runtime
 gh workflow run ci.yml --ref exp/concurrency-runtime
 gh run list --workflow ci.yml --limit 3
 gh run watch <run-id>
-gh run download <run-id> -n validate-fast-gcc -D <tmp>/ci_research/artifacts
-gh run download <run-id> -n validate-fast-clang -D <tmp>/ci_research/artifacts
+gh run download <run-id> -n validate-fast-gcc -D /tmp/quill/ci_research/artifacts
+gh run download <run-id> -n validate-fast-clang -D /tmp/quill/ci_research/artifacts
 ```
 
   Record both matrix job results and the `validate-fast-gcc` /
@@ -242,9 +239,9 @@ Conditions/notes for publication:
    and excludes Anthropic, PBC and Affiliates; channels requiring an OSI/SPDX
    license may reject it.
 
-Optional (not blockers): set `publish = false` on the example crates; scrub
-historical `<local-path>` paths; add a contribution policy (DCO/CLA); run a
-full validation with the CI-pinned Zig 0.14.1.
+Optional (not blockers): set `publish = false` on the example crates; add a
+contribution policy (DCO/CLA); run a full validation with the CI-pinned Zig
+0.14.1.
 
 ## 9. Intended publication commit
 
@@ -262,7 +259,7 @@ full validation with the CI-pinned Zig 0.14.1.
 
 ## 10. Protected repository
 
-`<baseline-repo>` re-verified unchanged after all work: HEAD
+`/path/to/quill-baseline` re-verified unchanged after all work: HEAD
 `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`, clean status (0 lines), aggregate
 file-tree SHA-256 (excluding `.git` and `target/`)
 `1852cbdcbc796e281faeef5cd8d44d9a234b010f915f21e9e903f4326b0b150c` (same

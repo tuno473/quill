@@ -1,11 +1,11 @@
 # Network, SSG, and Standard-Library Runtime Red-Team Findings
 
-**Target:** `<repo>` (branch `exp/concurrency-runtime`)
+**Target:** `/path/to/quill` (branch `exp/concurrency-runtime`)
 **Scope:** HTTP servers (Quill, C, Rust), SSG (`ssg/src`), JSON processor and notes CLI (Quill, C, Rust), and the filesystem/JSON/network runtime used by them.
 **Date:** 2026-12-27
-**Method:** Independent white-hat review by source reading plus black-box differential, fuzz, and sanitizer testing in scratch (`<tmp>/redteam_network`). Only files under `redteam/pocs/network/` and this report were created; repository sources/tests/docs were not modified, and no other agents' findings were read.
+**Method:** Independent white-hat review by source reading plus black-box differential, fuzz, and sanitizer testing in scratch (`/tmp/quill/redteam_network`). Only files under `redteam/pocs/network/` and this report were created; repository sources/tests/docs were not modified, and no other agents' findings were read.
 
-All servers and PoCs bind only to loopback / write only inside `<tmp>`. Servers were rebuilt from source in scratch rather than trusting prebuilt binaries:
+All servers and PoCs bind only to loopback / write only inside `/tmp/quill`. Servers were rebuilt from source in scratch rather than trusting prebuilt binaries:
 - C server: `gcc -O2 server.c -o server_c`; ASan: `gcc -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer server.c -o server_c_asan -pthread`
 - Rust server: `rustc -O rust_server.rs -o server_rs`
 - Quill server: `quill build server.quill` (ASan build via wrapper `asancc` with `--emit-c --debug`)
@@ -48,7 +48,7 @@ Rejected/no-finding areas: HTTP request-smuggling and framing differentials (84 
 
 **Minimal repro (PoC `redteam/pocs/network/ssg01_backslash_traversal.sh`):**
 ```bash
-SSG_BIN=<repo>/ssg/src/.quill/main ./ssg01_backslash_traversal.sh
+SSG_BIN=/path/to/quill/ssg/src/.quill/main ./ssg01_backslash_traversal.sh
 ```
 
 Script creates:
@@ -71,7 +71,7 @@ and runs `main build` from the site directory.
 
 ```text
 build ok: 1 pages, 2 indexes, ... (0 errors, 0 warnings)
-VULNERABLE: wrote outside site root: <tmp>/ssg01.XXXXXX/escaped/pwn/index.html
+VULNERABLE: wrote outside site root: /tmp/quill/ssg01.XXXXXX/escaped/pwn/index.html
 ```
 
 **Impact:** A crafted content directory name lets a build create directories and write `index.html` files (with content controlled by the page/template) outside the project root, potentially overwriting existing `index.html` files or creating structures in parent directories writable by the build user. The section auto-index also writes an `index.html` at the escaped directory (e.g. `../../escaped/index.html`).
@@ -98,7 +98,7 @@ VULNERABLE: wrote outside site root: <tmp>/ssg01.XXXXXX/escaped/pwn/index.html
 
 **Minimal repro (PoC `redteam/pocs/network/ssg02_out_symlink.sh`):**
 ```bash
-SSG_BIN=<repo>/ssg/src/.quill/main ./ssg02_out_symlink.sh
+SSG_BIN=/path/to/quill/ssg/src/.quill/main ./ssg02_out_symlink.sh
 ```
 
 Creates `<work>/site/dist -> ../escaped2`, a minimal content index and templates, then runs `main build`.
@@ -109,7 +109,7 @@ Creates `<work>/site/dist -> ../escaped2`, a minimal content index and templates
 
 ```text
 build ok: 0 pages, 1 indexes, ...
-VULNERABLE: wrote through dist symlink to <tmp>/ssg02.XXXXXX/escaped2/index.html
+VULNERABLE: wrote through dist symlink to /tmp/quill/ssg02.XXXXXX/escaped2/index.html
 ```
 
 **Impact:** Builds of untrusted sites can write generated `index.html` files (and any static assets) outside the project root through a pre-existing symlink, overwriting files writable by the build user. Related outputs (cache writes, static copy) also traverse `out_abs`.
@@ -136,7 +136,7 @@ VULNERABLE: wrote through dist symlink to <tmp>/ssg02.XXXXXX/escaped2/index.html
 
 **Minimal repro (PoC `redteam/pocs/network/ssg03_template_symlink.sh`):**
 ```bash
-SSG_BIN=<repo>/ssg/src/.quill/main ./ssg03_template_symlink.sh
+SSG_BIN=/path/to/quill/ssg/src/.quill/main ./ssg03_template_symlink.sh
 ```
 
 Site contains `templates/sub -> <work>/outside_tpl`, `outside_tpl/evil.html` containing `TOP SECRET {{ page.title }}`, and `content/pwn.md` with frontmatter `template: sub/evil.html`.
@@ -421,17 +421,17 @@ No crashes, out-of-bounds accesses, use-after-free, or undefined-behavior diagno
 
 # Reproducing
 
-All PoC and harness files live under `<repo>/redteam/pocs/network/`:
+All PoC and harness files live under `/path/to/quill/redteam/pocs/network/`:
 
 | File | Purpose |
 |------|---------|
 | `ssg01_backslash_traversal.sh` | SSG-01 PoC (self-contained temp site; cleanup on exit) |
 | `ssg02_out_symlink.sh` | SSG-02 PoC |
 | `ssg03_template_symlink.sh` | SSG-03 PoC |
-| `http_diff.py` | 84-case targeted differential across Quill/C/Rust servers (expects built servers in `<tmp>/redteam_network/http`) |
+| `http_diff.py` | 84-case targeted differential across Quill/C/Rust servers (expects built servers in `/tmp/quill/redteam_network/http`) |
 | `http_fuzz.py` | Structured raw-request fuzzer (1200 cases) |
 | `std_processor_diff.py` | JSON processor differential |
 | `std_notes_diff.py` | Notes CLI differential |
 | `std_asan_fuzz.py` | ASan/UBSan fuzz of C processor and notes CLI |
 
-The SSG PoCs default `SSG_BIN` to `<repo>/ssg/src/.quill/main` (overrideable via environment). They create all files under `<tmp>` and remove them on exit.
+The SSG PoCs default `SSG_BIN` to `/path/to/quill/ssg/src/.quill/main` (overrideable via environment). They create all files under `/tmp/quill` and remove them on exit.

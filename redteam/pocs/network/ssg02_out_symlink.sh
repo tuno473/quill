@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 # SSG-02: output_dir symlink is followed, writing outside the project root.
 set -u
-SSG_BIN="${SSG_BIN:-./ssg/src/.quill/main}"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/quill-ssg02.XXXXXX")"
+SSG_BIN="${SSG_BIN:-$ROOT/ssg/src/.quill/main}"
+WORK="$(mktemp -d /tmp/quill-ssg02.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/site/content" "$WORK/site/templates" "$WORK/escaped2"
 cat > "$WORK/site/site.json" <<'EOF'

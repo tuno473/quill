@@ -50,10 +50,10 @@
 PoC script: `redteam/post/verify_cmp2/pocs/poc_mono_filename_directive.py`
 
 ```bash
-python3 <repo>/redteam/post/verify_cmp2/pocs/poc_mono_filename_directive.py
+python3 /path/to/quill/redteam/post/verify_cmp2/pocs/poc_mono_filename_directive.py
 ```
 
-The script creates these files under `<tmp>/redteam/verify_cmp2/poc_run/`:
+The script creates these files under `/tmp/quill/redteam/verify_cmp2/poc_run/`:
 
 - A module file whose literal filename is `m\n#error PWNED_BY_MONO.quill` (contains a newline and a leading `#error` on the second line), containing:
   ```quill
@@ -77,8 +77,8 @@ The script creates these files under `<tmp>/redteam/verify_cmp2/poc_run/`:
 Then it runs:
 
 ```bash
-cd <tmp>/redteam/verify_cmp2/poc_run
-<repo>/target/release/quill build main.quill --emit-c
+cd /tmp/quill/redteam/verify_cmp2/poc_run
+/path/to/quill/target/release/quill build main.quill --emit-c
 ```
 
 ## Expected vs actual
@@ -144,4 +144,4 @@ This is **not just syntax error generation**:
 
 - `redteam/post/verify_cmp2/findings.md` (this file)
 - `redteam/post/verify_cmp2/pocs/poc_mono_filename_directive.py` (self-contained reproduction)
-- Scratch working copy: `<tmp>/redteam/verify_cmp2/poc_run/`
+- Scratch working copy: `/tmp/quill/redteam/verify_cmp2/poc_run/`

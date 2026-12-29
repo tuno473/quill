@@ -4,7 +4,7 @@
 - **Branch:** `exp/concurrency-runtime`
 - **Baseline before this remediation:** `409e0cb` (`docs: add post-remediation red-team assessment`)
 - **Scope:** close the remaining findings from `docs/POST_REMEDIATION_RED_TEAM_REPORT.md` (CMP2-01, BUILD2-01, CMP2-02, CMP2-03, RT2-01, NET-05) and confirm the prior 18 findings still hold.
-- **Out of scope:** no third independent audit was started, no Stable merge was attempted, and nothing was published to GitHub. The protected original `<baseline-repo>` was not used as a working directory or modified.
+- **Out of scope:** no third independent audit was started, no Stable merge was attempted, and nothing was published to GitHub. The protected original `/path/to/quill-baseline` was not used as a working directory or modified.
 
 ## 1. Verdict
 
@@ -106,7 +106,7 @@ CMP2-02 and CMP2-03 are fixed; RT2-01 is fixed; NET-05 remains an accepted, docu
 
 **Root cause / design.** All three example HTTP servers (Quill, C, Rust) use four blocking workers. A slow or trickling client occupies a worker until the per-connection timeout; additional legitimate requests queue, so `/health` latency grows linearly with the number of slow connections, bounded by the timeout. This is an availability limitation of non-production example servers, not a memory-safety defect.
 
-**Disposition: ACCEPTED RISK.** Rewriting all three example servers into nonblocking/event-driven designs is outside this remediation's scope. `apps/http_server/README.md` now states the four-worker blocking model and explicitly marks these servers as non-production; `apps/tests/test_security_apps.py` adds nine NET-05 checks pinning bounded timeout behaviour across all three implementations; `redteam/post/net05/pocs/net05_bounded.py` provides reproducible bounded loopback measurements (raw evidence logs are excluded from this public copy). Production deployments should not use these examples directly or should front them with an event-driven server/rate limits.
+**Disposition: ACCEPTED RISK.** Rewriting all three example servers into nonblocking/event-driven designs is outside this remediation's scope. `apps/http_server/README.md` now states the four-worker blocking model and explicitly marks these servers as non-production; `apps/tests/test_security_apps.py` adds nine NET-05 checks pinning bounded timeout behaviour across all three implementations; `redteam/post/net05/pocs/net05_bounded.py` and `redteam/post/net05/evidence/net05_bounded.log` provide reproducible bounded loopback measurements. Production deployments should not use these examples directly or should front them with an event-driven server/rate limits.
 
 **Rejected alternatives.** Increasing the worker count (linear scaling, DoS remains); only shortening timeouts (still linear and penalizes slow legitimate clients); describing the issue as fixed without changing the design.
 
@@ -114,7 +114,7 @@ CMP2-02 and CMP2-03 are fixed; RT2-01 is fixed; NET-05 remains an accepted, docu
 
 ## 4. Before/after PoC evidence
 
-A baseline binary was rebuilt from `409e0cb` in `<tmp>/redteam/second/baseline-src` and all original PoCs were rerun against it and the fixed release binary. Complete logs are in `<tmp>/redteam/second/after/` (`before-*.log`, `cmp2-*.log`, `build2-01.log`, `rt2-01.log`, `net05-bounded.log`, `validate-full*.log`, `bench-*.log`).
+A baseline binary was rebuilt from `409e0cb` in `/tmp/quill/redteam/second/baseline-src` and all original PoCs were rerun against it and the fixed release binary. Complete logs are in `/tmp/quill/redteam/second/after/` (`before-*.log`, `cmp2-*.log`, `build2-01.log`, `rt2-01.log`, `net05-bounded.log`, `validate-full*.log`, `bench-*.log`).
 
 | PoC | Before (baseline binary) | After (fixed binary) |
 |---|---|---|
@@ -129,11 +129,11 @@ A baseline binary was rebuilt from `409e0cb` in `<tmp>/redteam/second/baseline-s
 
 ## 5. Validation results
 
-All commands were run from `<repo>`.
+All commands were run from `/path/to/quill`.
 
 ### Full validator
 
-- `bash scripts/validate.sh` (full, including fuzzing and mutation testing): **PASS — `VALIDATION OK`** on two independent full runs (`<tmp>/redteam/second/after/validate-full.log`, `validate-full2.log`). Steps in those runs:
+- `bash scripts/validate.sh` (full, including fuzzing and mutation testing): **PASS — `VALIDATION OK`** on two independent full runs (`/tmp/quill/redteam/second/after/validate-full.log`, `validate-full2.log`). Steps in those runs:
   - `cargo tests`: **157 passed, 0 failed**
   - `quill tests`: **34 passed, 0 failed, 3 skipped** (`tests/modules/a.quill`, `tests/modules/b.quill`, `tests/try_helper_mod.quill` have no main/test functions)
   - memory suite GCC (ASan+UBSan+LSan): **PASS**
@@ -154,7 +154,7 @@ All commands were run from `<repo>`.
   - fuzzing: frontend fuzz passed; runtime fuzz **100,000 iterations** passed
   - mutation testing: **17/17 injected defects detected** (including LSan leak, string equality/concat, portable overflow branches, M5/M6 Option/Result, H-4/H-3 regressions)
   - benchmarks: **PASS**
-- `bash scripts/validate.sh --fast` after wiring the SSG functional step: every runnable step **PASS** (including build cache 98, import 19, Apps 39 + 343, SSG functional 208, Windows cross-compile/Wine smoke, tooling, phase-2 features, meta-tests 18, benchmarks). Fuzzing and mutation testing are skipped by design, so the script reports `VALIDATION INCOMPLETE: 2 step(s) SKIPPED (not PASS)` and exits 77 (`<tmp>/redteam/second/after/validate-fast-final.log`).
+- `bash scripts/validate.sh --fast` after wiring the SSG functional step: every runnable step **PASS** (including build cache 98, import 19, Apps 39 + 343, SSG functional 208, Windows cross-compile/Wine smoke, tooling, phase-2 features, meta-tests 18, benchmarks). Fuzzing and mutation testing are skipped by design, so the script reports `VALIDATION INCOMPLETE: 2 step(s) SKIPPED (not PASS)` and exits 77 (`/tmp/quill/redteam/second/after/validate-fast-final.log`).
 - During my own validation I also added the full `ssg/scripts/test.sh` as a standard validator step; its standalone run passed **208 passed, 0 failed**.
 
 ### Standalone suites (all three implementations where applicable)
@@ -210,7 +210,7 @@ Cause: optimization flags are unchanged. The build now creates a private temp di
   - `5975585` validation: gate apps, SSG, import and export-collision regressions
   - `e6c8385` build: extend exported symbol probe over runtime headers
   - this commit: `docs: add second remediation report and refresh JSON cycle note` (report + README correction)
-- Protected original `<baseline-repo>` baseline verified after the remediation:
+- Protected original `/path/to/quill-baseline` baseline verified after the remediation:
   - `git rev-parse HEAD` = `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`
   - `git status --porcelain` empty (0 entries)
   - aggregate file hash (excluding `.git` and `target`) = `1852cbdcbc796e281faeef5cd8d44d9a234b010f915f21e9e903f4326b0b150c`

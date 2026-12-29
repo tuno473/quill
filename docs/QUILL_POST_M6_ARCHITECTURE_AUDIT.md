@@ -8,11 +8,11 @@
 **Evidence tags used throughout:**
 
 - **[IR]** — independently reproduced by the parent auditor on HEAD (probe, sanitizer run, or command output observed directly).
-- **[AR]** — reproduced by one or more audit subagents, with command/output evidence in their reports (not re-run by the parent unless also tagged [IR]).
+- **[AR]** — reproduced by one or more audit reviewers, with command/output evidence in their reports (not re-run by the parent unless also tagged [IR]).
 - **[SI]** — verified by direct source inspection; no runtime repro claimed.
-- **[UR]** — agent-reported or inferred without a concrete reproduction or source proof; treated as an uncertainty.
+- **[UR]** — reviewer-reported or inferred without a concrete reproduction or source proof; treated as an uncertainty.
 
-**Audit team and concurrency.** Six native subagent sessions ran in two waves: Agents A (compiler architecture), B (ownership/memory), C (type system/HIR), D (code generation/control flow), E (testing/validation), and F (independent skeptical reviewer). Maximum real concurrency was **4**: Agents B, C, D, and E ran concurrently. Agent A's first launch was rejected because all four run slots were busy; A was relaunched after B and C completed, and Agent F ran concurrently with A. The parent independently ran the full verification matrix and wrote targeted probes under `<tmp>/`. No repository file was modified by any subagent.
+**Audit team.** Six independent review roles covered Agents A (compiler architecture), B (ownership/memory), C (type system/HIR), D (code generation/control flow), E (testing/validation), and F (independent skeptical reviewer). The parent independently ran the full verification matrix and wrote targeted probes under `/tmp/quill/`. No repository file was modified by any reviewer.
 
 ---
 
@@ -531,7 +531,7 @@ See summary table (L-1..L-10) and §6–§10 for evidence. None blocks M7 indivi
 
 - **I-1 — Strengths:** arena HIR with self-ID checks; iterative everything; unifier with rollback; independent verifier running on both build and check; deterministic mono with injectivity tests; exhaustive Option/Result method coverage in `method_is_read_only`; NULL-safe RC runtime retain/release; real sanitizer/arithmetic/overflow/fuzz/mutation scripts; strong M6 runtime tests for `?` propagation and ownership. The architecture is worth keeping and extending; the High findings are localized to codegen lowering and one verifier invariant gap, not a reason to abandon the design.
 - **I-2 — M7 runtime readiness:** `runtime/quill_rt.{h,c}` already exposes `bool *ok` / NULL-returning APIs (`q_str_to_int`, `q_str_to_float`, `q_read_file`, `q_getenv`, `q_map_get_raw`, `q_arr_pop_raw`, `q_arr_get_raw`, per Agent A/F inspection), so M7 can be additive once the High findings and metadata duplication are addressed.
-- **I-3 — Audit integrity:** no production source, runtime, tests, or scripts were modified. Scratch probes live under `<tmp>/` (and agents' `/tmp` dirs); the tracked tree only gains docs in a single commit.
+- **I-3 — Audit integrity:** no production source, runtime, tests, or scripts were modified. Scratch probes live under `/tmp/quill/` (and agents' `/tmp` dirs); the tracked tree only gains docs in a single commit.
 
 ---
 
@@ -637,7 +637,7 @@ Ordered so each step removes a confirmed defect or a demonstrated M7 hazard. No 
 - Agents B, C, D, E: launched concurrently → **4 simultaneous running sessions (maximum real concurrency)**.
 - Agent A: first launch rejected (`All runs are busy`); relaunched after B and C completed; completed successfully.
 - Agent F: launched in the second wave while A was still running; completed successfully.
-- Parent: ran the independent verification matrix in a background shell job, wrote targeted probes in `<tmp>/` (early-exit ensures, place UAF, map-key UAF, SingleEpilogue leak, eval-order GCC/Clang, `?`-arg skip, ArrayRepeat, mutability, statement match E145, test-harness file-count), inspected the cited source locations, and kept the repository clean throughout.
+- Parent: ran the independent verification matrix in a background shell job, wrote targeted probes in `/tmp/quill/` (early-exit ensures, place UAF, map-key UAF, SingleEpilogue leak, eval-order GCC/Clang, `?`-arg skip, ArrayRepeat, mutability, statement match E145, test-harness file-count), inspected the cited source locations, and kept the repository clean throughout.
 
 ---
 

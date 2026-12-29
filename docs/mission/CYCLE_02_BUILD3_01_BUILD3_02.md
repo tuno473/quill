@@ -1,7 +1,7 @@
 # Cycle 2 — BUILD3-01 (.quill/tests trust) and BUILD3-02 (TMPDIR parent swap)
 
 **Base commit:** `69dbc0c` (after Cycle 1). **Branch:** `exp/concurrency-runtime`.
-**Protected original `<baseline-repo>`:** unchanged (re-verified before commit of this cycle).
+**Protected original `/path/to/quill-baseline`:** unchanged (re-verified before commit of this cycle).
 
 ## BUILD3-01 — `quill test` deletes/writes through `.quill/tests` symlink
 

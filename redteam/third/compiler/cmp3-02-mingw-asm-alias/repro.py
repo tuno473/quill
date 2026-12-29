@@ -19,8 +19,8 @@ import subprocess
 import sys
 import tempfile
 
-Q = sys.argv[1] if len(sys.argv) > 1 else "./target/release/quill"
-BASE = os.path.join(tempfile.gettempdir(), "quill-redteam-third-compiler")
+Q = sys.argv[1] if len(sys.argv) > 1 else os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../..", "target/release/quill"))
+BASE = "/tmp/quill/redteam/third/compiler"
 os.makedirs(BASE, exist_ok=True)
 TARGET = "x86_64-windows-gnu"
 

@@ -1,7 +1,7 @@
 # Cycle 1 — CMP3-01 re-verification and SSG-04 repair
 
 **Tested commit at cycle start:** `4aa8d7639a75994b38adf30fee13199dfb199325` (branch `exp/concurrency-runtime`).
-**Protected original `<baseline-repo>`:** unchanged (HEAD `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`, aggregate hash `1852cbdcbc796e281faeef5cd8d44d9a234b010f915f21e9e903f4326b0b150c`).
+**Protected original `/path/to/quill-baseline`:** unchanged (HEAD `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`, aggregate hash `1852cbdcbc796e281faeef5cd8d44d9a234b010f915f21e9e903f4326b0b150c`).
 
 ## CMP3-01 verification
 

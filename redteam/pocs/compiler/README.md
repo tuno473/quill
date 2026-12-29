@@ -4,7 +4,7 @@ All PoCs target the Quill compiler built from HEAD `91db288` (branch
 `exp/concurrency-runtime`). Use the release binary:
 
 ```
-<repo>/target/release/quill
+/path/to/quill/target/release/quill
 ```
 
 | ID | PoC | Command |
@@ -17,6 +17,6 @@ All PoCs target the Quill compiler built from HEAD `91db288` (branch
 | CMP-04 | `cmp04-debug-line-injection/repro.py` | `python3 repro.py` |
 
 The Python repro scripts create their files (including filenames containing
-newlines) in a fresh directory under `<tmp>`, invoke the compiler
+newlines) in a fresh directory under `/tmp/quill`, invoke the compiler
 with a timeout, assert the injected directive appears in the compiler output,
 and clean up. They never write to the repository.

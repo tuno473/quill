@@ -1,12 +1,12 @@
 # Red-team findings: Quill compiler front end and C code generation
 
-- **Target**: `<repo>`, branch `exp/concurrency-runtime`, HEAD `91db288`
+- **Target**: `/path/to/quill`, branch `exp/concurrency-runtime`, HEAD `91db288`
 - **Binary**: `target/release/quill` built from HEAD (new HIR backend by default)
 - **Date**: 2026-12-27
 - **Method**: source review of lexer/parser/transform/HIR/analysis/codegen plus direct dynamic testing
-- **PoCs**: `<repo>/redteam/pocs/compiler/`
-- **Scratch**: `<tmp>/redteam_compiler`
-- **Constraints observed**: no file in `<baseline-repo>` or in the protected source/test/doc tree was modified. All compiler runs used timeouts. Conclusions below come from direct code reading and reproduction; no other agent's findings were used.
+- **PoCs**: `/path/to/quill/redteam/pocs/compiler/`
+- **Scratch**: `/tmp/quill/redteam_compiler`
+- **Constraints observed**: no file in `/path/to/quill-baseline` or in the protected source/test/doc tree was modified. All compiler runs used timeouts. Conclusions below come from direct code reading and reproduction; no other agent's findings were used.
 
 ## Summary
 
@@ -37,8 +37,8 @@ Severity reflects exploitation preconditions: CMP-01/CMP-04 require a build that
 - **Minimal reproduction**
   1. Hyphen (plain invalid C identifier, normal filename):
      ```
-     cd <repo>/redteam/pocs/compiler/cmp01-module-name-injection/hyphen
-     <repo>/target/release/quill build main.quill --emit-c
+     cd /path/to/quill/redteam/pocs/compiler/cmp01-module-name-injection/hyphen
+     /path/to/quill/target/release/quill build main.quill --emit-c
      ```
      Files: `main.quill` imports `"he-lper"` as `h`; `he-lper.quill` defines `twice`.
      Generated `.quill/main.c:148`:
@@ -46,7 +46,7 @@ Severity reflects exploitation preconditions: CMP-01/CMP-04 require a build that
      C compiler error: `expected '=', ',', ';', 'asm' or '__attribute__' before '-' token`; the compiler reports `C backend failed (this is a compiler bug)`.
   2. Preprocessor injection via a filename containing newlines:
      ```
-     python3 <repo>/redteam/pocs/compiler/cmp01-module-name-injection/newline/repro.py
+     python3 /path/to/quill/redteam/pocs/compiler/cmp01-module-name-injection/newline/repro.py
      ```
      The script creates `m\n#error PWNED_BY_MODULE_NAME\n.quill` and `main.quill` importing it as `h` in a temp directory, then runs `quill build main.quill --emit-c`.
 - **Expected vs actual**
@@ -79,8 +79,8 @@ Severity reflects exploitation preconditions: CMP-01/CMP-04 require a build that
 - **Preconditions**: A macro whose body declares a binding with the same name as a caller identifier passed as an argument (or referenced by an argument expansion). This is a normal macro definition pattern.
 - **Minimal reproduction**
   ```
-  cd <tmp>/redteam_compiler  # or copy the PoC to scratch
-  <repo>/target/release/quill run <repo>/redteam/pocs/compiler/cmp02-macro-hygiene/capture.quill
+  cd /tmp/quill/redteam_compiler  # or copy the PoC to scratch
+  /path/to/quill/target/release/quill run /path/to/quill/redteam/pocs/compiler/cmp02-macro-hygiene/capture.quill
   ```
   Source:
   ```quill
@@ -114,9 +114,9 @@ Severity reflects exploitation preconditions: CMP-01/CMP-04 require a build that
 - **Preconditions**: Any program declaring an exported `extern fn` whose name is a C keyword (e.g. `int`) or matches a runtime helper (e.g. `q_add_i`). No special flags required; this fails whenever the generated C is compiled.
 - **Minimal reproduction**
   ```
-  cd <repo>/redteam/pocs/compiler/cmp03-export-symbol-names
-  <repo>/target/release/quill build export_keyword.quill --emit-c
-  <repo>/target/release/quill build export_prologue_collision.quill --emit-c
+  cd /path/to/quill/redteam/pocs/compiler/cmp03-export-symbol-names
+  /path/to/quill/target/release/quill build export_keyword.quill --emit-c
+  /path/to/quill/target/release/quill build export_prologue_collision.quill --emit-c
   ```
   - `export_keyword.quill`: `extern fn int() -> int { return 1; }`
   - `export_prologue_collision.quill`: `extern fn q_add_i(a: int, b: int) -> int { return 0; }`
@@ -152,7 +152,7 @@ Severity reflects exploitation preconditions: CMP-01/CMP-04 require a build that
 - **Preconditions**: The build is invoked with `--debug` and the entry source filename contains a newline (or CR). The entry filename is attacker-controlled in the same supply-chain scenario as CMP-01.
 - **Minimal reproduction**
   ```
-  python3 <repo>/redteam/pocs/compiler/cmp04-debug-line-injection/repro.py
+  python3 /path/to/quill/redteam/pocs/compiler/cmp04-debug-line-injection/repro.py
   ```
   The script creates `d\n#error DBG_INJECT\n.quill` containing a normal `fn main() { println("hi"); }` and runs `quill build <that file> --debug --emit-c`.
 - **Expected vs actual**
@@ -179,7 +179,7 @@ Severity reflects exploitation preconditions: CMP-01/CMP-04 require a build that
 - **Transform/macro expansion**: reviewed `src/transform.rs` macro expander (budget/depth limits, E260-E262), monomorphization/generic mangling, closure conversion helpers, and generated-name collision handling (`__thread_fn_N`, closure enums). Reproduced macro capture (CMP-02). Macro depth/budget errors were checked for graceful diagnostics.
 - **HIR construction/checking**: reviewed `src/hir/collect.rs`, `check.rs`, `mono.rs`, `exhaust.rs`, `verify.rs`; tested empty enums (E030), duplicate struct fields (E025), duplicate enum variants (E026), duplicate/missing struct-literal fields (E127/E128), missing struct fields, and exported `extern fn main` rejection (E031). All rejected with diagnostics as expected.
 - **Borrow/escape analysis (`src/hir/analysis.rs`)**: reviewed `compute_param_borrows`, `compute_move_plan`, `then_body_allows_fusion`. Built targeted PoCs where an owned parameter reaches an escape-relevant operation not traversed directly by `compute_param_borrows` — match on `Option[str]` moving out the payload, field extraction from a borrowed struct, indexing a borrowed array, assignment of a borrowed string into a local, `?` on a borrowed `Result[str,str]`, and `for x in borrowed_array`. All ran clean under ASan/UBSan because codegen retains/materializes owned values on use and `can_move_local` excludes borrowed locals (generated C showed `q_str_retain`/`q_ret_Q_GOs` copies). No UAF/double-free found on these paths.
-- **Test suite under sanitizers**: copied `tests/` to `<tmp>/redteam_compiler/corpus/tests` and ran `quill test tests/ --cc <ASan+UBSan gcc wrapper>` with `ASAN_OPTIONS=detect_leaks=0`: 34 passed, 0 failed, 3 skipped; no sanitizer reports in existing memory/regression tests.
+- **Test suite under sanitizers**: copied `tests/` to `/tmp/quill/redteam_compiler/corpus/tests` and ran `quill test tests/ --cc <ASan+UBSan gcc wrapper>` with `ASAN_OPTIONS=detect_leaks=0`: 34 passed, 0 failed, 3 skipped; no sanitizer reports in existing memory/regression tests.
 - **Codegen**: inspected `src/codegen/hir_gen.rs` signature/body emission, temp/move handling, traceback line directives, generated prologue, C identifier construction, and runtime helper inclusion. Found CMP-01, CMP-03, CMP-04.
 
 ## Gaps and limitations

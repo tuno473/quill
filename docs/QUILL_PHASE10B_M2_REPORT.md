@@ -135,8 +135,7 @@ Deep-nesting interning and formatting scale linearly ($O(N)$) with zero stack gr
 
 ## 10. Independent Review
 
-- **Gemini Helium (High)** (HIR invariants, ownership, Pass 1/2 contracts) and **Gemini Carbon (High)** (architecture challenge) independently reviewed `src/hir/`, `src/main.rs`, and `src/codegen/mod.rs` read-only.
-- **Claude Sonnet 5.5** was unavailable in this session (not claimed).
+- Two independent reviewers (HIR invariants, ownership, Pass 1/2 contracts, and architecture challenge) reviewed `src/hir/`, `src/main.rs`, and `src/codegen/mod.rs` read-only.
 - Concrete findings fixed before final verification:
   1. Canonicalized empty-arg `GenericStruct`/`GenericEnum` directly inside `TyInterner::intern`.
   2. Added parallel transitive 1-byte `flags` (`HAS_INFER | HAS_ERROR | HAS_PARAM`) and DAG-order/flag verification in `TyInterner`.

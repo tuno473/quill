@@ -1,4 +1,4 @@
-# Third build/filesystem trust audit (quill-hardened)
+# Third build/filesystem trust audit (quill)
 
 HEAD `8a9cb9e6817a906f7b4af9267d68fe7a0caf6a88`, binary `target/release/quill`.
 

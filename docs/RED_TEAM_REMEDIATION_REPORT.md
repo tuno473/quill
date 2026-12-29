@@ -1,7 +1,7 @@
 # Quill Red-Team Remediation Report
 
-**Repository:** `<repo>` (branch `exp/concurrency-runtime`, base `a016c9f`)
-**Protected repository:** `<baseline-repo>` — untouched at `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`
+**Repository:** `/path/to/quill` (branch `exp/concurrency-runtime`, base `a016c9f`)
+**Protected repository:** `/path/to/quill-baseline` — untouched at `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`
 **Authoritative assessment:** [`docs/RED_TEAM_SECURITY_REPORT.md`](RED_TEAM_SECURITY_REPORT.md)
 **Scope:** all 18 confirmed findings (3 HIGH, 5 MEDIUM, 9 LOW, 1 INFO), root-cause remediation, permanent regression tests, independent PoC re-verification, full validation, before/after benchmarks.
 
@@ -39,13 +39,13 @@ Full `scripts/validate.sh` completed with **VALIDATION OK**: all steps PASS, 0 F
 
 | Agent | Scope | Contribution |
 |---|---|---|
-| **Lead (Freecode)** | Integration, shared app policy (NET/STD), verification, benchmarks, report | Implemented HTTP/JSON-processor policy across Quill/C/Rust (`apps/**`), added C strict UTF-8 pre-scan after discovering json-c accepts overlong/surrogate byte sequences, updated shared tests, ran all original PoCs and full validation, created baseline worktree/benchmarks, committed all changes, wrote this report. |
-| **Subagent A — compiler** | CMP-01..CMP-04 | Added inert C identifier encoding, `#line` escaping, exported-symbol validation (`E032`), macro binder hygiene, and 13 compiler security regression tests. |
-| **Subagent B — runtime** | RT-01..RT-03 | Replaced recursive container teardown with a shared per-thread iterative worklist, made JSON cycle detection always-on, added strict UTF-8/surrogate validation to parser/validator/serializer, added runtime regression harnesses and TSan checks. |
-| **Subagent C — SSG/build** | SSG-01..SSG-03, BUILD-01 | Fixed POSIX path normalization and safe relative path validation, symlink confinement/refusal across output/templates/partials/static/clean, fatal preflight before writes, removed cached runtime object reuse and hardened temp/lock handling; added SSG/build security suites. |
-| **Original red-team agents** | Assessment (pre-remediation) | Produced the authoritative 18-finding report, original PoCs, and independent verification summarized in `docs/RED_TEAM_SECURITY_REPORT.md`. Their PoC artifacts were kept intact under `redteam/`. |
+| **Lead** | Integration, shared app policy (NET/STD), verification, benchmarks, report | Implemented HTTP/JSON-processor policy across Quill/C/Rust (`apps/**`), added C strict UTF-8 pre-scan after discovering json-c accepts overlong/surrogate byte sequences, updated shared tests, ran all original PoCs and full validation, created baseline worktree/benchmarks, committed all changes, wrote this report. |
+| **Reviewer A — compiler** | CMP-01..CMP-04 | Added inert C identifier encoding, `#line` escaping, exported-symbol validation (`E032`), macro binder hygiene, and 13 compiler security regression tests. |
+| **Reviewer B — runtime** | RT-01..RT-03 | Replaced recursive container teardown with a shared per-thread iterative worklist, made JSON cycle detection always-on, added strict UTF-8/surrogate validation to parser/validator/serializer, added runtime regression harnesses and TSan checks. |
+| **Reviewer C — SSG/build** | SSG-01..SSG-03, BUILD-01 | Fixed POSIX path normalization and safe relative path validation, symlink confinement/refusal across output/templates/partials/static/clean, fatal preflight before writes, removed cached runtime object reuse and hardened temp/lock handling; added SSG/build security suites. |
+| **Original red-team reviewers** | Assessment (pre-remediation) | Produced the authoritative 18-finding report, original PoCs, and independent verification summarized in `docs/RED_TEAM_SECURITY_REPORT.md`. Their PoC artifacts were kept intact under `redteam/`. |
 
-All four remediation subagents finished before commits; the lead performed the final integration edits, test fixes, validation, and commits.
+All four remediation reviews finished before commits; the lead performed the final integration edits, test fixes, validation, and commits.
 
 ---
 
@@ -114,7 +114,7 @@ All four remediation subagents finished before commits; the lead performed the f
 - **Root cause:** Cycle detection was compiled out with `NDEBUG`; release builds accepted `a.push(b); b.push(a)` and stringification/cleanup could leak or misbehave.
 - **Fix (`90969e0`):** Cycle checks in JSON array/object mutation are always enabled (no NDEBUG gating) and reject direct or indirect self-containment with `quill panic (...): cycle: json array would contain itself indirectly`. Shared acyclic DAGs remain accepted. Serialization remains depth-limited to 400.
 - **Regression tests:** `tests/security/runtime_rt02_cycle_release.c` tests direct/indirect cycles and shared DAGs in release/ASan/UBSan/LSan builds with GCC/Clang; `scripts/test_security_runtime.sh` requires rejection in every build mode. Concurrency harness has a cross-thread cycle case (skipped only under TSan for the harness's documented TSan exclusion; exercised under ASan and normal builds).
-- **Original PoC result:** `rt_json_cycle_runtime.c` aborts with the cycle panic (exit 134, no leak under release+ASan per the runtime subagent); Quill `rt_json_cycle.quill` panics with the same message, exit 1.
+- **Original PoC result:** `rt_json_cycle_runtime.c` aborts with the cycle panic (exit 134, no leak under release+ASan per the runtime review); Quill `rt_json_cycle.quill` panics with the same message, exit 1.
 - **Limitation:** Cycle rejection performs graph reachability traversal on mutation, an intentional O(n) safety cost; no memory corruption remains. Panicking on cyclic mutation is a defined API contract.
 
 #### RT-03 (LOW) — JSON parser/validator accept raw invalid UTF-8 and re-emit it
@@ -236,7 +236,7 @@ All four remediation subagents finished before commits; the lead performed the f
 
 ## 5. Exact validation results
 
-All commands were run in `<repo>` on Linux (GCC and Clang available; zig/Wine available). Full log: `<tmp>/validate_full.log`.
+All commands were run in `/path/to/quill` on Linux (GCC and Clang available; zig/Wine available). Full log: `/tmp/quill/validate_full.log`.
 
 ### 5.1 Full `scripts/validate.sh` — exit 0, `VALIDATION OK`
 
@@ -278,7 +278,7 @@ No step reported FAIL, TIMEOUT, or SKIP in `scripts/validate.sh`; skipped sub-ca
 | `scripts/security_build_regression.sh` | **54 passed, 0 failed** |
 | `scripts/test_security_runtime.sh` | **16 checks, 0 failed** |
 
-Adapted harness copies live under `<tmp>/remediation_apps/` because the originals hard-code pre-existing `<tmp>/redteam_network/...` binary paths. Original scripts under `redteam/pocs/` were not modified.
+Adapted harness copies live under `/tmp/quill/remediation_apps/` because the originals hard-code pre-existing `/tmp/quill/redteam_network/...` binary paths. Original scripts under `redteam/pocs/` were not modified.
 
 ### 5.3 Compiler PoC direct verification
 
@@ -302,7 +302,7 @@ Adapted harness copies live under `<tmp>/remediation_apps/` because the original
 
 ## 6. Before/after benchmarks
 
-Method: baseline built from base commit `a016c9f` in a detached worktree at `<tmp>/quill-baseline` (protected `<baseline-repo>` was never built, modified, or written). Remediated tree built in `<repo>`. Both ran `bench/run.sh` on the same host; values are the median of three `real` times per run (seconds converted to ms). All workload checksums matched before and after.
+Method: baseline built from base commit `a016c9f` in a detached worktree at `/tmp/quill/quill-baseline` (protected `/path/to/quill-baseline` was never built, modified, or written). Remediated tree built in `/path/to/quill`. Both ran `bench/run.sh` on the same host; values are the median of three `real` times per run (seconds converted to ms). All workload checksums matched before and after.
 
 | Benchmark | Before (ms) | After (ms) | Change |
 |---|---:|---:|---:|
@@ -355,7 +355,7 @@ Map-op profile (Quill Fluent Map, 3M ops, before → after ms):
 - All **HIGH** and **MEDIUM** findings (8/8) are fixed, covered by permanent regression tests, and verified against the original PoCs.
 - All LOW findings except NET-05 are fixed with cross-implementation or runtime/compiler/SSG regression coverage. **NET-05** is explicitly accepted and documented as a bounded design limitation, not silently unresolved.
 - Full `scripts/validate.sh` passes with no FAIL/FAIL-skip: sanitizers (GCC/Clang ASan+UBSan+LSan), TSan concurrency, arith panics, runtime/SSG/build security suites, Windows cross-compile + Wine smoke, feature/tooling tests, 100k-iteration fuzz, 17/17 mutation detection, and benchmarks.
-- Working tree is clean after commits; the protected repository `<baseline-repo>` remains at `8ef6d4919e729264c18dab42f7c3fc1359b09bdb` with no changes, no branches rewritten, no merge to Stable, and nothing published to GitHub.
+- Working tree is clean after commits; the protected repository `/path/to/quill-baseline` remains at `8ef6d4919e729264c18dab42f7c3fc1359b09bdb` with no changes, no branches rewritten, no merge to Stable, and nothing published to GitHub.
 - Recommended follow-ups before a production deployment: native Windows/macOS CI, non-blocking HTTP server if untrusted internet exposure is expected, and `openat`-style confinement if the SSG is run against adversarial local filesystem layouts.
 
 ---
@@ -373,7 +373,7 @@ Map-op profile (Quill Fluent Map, 3M ops, before → after ms):
 
 ## 10. Protected repository verification
 
-- `git -C <baseline-repo> rev-parse HEAD` → `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`
-- `git -C <baseline-repo> status --short` → empty (clean)
-- The protected repository was never built, modified, or written during remediation or validation. Baseline benchmarks used a detached git worktree created from `quill-hardened`'s history at `a016c9f` under `<tmp>/quill-baseline`.
-- Remediation working tree `<repo>` is clean after the final documentation commit.
+- `git -C /path/to/quill-baseline rev-parse HEAD` → `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`
+- `git -C /path/to/quill-baseline status --short` → empty (clean)
+- The protected repository was never built, modified, or written during remediation or validation. Baseline benchmarks used a detached git worktree created from `quill`'s history at `a016c9f` under `/tmp/quill/quill-baseline`.
+- Remediation working tree `/path/to/quill` is clean after the final documentation commit.

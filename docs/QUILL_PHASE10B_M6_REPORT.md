@@ -15,16 +15,16 @@ Implement the postfix `?` operator for `Option[T]` and `Result[T, E]` with struc
 
 ---
 
-## 2. Native Subagent Workflow
+## 2. Independent Review Workflow
 
-| Agent | Scope | Session | Result |
-| --- | --- | --- | --- |
-| A | Control-flow / HIR design | `<session>` | Completed (first wave, concurrent with B/C) |
-| B | Ownership / memory safety | `<session>` | Completed (first wave, concurrent with A/C) |
-| C | Type system / diagnostics | `<session>` | Completed (first wave, concurrent with A/B) |
-| D | Adversarial reviewer | `<session>` | Completed (second wave, after A/B/C) |
+| Agent | Scope | Result |
+| --- | --- | --- |
+| A | Control-flow / HIR design | Completed (first wave, concurrent with B/C) |
+| B | Ownership / memory safety | Completed (first wave, concurrent with A/C) |
+| C | Type system / diagnostics | Completed (first wave, concurrent with A/B) |
+| D | Adversarial reviewer | Completed (second wave, after A/B/C) |
 
-A/B/C were launched together and ran concurrently; D reviewed the combined architecture after the first wave. Two independent read-only final reviewers then inspected the actual uncommitted diff (see §7).
+A/B/C reviewed their areas in parallel; D reviewed the combined architecture after the first wave. Two independent read-only final reviewers then inspected the actual uncommitted diff (see §7).
 
 ---
 

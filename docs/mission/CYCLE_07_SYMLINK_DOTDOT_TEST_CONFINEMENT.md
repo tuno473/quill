@@ -1,7 +1,7 @@
 # Cycle 7 — Kernel-order symlink confinement, test source guard, independent re-attack
 
 **Base commit:** `71faff8` (after Cycle 6). **Fix commit:** `182c480`. **Branch:** `exp/concurrency-runtime`.
-**Protected original `<baseline-repo>`:** unchanged (HEAD `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`, aggregate hash `1852cbdcbc796e281faeef5cd8d44d9a234b010f915f21e9e903f4326b0b150c`).
+**Protected original `/path/to/quill-baseline`:** unchanged (HEAD `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`, aggregate hash `1852cbdcbc796e281faeef5cd8d44d9a234b010f915f21e9e903f4326b0b150c`).
 
 ## Finding — BUILD3-05: symlink-before-`..` bypass, ancestor-depth cap, missing no-project anchor, symlinked test sources (High)
 
@@ -131,7 +131,7 @@ current): startup 0.47→0.49 ms, check 0.65→0.66 ms, fmt 0.52→0.53 ms,
 build-release 346→334 ms, test 1143→1132 ms, SSG compile 5051→4716 ms — no
 measurable confinement overhead.
 
-`bench/suite/run.py --rounds 5 --output <tmp>/bench_cycle7.json`
+`bench/suite/run.py --rounds 5 --output /tmp/quill/bench_cycle7.json`
 (commit `2594b79`, i5-11400H, 12 threads, 16 GiB):
 
 | workload | baseline.json (2026-12-21) | current |

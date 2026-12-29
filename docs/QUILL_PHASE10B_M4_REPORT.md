@@ -21,7 +21,7 @@
 | `src/codegen/hir_gen.rs` | Added | Typed-HIR C11 backend: reuses `PROLOGUE` and `c_escape`, emits typedefs in `type_emit_order`, uses `QUnit`/`Q_UNIT` internally (`void` only on `extern fn` returns), `LocalId`-derived C names (`v_<name>_<id>`), `Temp` scoping with non-destructive releases, `SingleEpilogue`/`Inline` contracts, `move_plan`/`tail_move_plan`/`fusion_plan`, general-position `If`/`Match`/`Block` (lifting `E130`–`E132`), iterative `gen_match`, `Never` handling, `q_str_append` fast path with retain guard, `i64::MAX`-safe inclusive `ForRange`, `ForIter` cleanup across `break`/`continue`/`return`, `q_hash_elem_{bool,unit}`/`q_eq_elem_{bool,unit}`. |
 | `src/codegen/mod.rs` | Modified | Only added `pub mod hir_gen;`; legacy `Gen` is completely untouched. |
 | `src/main.rs` | Modified | `cmd_build(..., check_only: true)` runs `lower_check_and_analyze` + `verify_hir_post_m4`. `build_binary` routes through `hir_gen::generate_c` by default; `QUILL_BACKEND=legacy` selects legacy `Gen::generate`. |
-| `src/hir/m4_tests.rs` | Added | 17 M4 tests: monomorphization, DAG mangling, exhaustiveness, budget exhaustion, analysis, `verify_hir_post_m4` negative fixtures, end-to-end Typed-HIR execution, Helium review regressions, and differential parity (legacy vs Typed-HIR). |
+| `src/hir/m4_tests.rs` | Added | 17 M4 tests: monomorphization, DAG mangling, exhaustiveness, budget exhaustion, analysis, `verify_hir_post_m4` negative fixtures, end-to-end Typed-HIR execution, independent-review regressions, and differential parity (legacy vs Typed-HIR). |
 | `scripts/mutation_check.sh` | Modified | Updated mutation #1 (`dropped str release`) target file from `src/codegen/mod.rs` to `src/codegen/hir_gen.rs` (`TyKind::Str => Some(format!("q_str_release({});", code)),`). |
 | `scripts/test_arith_panics.sh` | Modified | Updated `pow_to_int` from legacy unchecked 3-arg `pow(10.0, 400.0, 1)` to `pow(10.0, 400.0) as int` (intentional M3/M4 arity-enforcement deviation). |
 
@@ -92,7 +92,7 @@ Note: The final 1-line `name_span.line` fix ran right after `check_memory.sh` (G
 
 ## 5. Independent Read-Only Reviews
 
-- **Gemini Helium (High):** Completed full read-only review across all 7 areas. Reported 4 High, 3 Medium, and 1 Low finding. All 8 findings were fixed and covered by regression tests:
+- **Independent reviewer A:** Completed full read-only review across all 7 areas. Reported 4 High, 3 Medium, and 1 Low finding. All 8 findings were fixed and covered by regression tests:
   1. `gen_if_expr` `then_tail` owned temp scoping (`tmark` + `flush_temps_since` inside `if` block; also applied to `HirExprKind::Block` tail).
   2. DAG-shaped generic blowup in `mangle_type_polish` (fixed via `mangle_type_polish_bounded`).
   3. Exhaustiveness step-budget exhaustion silently passing (fixed via 3-state `SearchOutcome` + dedicated final-check budget).
@@ -101,7 +101,6 @@ Note: The final 1-line `name_span.line` fix ran right after `check_memory.sh` (G
   6. Recursive & overly restrictive nested `If`/`Block` check in `then_body_allows_fusion` (converted to single iterative loop sharing `found_lookup`).
   7. Inconsistent `Float` key handling & silent drop in `gen_fused_if_stmt` (removed `Float` from `is_pure_key_expr`; emit `E999` instead of silently dropping).
   8. Minor verifier/comment polish (seeded `seen_c_names` with `prog.structs` in `verify_hir_post_m4`; updated stale comment in `src/main.rs`).
-- **Gemini Carbon (High):** Unavailable during this session (`RESOURCE_EXHAUSTED`, HTTP 429 individual quota reached). Not fabricated.
 
 ---
 

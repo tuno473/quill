@@ -1,6 +1,6 @@
 # Consolidación de fiabilidad, stdlib y memoria de Quill
 
-Fecha: 2026-12-26. Árbol: `<repo>` (el original `<baseline-repo>` no se tocó).
+Fecha: 2026-12-26. Árbol: `/path/to/quill` (el original `/path/to/quill-baseline` no se tocó).
 
 Este informe cierra la misión de consolidación sobre `docs/QUILL_FIABILIDAD_STDLIB_REPORT.md`:
 resolver las tres limitaciones pendientes (resultado recuperable en `net`, captura de entorno en
@@ -74,7 +74,7 @@ fuera del ruido de las repeticiones.
 - `./scripts/validate.sh`: RC 0, `VALIDATION OK`, sin pasos omitidos (cargo tests 133/133,
   quill tests, ASan+UBSan+LSan GCC y Clang, arith panics, overflow, tooling, feature tests,
   meta-tests 18/18, fuzzing, mutation testing y benchmarks); log
-  `<tmp>/validate_full.log`.
+  `/tmp/quill/validate_full.log`.
 
 ## 5. Limitaciones restantes
 

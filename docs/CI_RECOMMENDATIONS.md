@@ -52,7 +52,7 @@ Verified from a fresh `git archive HEAD` export (no `.git`, no `target/`, no `.q
 - `quill new my_app` + `quill run` (default, `--release`, `--cc clang --release`),
   `quill test` (`1 passed, 0 failed`, 2 tests), and `quill build` all worked in
   `/tmp`.
-- `cargo install --path . --root <tmp>/rc_release/install` succeeded; the
+- `cargo install --path . --root /tmp/quill/rc_release/install` succeeded; the
   installed binary reported `quill 0.1.0` and compiled/ran a test program.
 - Reproducibility (same toolchain and flags): `cargo build --release` binary
   sha256 `41b5183794253e4d28a89202adbfcc11e29ffb7fbf103b408fea4ff5d479b77a`
@@ -218,9 +218,8 @@ not.
   (0.14.1) was verified for the Windows cross script, but not used for a full
   `validate.sh` run; Wine-free compile-only path was verified with 0.14.1.
   Hosted GitHub Actions is not required and was not executed.
-- `gh auth status` is authenticated (`tuno473`, scopes include `workflow`), but
-  there is no git remote and no `GH_TOKEN`/`GITHUB_*` environment variables;
-  pushing/dispatching is an owner action and out of scope for this mission.
+- Hosted CI was not executed in that validation; pushing/dispatching is an
+  owner action and no credentials are stored in the repository.
 - Runner drift to note: `ubuntu-latest` currently maps to Ubuntu 26.04 (gcc
   15.2, python 3.14.4, Rust 1.100.1, clang 20/21/22), whereas local verification
   used gcc 16.2.1, clang 23.1.5, Rust 1.99.1, python 3.14.10; sanitizer/TSan
@@ -232,13 +231,13 @@ not.
 Owner/CI only; nothing below was executed by this mission:
 
 ```bash
-cd <repo>
+cd /path/to/quill
 # Once a remote exists (e.g. origin https://github.com/<owner>/<repo>.git):
 git push origin exp/concurrency-runtime
 gh workflow run ci.yml --ref exp/concurrency-runtime
 gh run list --workflow ci.yml --limit 3
 gh run watch <run-id>
-gh run download <run-id> -n validate-fast-gcc -D <tmp>/ci_research/artifacts
+gh run download <run-id> -n validate-fast-gcc -D /tmp/quill/ci_research/artifacts
 ```
 
 Local read-only pre-check (no GitHub write access needed):
@@ -252,6 +251,6 @@ bash scripts/validate.sh --fast; echo "rc=$?"
 With the CI-matching Zig 0.14.1 downloaded, the local check is:
 
 ```bash
-PATH=<tmp>/ci_research/zig0141/zig-x86_64-linux-0.14.1:$PATH \
+PATH=/tmp/quill/ci_research/zig0141/zig-x86_64-linux-0.14.1:$PATH \
   bash scripts/validate.sh --fast
 ```

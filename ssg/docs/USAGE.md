@@ -10,7 +10,7 @@ garantías de seguridad de rutas. Para el diseño interno ver
 
 ## 1. Compilar y ejecutar
 
-Desde `<repo>`:
+Desde `/path/to/quill`:
 
 ```sh
 ./target/release/quill build ssg/src/main.quill

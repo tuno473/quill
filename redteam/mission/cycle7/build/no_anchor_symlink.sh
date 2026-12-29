@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 # Cycle 7 PoC (BUILD3-05): with no quill.toml, confinement only checked the
 # immediate parent, so `alias/sub/main.quill` (alias -> real) wrote outside cwd.
 set -u
-QUILL_BIN="${QUILL_BIN:-./target/release/quill}"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/quill-qnoanchor7.XXXXXX")"
+QUILL_BIN="${QUILL_BIN:-$ROOT/target/release/quill}"
+WORK="$(mktemp -d /tmp/quill-qnoanchor7.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 
 mkdir -p "$WORK/real/sub" "$WORK/cwd"

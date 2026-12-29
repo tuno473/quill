@@ -1,9 +1,8 @@
 # Benchmarks de quill-ssg
 
 Resultados y metodología de los benchmarks reproducibles del SSG. Los datos
-crudos (una fila por ejecución, con resumen completo del build) se regeneran
-localmente con `./ssg/scripts/bench.sh`; el TSV crudo (que incluye metadatos
-del host) no se incluye en esta copia pública.
+crudos (una fila por ejecución, con resumen completo del build) están en
+[`bench-results.tsv`](bench-results.tsv).
 
 > **Resumen (2026-12-26T19:49:16Z):** el build completo escala de forma lineal
 > con el número de documentos en un hilo (~0,49 ms/documento). La
@@ -94,9 +93,8 @@ Con N documentos, el build completo produce `N+1` páginas y 5 índices
 
 Tiempo de pared (ms) y pico de RSS (MB, `maxrss_kb/1024`) por tamaño y workers:
 
-Datos de una ejecución local con `./ssg/scripts/bench.sh` (binario actual,
-runtime con refcounts atómicos y lock de build; raw output excluded from this
-public copy).
+Datos de `ssg/docs/bench-results.tsv` (binario actual, runtime con refcounts
+atómicos y lock de build).
 
 | N docs | jobs | wall (ms) | RSS (MB) |
 | ---: | ---: | ---: | ---: |
@@ -305,7 +303,7 @@ RSS ~1,5× con `jobs>1`; por eso `jobs=1` sigue siendo el predeterminado.
 - **Medida del RSS**: `ru_maxrss` es el pico del proceso hijo; en Linux se
   expresa en KiB. El cálculo en MB es KiB/1024.
 - **Sin red, sin caché de disco del sistema**: los sitios se generan en un
-  directorio temporal local (`<tmp>/ssg-bench.*`) y se borran al
+  directorio temporal local (`/tmp/quill/ssg-bench.*`) y se borran al
   terminar (salvo `BENCH_KEEP=1`).
 - **El medidor no altera el SSG**: es un proceso padre que espera y consulta
   `getrusage`; no inyecta código ni variables en el binario.

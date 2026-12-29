@@ -1,0 +1,9 @@
+=== C server (4 workers, 2s deadline) ===
+n_slow=4 legit_delay=2.30s resp=b'HTTP/1.1 200 OK'
+n_slow=16 legit_delay=9.21s resp=b'HTTP/1.1 200 OK'
+=== Rust server (4 workers, 2s deadline) ===
+n_slow=4 legit_delay=2.07s resp=b'HTTP/1.1 200 OK'
+n_slow=16 legit_delay=8.42s resp=b'HTTP/1.1 200 OK'
+=== Quill server (4 workers, 500ms idle / 2s deadline) ===
+n_slow=4 legit_delay=0.56s resp=b'HTTP/1.1 200 OK'
+n_slow=16 legit_delay=2.21s resp=b'HTTP/1.1 200 OK'

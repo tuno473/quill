@@ -10,7 +10,7 @@ set -u
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 SSG="${SSG_BIN:-$ROOT/ssg/src/.quill/main}"
 MODE="${1:-default}"
-W="$(mktemp -d "${TMPDIR:-/tmp}/quill-ssgtoctou.XXXXXX")"
+W="$(mktemp -d /tmp/quill-ssgtoctou.XXXXXX)"
 trap 'rm -rf "$W"' EXIT
 mkdir -p "$W/site" "$W/outside"
 mk_site() {

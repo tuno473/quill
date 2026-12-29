@@ -273,9 +273,8 @@ documento y una línea de ~20k caracteres, no documentos de cientos de MB.
   (y ejecuciones sueltas de 100–2000), determinismo byte a byte con 1 vs 4
   hilos, builds concurrentes del mismo proyecto serializados por lock con la
   misma salida que un build único, límites de profundidad/longitud, CLI y
-  seguridad de rutas, y benchmarks completos de N=100..2000 (regenerables
-  localmente con `./ssg/scripts/bench.sh`; raw output excluded from this
-  public copy).
+  seguridad de rutas, y benchmarks completos de N=100..2000
+  (`docs/bench-results.tsv`).
 - **No verificado**: sitios reales de terceros, documentos de gran tamaño
   (centenares de MB), concurrencia con fallos de disco o señales, y ejecución
   en plataformas distintas de Linux x86_64. Las cifras de benchmarks son de

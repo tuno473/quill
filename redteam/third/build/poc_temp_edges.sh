@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 # Third-audit test: private temp dir hardening edge cases (umask, TMPDIR
 # symlink/missing/relative, concurrent builds, SIGKILL cleanup).
 set -euo pipefail
-QUILL="${QUILL:-./target/release/quill}"
-SCRATCH="${SCRATCH:-${TMPDIR:-/tmp}/quill-redteam-build}"
+QUILL="${QUILL:-$ROOT/target/release/quill}"
+SCRATCH="${SCRATCH:-/tmp/quill/redteam/third/build}"
 mkdir -p "$SCRATCH"
 WORK="$(mktemp -d "$SCRATCH/tmp-edges.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT

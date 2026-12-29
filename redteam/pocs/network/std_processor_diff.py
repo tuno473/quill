@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 import subprocess, os, json, sys, tempfile, shutil
 
-ROOT = os.path.join(tempfile.gettempdir(), "quill-redteam-network", "std")
+ROOT = "/tmp/quill/redteam_network/std"
 BINS = {
     "quill": [ROOT + "/processor/.quill/processor"],
     "c": [ROOT + "/processor/processor_c_asan"],
-    "rust": ["./apps/json_processor/rust/target/release/processor_rs"],
+    "rust": [os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..", "apps/json_processor/rust/target/release/processor_rs"))],
 }
 ENV = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
 

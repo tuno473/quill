@@ -205,6 +205,13 @@ else
     bad "default build unexpectedly contains debug artifacts"
 fi
 
+if run_bounded "$Q" build --native clean.quill >/dev/null 2>&1 \
+    && [ "$(run_bounded ./.quill/clean)" = "2" ]; then
+    pass "--native builds a working host-tuned binary"
+else
+    bad "--native build failed"
+fi
+
 # --- 4. FFI -------------------------------------------------------------------
 cat > add.c <<'CEOF'
 long long add_ints(long long a, long long b) { return a + b; }

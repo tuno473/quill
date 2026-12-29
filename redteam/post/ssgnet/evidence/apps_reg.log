@@ -1,0 +1,5 @@
+[quill] 36 passed, 0 failed
+[c] 36 passed, 0 failed
+[rust] 36 passed, 0 failed
+TOTAL checks=108 passed=108 failed=0
+ALL APP SECURITY TESTS PASSED

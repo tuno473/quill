@@ -1,6 +1,6 @@
-# Quill — Informe de rendimiento y fiabilidad (copia `quill-hardened`)
+# Quill — Informe de rendimiento y fiabilidad (copia `quill`)
 
-Fecha: 2026-12-25. Plataforma: Intel Core i5-11400H (6C/12T), 15 GB RAM, CachyOS Linux 7.3.5, gcc 16.2.1, clang 23.1.5, rustc 1.99.1, go 1.27.4. El repositorio original `<baseline-repo>` no se ha modificado; todo el trabajo, las mediciones y las pruebas se han hecho en `<repo>`.
+Fecha: 2026-12-25. Plataforma: Intel Core i5-11400H (6C/12T), 15 GB RAM, CachyOS Linux 7.3.5, gcc 16.2.1, clang 23.1.5, rustc 1.99.1, go 1.27.4. El repositorio original `/path/to/quill-baseline` no se ha modificado; todo el trabajo, las mediciones y las pruebas se han hecho en `/path/to/quill`.
 
 ## 1. Objetivo y resultado en una frase
 
@@ -8,7 +8,7 @@ Se ha optimizado Quill (backend HIR por defecto) y su runtime para acercar su re
 
 ## 2. Integridad del original
 
-`diff -rq <baseline-repo> <repo>` (excluyendo `.git`, `target`, `.quill` y resultados) solo muestra los 9 archivos existentes modificados en la copia y este informe nuevo. `<baseline-repo>` permanece intacto (solo se ha leído y comparado).
+`diff -rq /path/to/quill-baseline /path/to/quill` (excluyendo `.git`, `target`, `.quill` y resultados) solo muestra los 9 archivos existentes modificados en la copia y este informe nuevo. `/path/to/quill-baseline` permanece intacto (solo se ha leído y comparado).
 
 ## 3. Cambios realizados
 
@@ -117,7 +117,7 @@ Con lo que hay hoy, Quill no es adecuado como lenguaje principal de un proyecto 
 ## 10. Cómo reproducir
 
 ```bash
-cd <repo>
+cd /path/to/quill
 ./scripts/validate.sh               # validación completa
 python3 bench/suite/run.py --rounds 5 --warmup 2 --output bench/suite/results/iterN.json
 ./scripts/check_memory.sh && CC=clang ./scripts/check_memory.sh

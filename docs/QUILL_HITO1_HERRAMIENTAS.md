@@ -160,7 +160,7 @@ mutación 17/17 y benchmarks. Log en `/var/tmp/qprof/validate_hito1.log`.
   `src/codegen/hir_gen.rs` (`generate_c_with_debug`, `#line`, prototipos
   `extern`), `scripts/validate.sh` (paso de tooling).
 
-`<baseline-repo>` permanece intacto.
+`/path/to/quill-baseline` permanece intacto.
 
 ## 6. Modelo RC sin gestión de ciclos
 

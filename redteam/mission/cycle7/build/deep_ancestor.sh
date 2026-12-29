@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 # Cycle 7 PoC (BUILD3-05): project-root discovery was capped at 64 ancestors,
 # so a symlinked ancestor far above a deep file escaped confinement.
 set -u
-QUILL_BIN="${QUILL_BIN:-./target/release/quill}"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/quill-qdeep7.XXXXXX")"
+QUILL_BIN="${QUILL_BIN:-$ROOT/target/release/quill}"
+WORK="$(mktemp -d /tmp/quill-qdeep7.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 
 mkdir -p "$WORK/proj" "$WORK/out"

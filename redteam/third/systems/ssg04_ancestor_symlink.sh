@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 # Third-audit finding SSG-04: configured content/templates/static directories
 # whose *ancestor* under the project root is a symlink escape the site root.
 # resolve_confined() only lstat-checks the base path itself and the components
@@ -11,8 +12,8 @@
 # The output directory's own ancestors ARE checked, so this is read-escape
 # into the generated site, not an arbitrary write.
 set -u
-SSG_BIN="${SSG_BIN:-./ssg/src/.quill/main}"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/quill-ssg04.XXXXXX")"
+SSG_BIN="${SSG_BIN:-$ROOT/ssg/src/.quill/main}"
+WORK="$(mktemp -d /tmp/quill-ssg04.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/outside/content" "$WORK/outside/templates" "$WORK/outside/static" "$WORK/site"
 printf '# SECRET\n\nTOPSECRET_CONTENT\n' > "$WORK/outside/content/secret.md"

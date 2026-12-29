@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 # SSG-01: backslash directory name in content/ causes path traversal on output.
 set -u
-SSG_BIN="${SSG_BIN:-./ssg/src/.quill/main}"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/quill-ssg01.XXXXXX")"
+SSG_BIN="${SSG_BIN:-$ROOT/ssg/src/.quill/main}"
+WORK="$(mktemp -d /tmp/quill-ssg01.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 SITE="$WORK/site"
 mkdir -p "$SITE/content" "$SITE/templates" "$SITE/static"

@@ -1,20 +1,19 @@
 #!/usr/bin/env python3
 """Minimal PoC: module filename -> HIR monomorphized ADT C name -> #error.
 
-Writes only under a fresh temp dir (quill-redteam-verify-cmp2/poc_run) and invokes the
+Writes only under /tmp/quill/redteam/verify_cmp2/poc_run and invokes the
 existing release compiler with --emit-c.
 """
 import pathlib
-import tempfile
 import shutil
 import subprocess
 import sys
 
 QUILL = pathlib.Path(
     sys.argv[1] if len(sys.argv) > 1
-    else "./target/release/quill"
+    else str(pathlib.Path(__file__).resolve().parents[4] / "target/release/quill")
 )
-ROOT = pathlib.Path(tempfile.gettempdir()) / "quill-redteam-verify-cmp2" / "poc_run"
+ROOT = pathlib.Path("/tmp/quill/redteam/verify_cmp2/poc_run")
 MOD = "m\n#error PWNED_BY_MONO"
 
 if ROOT.exists():

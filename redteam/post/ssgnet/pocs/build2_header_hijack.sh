@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 # BUILD2-01: BUILD-01 fix bypass. Even though the cached runtime object is no
 # longer reused, both compiler invocations pass `-I<project>/.quill`, and the
 # embedded runtime/generated C include standard headers (<stdio.h>, <errno.h>,
@@ -7,8 +8,8 @@
 # system one and runs a constructor in every produced binary, from unmodified
 # source. Works on the first build as well as on rebuilds.
 set -euo pipefail
-QUILL="${QUILL:-./target/release/quill}"
-SCRATCH="${SCRATCH:-${TMPDIR:-/tmp}/quill-redteam-ssgnet}"
+QUILL="${QUILL:-$ROOT/target/release/quill}"
+SCRATCH="${SCRATCH:-/tmp/quill/redteam/ssgnet}"
 mkdir -p "$SCRATCH"
 WORK="$(mktemp -d "$SCRATCH/build2.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT

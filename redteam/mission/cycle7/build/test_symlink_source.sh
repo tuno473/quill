@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 # Cycle 7 PoC (BUILD3-05): `quill test` followed symlinked test sources,
 # echoing external content on parse errors and compiling/running external code.
 set -u
-QUILL_BIN="${QUILL_BIN:-./target/release/quill}"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/quill-qtestlink7.XXXXXX")"
+QUILL_BIN="${QUILL_BIN:-$ROOT/target/release/quill}"
+WORK="$(mktemp -d /tmp/quill-qtestlink7.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 
 mkdir -p "$WORK/proj/tests" "$WORK/out"

@@ -1,7 +1,7 @@
 # Evaluación de Quill mediante tres aplicaciones completas (Quill vs C vs Rust)
 
 Fecha: 2026-12-26
-Ámbito: `<repo>` (el repositorio original `<baseline-repo>` no se ha tocado en ningún momento).
+Ámbito: `/path/to/quill` (el repositorio original `/path/to/quill-baseline` no se ha tocado en ningún momento).
 Estado: aplicaciones implementadas, suite compartida en verde (906/906), benchmark reproducible ejecutado y validación completa del compilador superada (`VALIDATION OK`, rc 0).
 
 ---
@@ -94,7 +94,7 @@ Tamaño: Quill 507 líneas, C 881, Rust 445. Binarios: Quill 96.472 B, C 35.856 
 Comando:
 
 ```bash
-cd <repo>
+cd /path/to/quill
 python3 apps/tests/run_tests.py            # ejecuta las tres implementaciones
 python3 apps/tests/run_tests.py quill      # solo una
 ```
@@ -118,10 +118,10 @@ La suite ([run_tests.py](../apps/tests/run_tests.py)) compara comportamiento obs
 Comando completo (reproducible; tarda varios minutos):
 
 ```bash
-cd <repo>
+cd /path/to/quill
 python3 apps/bench/run_bench.py
 # resultados: apps/bench/results/bench_<timestamp>.json y bench_latest.json
-# log de la ejecución de referencia: <tmp>/bench_full.log
+# log de la ejecución de referencia: /tmp/quill/bench_full.log
 ```
 
 - **Datos**: `gen_data.py` genera `proc_1000/10000/100000.json` (76 KB / 780 KB / 8,0 MB) y `cli_1000/10000.json` (66 KB / 684 KB).
@@ -137,7 +137,7 @@ python3 apps/bench/run_bench.py
 
 ## 6. Resultados
 
-Los datos completos se regeneran localmente con `apps/bench/run_bench.py` (raw machine-specific JSON is excluded from this public copy). Todos los números siguientes son medianas.
+Los datos completos están en [bench_latest.json](../apps/bench/results/bench_latest.json). Todos los números siguientes son medianas.
 
 ### 6.1 Procesador JSON
 
@@ -316,7 +316,7 @@ Se listan explícitamente para que la evaluación no se lea como más favorable 
 ## 11. Cómo reproducir todo
 
 ```bash
-cd <repo>
+cd /path/to/quill
 
 # Compilador (necesario si se cambia el runtime)
 cargo build --release
@@ -355,13 +355,13 @@ Artefactos de esta iteración:
 
 - Suite compartida: [apps/tests/run_tests.py](../apps/tests/run_tests.py) (906 checks).
 - Benchmark: [apps/bench/run_bench.py](../apps/bench/run_bench.py), [loadgen.c](../apps/bench/loadgen.c), [measure.c](../apps/bench/measure.c), [gen_data.py](../apps/bench/gen_data.py).
-- Resultados: se regeneran localmente con `apps/bench/run_bench.py` (raw machine-specific JSON is excluded from this public copy).
-- Log del benchmark completo: `<tmp>/bench_full.log`.
-- Logs de validación: `<tmp>/test_features_final.log` y `<tmp>/validate_final.log`.
+- Resultados: [apps/bench/results/bench_latest.json](../apps/bench/results/bench_latest.json) y `bench_20261226_002106.json`.
+- Log del benchmark completo: `/tmp/quill/bench_full.log`.
+- Logs de validación: `/tmp/quill/test_features_final.log` y `/tmp/quill/validate_final.log`.
 
 ### Estado de la validación del compilador
 
-Ejecutado sobre el árbol modificado (logs en `<tmp>/`):
+Ejecutado sobre el árbol modificado (logs en `/tmp/quill/`):
 
 ```
 PASS cargo tests

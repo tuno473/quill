@@ -1,0 +1,40 @@
+=== apps/http_server/server idle ===
+server=apps/http_server/server port=48483 slow=16 mode=idle duration=6.0s baseline_ok=True baseline_delay=0.000s HTTP/1.1 200 OK
+burst: slow=16 mode=idle legit_ok=True legit_delay=7.955s resp=HTTP/1.1 200 OK slow_replacements=16
+sustained: duration=6.0s probes=3 ok=0 failed=3 max_delay=2.002s median=2.002s slow_replacements=8 slow_connect_failures=0
+recovery: ok after 0.000s (probe delay 0.000s)
+rc=0
+=== apps/http_server/server trickle ===
+server=apps/http_server/server port=50281 slow=16 mode=trickle duration=6.0s baseline_ok=True baseline_delay=0.000s HTTP/1.1 200 OK
+burst: slow=16 mode=trickle legit_ok=True legit_delay=7.962s resp=HTTP/1.1 200 OK slow_replacements=16
+sustained: duration=6.0s probes=3 ok=0 failed=3 max_delay=2.002s median=2.002s slow_replacements=8 slow_connect_failures=0
+recovery: ok after 0.000s (probe delay 0.000s)
+rc=0
+=== apps/http_server/server_rs idle ===
+server=apps/http_server/server_rs port=57099 slow=16 mode=idle duration=6.0s baseline_ok=True baseline_delay=0.000s HTTP/1.1 200 OK
+burst: slow=16 mode=idle legit_ok=True legit_delay=8.059s resp=HTTP/1.1 200 OK slow_replacements=16
+sustained: duration=6.0s probes=3 ok=0 failed=3 max_delay=2.002s median=2.002s slow_replacements=8 slow_connect_failures=0
+recovery: ok after 0.000s (probe delay 0.000s)
+rc=0
+=== apps/http_server/server_rs trickle ===
+server=apps/http_server/server_rs port=45467 slow=16 mode=trickle duration=6.0s baseline_ok=True baseline_delay=0.000s HTTP/1.1 200 OK
+burst: slow=16 mode=trickle legit_ok=True legit_delay=7.960s resp=HTTP/1.1 200 OK slow_replacements=16
+sustained: duration=6.0s probes=3 ok=0 failed=3 max_delay=2.002s median=2.002s slow_replacements=8 slow_connect_failures=0
+recovery: ok after 0.000s (probe delay 0.000s)
+rc=0
+=== apps/http_server/.quill/server idle ===
+server=apps/http_server/.quill/server port=47863 slow=16 mode=idle duration=6.0s baseline_ok=True baseline_delay=0.000s HTTP/1.1 200 OK
+burst: slow=16 mode=idle legit_ok=True legit_delay=1.984s resp=HTTP/1.1 200 OK slow_replacements=16
+sustained: duration=6.0s probes=3 ok=2 failed=1 max_delay=2.002s median=1.798s slow_replacements=44 slow_connect_failures=0
+recovery: ok after 0.000s (probe delay 0.000s)
+rc=0
+=== apps/http_server/.quill/server trickle ===
+server=apps/http_server/.quill/server port=40591 slow=16 mode=trickle duration=6.0s baseline_ok=True baseline_delay=0.000s HTTP/1.1 200 OK
+burst: slow=16 mode=trickle legit_ok=True legit_delay=8.019s resp=HTTP/1.1 200 OK slow_replacements=16
+sustained: duration=6.0s probes=3 ok=0 failed=3 max_delay=2.002s median=2.002s slow_replacements=8 slow_connect_failures=0
+recovery: ok after 0.000s (probe delay 0.000s)
+rc=0
+server=apps/http_server/.quill/server port=37753 slow=32 mode=idle duration=6.0s baseline_ok=True baseline_delay=0.000s HTTP/1.1 200 OK
+burst: slow=32 mode=idle legit_ok=True legit_delay=3.991s resp=HTTP/1.1 200 OK slow_replacements=29
+sustained: duration=6.0s probes=3 ok=0 failed=3 max_delay=2.002s median=2.002s slow_replacements=44 slow_connect_failures=0
+recovery: ok after 0.000s (probe delay 0.000s)

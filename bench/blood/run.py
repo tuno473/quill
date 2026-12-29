@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Quill vs Blood benchmark runner (same six workloads as bench/suite)."""
+import argparse
+import json
+import os
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+sys.path.insert(0, os.path.join(ROOT, "bench", "suite"))
+import run as suite  # noqa: E402
+
+QUILL = os.path.join(ROOT, "target", "release", "quill")
+HERE = os.path.dirname(os.path.abspath(__file__))
+QUILL_SRC = {
+    "startup": os.path.join(ROOT, "bench", "suite", "startup.quill"),
+    "scalar": os.path.join(ROOT, "bench", "bench.quill"),
+    "mem_rc": os.path.join(ROOT, "bench", "mem.quill"),
+    "containers": os.path.join(ROOT, "bench", "containers.quill"),
+    "str_ops": os.path.join(ROOT, "bench", "suite", "str_ops.quill"),
+    "json_rt": os.path.join(ROOT, "bench", "suite", "json_rt.quill"),
+}
+
+
+def build_blood(blood, work_dir, name):
+    d = os.path.join(work_dir, "blood", name)
+    shutil.copytree(os.path.join(HERE, name), d)
+    out = os.path.join(d, name)
+    t0 = time.perf_counter()
+    p = subprocess.run(
+        [blood, "build", "-o", out],
+        cwd=d,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    dt = (time.perf_counter() - t0) * 1000.0
+    if p.returncode != 0:
+        raise RuntimeError(f"blood build failed for {name}:\n{p.stdout}\n{p.stderr}")
+    return out, round(dt, 2), os.path.getsize(out)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Quill vs Blood runtime/RSS benchmark")
+    parser.add_argument("--blood", default=os.environ.get("BLOOD") or shutil.which("blood"))
+    parser.add_argument("--rounds", type=int, default=7)
+    parser.add_argument("--warmup", type=int, default=2)
+    parser.add_argument("--output", default=os.path.join(HERE, "results", "latest.json"))
+    parser.add_argument("--taskset", default="", help="optional CPU list, passed to taskset -c")
+    args = parser.parse_args()
+    if not args.blood:
+        raise SystemExit("blood not found: pass --blood PATH or set BLOOD")
+    if not os.path.exists(QUILL):
+        raise SystemExit(f"missing {QUILL}; run `cargo build --release`")
+
+    report = {
+        "meta": {
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "rounds": args.rounds,
+            "warmup": args.warmup,
+            "taskset": args.taskset or None,
+            "quill_flags": "--release (cc -std=c11 -O3 -DNDEBUG -flto; no --native)",
+            "quill_target": "default portable x86-64 (no --native)",
+            "quill_cc": suite.get_version(["cc", "--version"]),
+            "blood_flags": "blood build default release (LTO off, overflow checks on; BLOOD_CC/BLOOD_CPU respected)",
+            "blood_target": os.environ.get("BLOOD_CPU") or "blood default (x86-64-v3 on x86_64)",
+            "quill_version": suite.get_version([QUILL, "--version"]),
+            "blood_version": suite.get_version([args.blood, "--version"]),
+            "blood_cc": os.environ.get("BLOOD_CC"),
+            "blood_cc_version": suite.get_version(
+                [os.environ.get("BLOOD_CC") or "cc", "--version"]
+            ),
+            "blood_cache_dir": os.environ.get("BLOOD_CACHE_DIR"),
+            "hardware": suite.get_hardware(),
+        },
+        "workloads": {},
+    }
+    with tempfile.TemporaryDirectory(prefix="quill_blood_bench_") as work_dir:
+        helper = suite.build_rss_helper(work_dir)
+        for name, qsrc in QUILL_SRC.items():
+            qbin, _, qwarm, qsize = suite.compile_entry("quill", qsrc, work_dir)
+            bbin, bbuild, bsize = build_blood(args.blood, work_dir, name)
+            bins = {"quill": qbin, "blood": bbin}
+
+            def run_one(lang):
+                binary = bins[lang]
+                if args.taskset:
+                    p = subprocess.run(
+                        ["taskset", "-c", args.taskset, helper, binary],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                    )
+                    if p.returncode != 0:
+                        raise RuntimeError(f"run failed ({binary}): {p.stderr}")
+                    ms = rss = 0.0
+                    for line in p.stderr.splitlines():
+                        if line.startswith("MEASURE "):
+                            _, ms_s, rss_s = line.split()
+                            ms, rss = float(ms_s), int(rss_s)
+                    return ms, rss, p.stdout.strip()
+                return suite.run_with_rss(helper, binary)
+
+            data = {
+                lang: {
+                    "binary_bytes": os.path.getsize(path),
+                    "build_ms": qwarm if lang == "quill" else bbuild,
+                    "samples_ms": [],
+                    "rss_kib": [],
+                }
+                for lang, path in bins.items()
+            }
+            for _ in range(args.warmup):
+                for lang in bins:
+                    run_one(lang)
+            outs = {lang: [] for lang in bins}
+            for _ in range(args.rounds):
+                for lang in bins:
+                    ms, rss, out = run_one(lang)
+                    data[lang]["samples_ms"].append(ms)
+                    data[lang]["rss_kib"].append(rss)
+                    outs[lang].append(out)
+            if outs["quill"][0] != outs["blood"][0] or len(set(outs["quill"] + outs["blood"])) != 1:
+                raise RuntimeError(f"stdout mismatch on {name}: quill={outs['quill']} blood={outs['blood']}")
+            for lang, d in data.items():
+                xs = d["samples_ms"]
+                d.update(
+                    median_ms=round(statistics.median(xs), 3),
+                    mean_ms=round(statistics.mean(xs), 3),
+                    min_ms=round(min(xs), 3),
+                    max_ms=round(max(xs), 3),
+                    iqr_ms=suite.iqr(xs),
+                    peak_rss_kib=max(d["rss_kib"]),
+                    stdout=outs[lang][0],
+                )
+            q = data["quill"]["median_ms"]
+            b = data["blood"]["median_ms"]
+            report["workloads"][name] = data
+            print(
+                f"{name:11s} quill={q:8.3f} ms blood={b:8.3f} ms "
+                f"speedup={b / q:5.2f}x rss_q={data['quill']['peak_rss_kib']} "
+                f"rss_b={data['blood']['peak_rss_kib']} out={data['quill']['stdout']!r}"
+            )
+    os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
+    with open(args.output, "w") as f:
+        json.dump(report, f, indent=2)
+    print(f"saved {args.output}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,14 +1,14 @@
 # Post-remediation red-team report — SSG, build pipeline, HTTP/JSON/notes apps (Agent C)
 
-**Target:** `<repo>` (branch `exp/concurrency-runtime`, HEAD `9a1acaa`)
+**Target:** `/path/to/quill` (branch `exp/concurrency-runtime`, HEAD `9a1acaa`)
 **Date:** 2026-12-27
 **Scope:** Verification of SSG-01..03, BUILD-01, NET-01..05, STD-01..02 post-remediation, plus new/bypass findings in the SSG, build pipeline, HTTP servers (Quill/C/Rust), JSON processor and notes CLI.
-**Method:** Source review plus black-box tests in scratch (`<tmp>/redteam/ssgnet`). No tracked file was modified; only this report and `pocs/` were added. Servers were not launched in this pass (see coverage gaps); existing app security suite exercised the Quill/C/Rust binaries built from current sources.
+**Method:** Source review plus black-box tests in scratch (`/tmp/quill/redteam/ssgnet`). No tracked file was modified; only this report and `pocs/` were added. Servers were not launched in this pass (see coverage gaps); existing app security suite exercised the Quill/C/Rust binaries built from current sources.
 
 Artifacts:
 - `pocs/build2_header_hijack.sh` — BUILD2-01 PoC (confirmed).
 - `pocs/ssg_variants.sh` — post-remediation SSG-01..03 verification and bypass variants.
-- `evidence/` — logs from regression suites (excluded from this public copy).
+- `evidence/` — logs from regression suites.
 
 ## 1. Verification of prior findings
 

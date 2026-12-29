@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 # Cycle 6 PoC: `quill-ssg check` (and build's validate_templates phase) reads a
 # template file through a symlink inside templates/ instead of rejecting it;
 # check reports ok for a build-rejected site, and a malformed tag in the
 # external file is echoed in diagnostics.
 set -u
-SSG_BIN="${SSG_BIN:-./ssg/src/.quill/main}"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/quill-ssgchk.XXXXXX")"
+SSG_BIN="${SSG_BIN:-$ROOT/ssg/src/.quill/main}"
+mkdir -p /tmp/quill
+WORK="$(mktemp -d /tmp/quill/ssgchk.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 
 mkdir -p "$WORK/site/content" "$WORK/site/templates" "$WORK/site/static" "$WORK/outside"

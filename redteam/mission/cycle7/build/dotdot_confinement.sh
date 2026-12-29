@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 # Cycle 7 PoC (BUILD3-05): lexical `..` normalization differs from the OS,
 # which resolves a symlink component before applying a following `..`. With
 # `link -> outside/sub`, `link/../bad/main.quill` resolves outside the project
 # and used to rewrite/build/echo an external file.
 set -u
-QUILL_BIN="${QUILL_BIN:-./target/release/quill}"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/quill-qdotdot7.XXXXXX")"
+QUILL_BIN="${QUILL_BIN:-$ROOT/target/release/quill}"
+WORK="$(mktemp -d /tmp/quill-qdotdot7.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 
 mkdir -p "$WORK/proj" "$WORK/out/sub" "$WORK/out/bad"

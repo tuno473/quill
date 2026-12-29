@@ -8,16 +8,14 @@ output file by hand; rerun this script instead.
 Usage:
     python3 scripts/gen_unicode_case.py [output.inc]
 
-Default output: <tmpdir>/quill_unicode_tables.inc
+Default output: quill_unicode_tables.inc (current directory)
 """
 
-import os
 import sys
-import tempfile
 import unicodedata
 
 EXPECTED_VERSION = "16.0.0"
-DEFAULT_OUT = os.path.join(tempfile.gettempdir(), "quill_unicode_tables.inc")
+DEFAULT_OUT = "quill_unicode_tables.inc"
 MAX_CP = 0x110000
 SIGMA = 0x03A3
 FINAL_SIGMA = "\u03c2"

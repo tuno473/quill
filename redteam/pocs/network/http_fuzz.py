@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-import socket, subprocess, time, os, sys, json, random, itertools, tempfile
-BASE = os.path.join(tempfile.gettempdir(), "quill-redteam-network", "http")
+import socket, subprocess, time, os, sys, json, random, itertools
+BASE = "/tmp/quill/redteam_network/http"
 SERVERS = {"quill": BASE + "/.quill/server", "c": BASE + "/server_c", "rust": BASE + "/server_rs"}
 
 def free_port():

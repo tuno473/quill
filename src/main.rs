@@ -78,7 +78,8 @@ USAGE:
 OPTIONS:
     --json                  machine-readable diagnostics
     --full                  complete AST with `quill ast`
-    --release               optimize harder (-O3)
+    --release               optimize harder (-O3 -flto)
+    --native                tune generated code for this CPU (-march=native; not portable)
     --debug                 emit DWARF debug info (-g) with #line mapping to .quill
     --deny-warnings         make `quill verify` exit 1 when lints are reported
     --emit-c                keep the generated C file (.quill/<name>.c)
@@ -96,6 +97,7 @@ struct Flags {
     json: bool,
     full: bool,
     release: bool,
+    native: bool,
     debug: bool,
     deny_warnings: bool,
     emit_c: bool,
@@ -105,13 +107,14 @@ struct Flags {
 }
 
 fn parse_flags(args: &[String]) -> Flags {
-    let mut f = Flags { json: false, full: false, release: false, debug: false, deny_warnings: false, emit_c: false, cc: None, link: Vec::new(), rest: Vec::new() };
+    let mut f = Flags { json: false, full: false, release: false, native: false, debug: false, deny_warnings: false, emit_c: false, cc: None, link: Vec::new(), rest: Vec::new() };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--json" => f.json = true,
             "--full" => f.full = true,
             "--release" => f.release = true,
+            "--native" => f.native = true,
             "--debug" | "-g" => f.debug = true,
             "--deny-warnings" => f.deny_warnings = true,
             "--emit-c" => f.emit_c = true,
@@ -824,17 +827,28 @@ fn check_exported_symbols(cc: &str, dir: &Path, names: &[String]) -> Result<(), 
 // can still interpose a symbol the runtime calls. Check every exported name
 // against the compiled runtime object's symbol table, using the target's
 // COFF/Mach-O decoration rules so the probe matches the linked ABI.
-fn symbol_style(cc: &str) -> (bool, bool) {
-    // (strip leading underscores, strip Windows __imp_ imports)
+fn cc_macro_dump(cc: &str) -> Option<String> {
     let out = Command::new(cc)
         .args(["-dM", "-E", "-"])
         .stdin(std::process::Stdio::null())
-        .output();
-    let Ok(o) = out else { return (true, true) };
-    if !o.status.success() {
-        return (true, true);
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
     }
-    let macros = String::from_utf8_lossy(&o.stdout);
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn cc_targets_windows(cc: &str) -> bool {
+    match cc_macro_dump(cc) {
+        Some(macros) => macros.lines().any(|l| l.starts_with("#define _WIN32 ")),
+        None => true, // unknown target: keep the portable non-LTO default
+    }
+}
+
+fn symbol_style(cc: &str) -> (bool, bool) {
+    // (strip leading underscores, strip Windows __imp_ imports)
+    let Some(macros) = cc_macro_dump(cc) else { return (true, true) };
     let win = macros.lines().any(|l| l.starts_with("#define _WIN32 "));
     let mac = macros.lines().any(|l| l.starts_with("#define __APPLE__ "));
     (win || mac, win)
@@ -1166,7 +1180,7 @@ fn build_binary(entry: &Path, root: &Path, flags: &Flags, quiet: bool) -> Result
     // Never trust a pre-existing runtime object in the project cache
     // (BUILD-01). Compile the embedded, freshly-written runtime source into a
     // private per-invocation temporary directory and delete it after linking.
-    // Build modes (-O2 vs -O3/-DNDEBUG/-flto) are preserved exactly.
+    // Build modes (-O2/-flto vs -O3/-DNDEBUG/-flto) are preserved exactly.
     let rt_tmp_dir = match make_private_temp_dir() {
         Ok(d) => d,
         Err(e) => {
@@ -1197,6 +1211,10 @@ fn build_binary(entry: &Path, root: &Path, flags: &Flags, quiet: bool) -> Result
         return Err(1);
     }
     let rt_o = rt_tmp_dir.join("quill_rt.o");
+    // GCC 16 optimizes this runtime ~5x faster with LTO at -O2. Use it for
+    // native default builds too, but not when cross-compiling to Windows:
+    // MinGW's lld link pulls long-double libm symbols that fail to resolve.
+    let default_lto = !flags.release && !cc_targets_windows(&cc);
     {
         let mut rt_cmd = Command::new(&cc);
         rt_cmd.arg("-std=c11");
@@ -1206,7 +1224,14 @@ fn build_binary(entry: &Path, root: &Path, flags: &Flags, quiet: bool) -> Result
         if flags.release {
             rt_cmd.arg("-O3").arg("-DNDEBUG").arg("-flto"); // link-time optimization across runtime and generated code
         } else {
+            // debug checks stay active because NDEBUG is not defined.
             rt_cmd.arg("-O2");
+            if default_lto {
+                rt_cmd.arg("-flto");
+            }
+        }
+        if flags.native {
+            rt_cmd.arg("-march=native");
         }
         let out = rt_cmd
             .arg("-c")
@@ -1242,9 +1267,14 @@ fn build_binary(entry: &Path, root: &Path, flags: &Flags, quiet: bool) -> Result
     if flags.debug {
         cmd.arg("-g");
     }
+    if flags.release || default_lto {
+        cmd.arg("-flto");
+    }
     if flags.release {
         cmd.arg("-DNDEBUG");
-        cmd.arg("-flto");
+    }
+    if flags.native {
+        cmd.arg("-march=native");
     }
     if !cfg!(windows) {
         cmd.arg("-pthread");
@@ -1263,6 +1293,11 @@ fn build_binary(entry: &Path, root: &Path, flags: &Flags, quiet: bool) -> Result
     let bin_tmp = tmp_path_for(&bin);
     cmd.arg("-o").arg(&bin_tmp);
     if !cfg!(windows) {
+        // Drop unused DSOs (notably libm) so the loader doesn't map them at
+        // startup; GNU ld only honors --as-needed on ELF hosts.
+        if cfg!(target_os = "linux") {
+            cmd.arg("-Wl,--as-needed");
+        }
         cmd.arg("-lm");
     }
     let out = match cmd.output() {
@@ -1372,7 +1407,7 @@ fn cmd_run(args: &[String]) -> i32 {
             in_rest = true;
         }
     }
-    let quiet_flags = Flags { json: flags.json, full: flags.full, release: flags.release, debug: flags.debug, deny_warnings: flags.deny_warnings, emit_c: flags.emit_c, cc: flags.cc.clone(), link: flags.link.clone(), rest: vec![] };
+    let quiet_flags = Flags { json: flags.json, full: flags.full, release: flags.release, native: flags.native, debug: flags.debug, deny_warnings: flags.deny_warnings, emit_c: flags.emit_c, cc: flags.cc.clone(), link: flags.link.clone(), rest: vec![] };
     if let Some(msg) = build_root_unsafe(&root) {
         eprintln!("error: {}", msg);
         return 1;
@@ -1658,7 +1693,7 @@ fn cmd_test(args: &[String]) -> i32 {
             test_root = fallback_dir.clone();
             fallback_guard = Some(TempDirGuard { path: fallback_dir });
         }
-        let quiet_flags = Flags { json: flags.json, full: flags.full, release: false, debug: false, deny_warnings: false, emit_c: false, cc: flags.cc.clone(), link: flags.link.clone(), rest: vec![] };
+        let quiet_flags = Flags { json: flags.json, full: flags.full, release: false, native: flags.native, debug: false, deny_warnings: false, emit_c: false, cc: flags.cc.clone(), link: flags.link.clone(), rest: vec![] };
         match build_binary(&tmp, &test_root, &quiet_flags, true) {
             Ok(bin) => {
                 let out = Command::new(&bin).output();

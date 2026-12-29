@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 # Cycle 6 PoC (BUILD3-04): no-arg `quill build` discovers src/main.quill via
 # exists(), which follows a project symlink, then reads the external file as
 # source and echoes its tokens in diagnostics (or compiles valid external code).
 set -u
-QUILL_BIN="${QUILL_BIN:-./target/release/quill}"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/quill-qsrc6.XXXXXX")"
+QUILL_BIN="${QUILL_BIN:-$ROOT/target/release/quill}"
+mkdir -p /tmp/quill
+WORK="$(mktemp -d /tmp/quill/qsrc6.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 
 mkdir -p "$WORK/proj" "$WORK/outside"

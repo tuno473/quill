@@ -1,6 +1,6 @@
 # Quill Release Readiness Report — v0.1.0 Experimental Release
 
-Date: 2026-12-27. Repository: `<repo>`, branch
+Date: 2026-12-27. Repository: `/path/to/quill`, branch
 `exp/concurrency-runtime`. Base commit: `5e60c68` (final persistent-security
 mission report). Release-candidate commits: `bba8b2d`, `27ca663`, `dc31919`,
 `6f9c6e1`, `1a14a3f`, `9fcbc69` (see [section 9](#9-deliverables-and-commits)).
@@ -47,8 +47,8 @@ cross-platform compatibility.
 
 ## 1. Scope and constraints observed
 
-- Work was confined to `<repo>`; the protected repository
-  `<baseline-repo>` was never modified. Re-verified at the end of the mission:
+- Work was confined to `/path/to/quill`; the protected repository
+  `/path/to/quill-baseline` was never modified. Re-verified at the end of the mission:
   HEAD `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`, clean `git status`, aggregate
   content hash (excluding `.git`/`target`)
   `1852cbdcbc796e281faeef5cd8d44d9a234b010f915f21e9e903f4326b0b150c`, identical
@@ -82,7 +82,7 @@ binary failed. Fix (`27ca663`): `scripts/validate.sh` now runs
 
 - `cargo build --release`: success in 25.7 s, 7 warnings, binary 3,200,880 B.
 - `cargo build` (debug): success in 5.2 s, 7 warnings, binary 29,794,648 B.
-- `cargo install --path . --root <tmp>/rc_release/install`: success;
+- `cargo install --path . --root /tmp/quill/rc_release/install`: success;
   installed binary prints `quill 0.1.0` and compiles/runs a program.
 - `target/release/quill --version` → `quill 0.1.0`; `Cargo.toml`, `Cargo.lock`,
   and `src/main.rs` `VERSION` are consistent at 0.1.0.
@@ -113,7 +113,7 @@ binary failed. Fix (`27ca663`): `scripts/validate.sh` now runs
   `VALIDATION INCOMPLETE: 2 step(s) SKIPPED` because `--fast` skips fuzzing and
   mutation. All 19 executed steps printed `PASS`; 0 `FAIL`, 0 `TIMEOUT`, 0
   `SKIP` step lines. Log:
-  `<tmp>/rc_release/validate_fast_default_timeout.log` (machine-local).
+  `/tmp/quill/rc_release/validate_fast_default_timeout.log` (machine-local).
   Windows cross-compile plus Wine smoke passed for x86_64 and x86 (zig 0.17.1,
   wine 11.22). Note: an artificial `TEST_TIMEOUT=120` run timed out in the arith
   panics step; default 600 s passes (not a repository failure).
@@ -133,7 +133,7 @@ binary failed. Fix (`27ca663`): `scripts/validate.sh` now runs
   probe, tooling tests, phase-2 features, validation meta-tests (18 checks),
   fuzzing (frontend 20,000 cases, 498 parsed, 496 accepted; runtime 100,000
   iterations, seed end `236426043618196090`), mutation testing (17/17
-  detected), benchmarks. Log: `<tmp>/rc_release/validate_full_final.log`
+  detected), benchmarks. Log: `/tmp/quill/rc_release/validate_full_final.log`
   (machine-local).
 
 ### 2.6 Host tools
@@ -206,9 +206,9 @@ from `8ef6d49`, current `5e60c68`; same host as above). Full detail in
 - Other workloads improved vs the local base (containers ~3.5×, str_ops ~165×,
   json_rt ~1.7×) because of accompanying codegen work; RSS is comparable
   (~1.9–2.3 MiB most workloads, ~4.5 MiB str_ops).
-- Historical benchmark results (`bench/suite/results/`, `apps/bench/results/`)
-  use a different methodology/commit pair; raw machine-specific outputs are
-  excluded from this public copy and are not refreshed here.
+- Historical tracked results (`bench/suite/results/`, `apps/bench/results/`)
+  use a different methodology/commit pair and are retained as historical, not
+  refreshed.
 - Not re-run for this report: `bench/suite/run.py` full multi-language suite
   (`bench/run.sh` runs inside validation) and `ssg/scripts/bench.sh`. Results are
   single-host/single-toolchain; not a cross-machine guarantee.
@@ -225,7 +225,7 @@ from `8ef6d49`, current `5e60c68`; same host as above). Full detail in
   Option/Result/`?`, modules, stdlib, memory model, FFI, CLI, error handling,
   limitations), `docs/PERFORMANCE_REPORT.md`, and `examples/README.md`.
 - Verification: code snippets in README/GETTING_STARTED/LANGUAGE_REFERENCE were
-  compiled and run with the release compiler in `<tmp>/rc_doccheck`
+  compiled and run with the release compiler in `/tmp/quill/rc_doccheck`
   (`t1`–`t7`: struct/enum/match/contracts → `area = 12.0`, `fact(10) = 3628800`;
   `?`/`Option`/`Result` → `12`, `odd`, `3`; macros → `42`, `12`; traits →
   `Point`/`Point`; closures → `15`/`17`; generics → `9`/`x`; `import os`/`args`
@@ -252,12 +252,12 @@ from `8ef6d49`, current `5e60c68`; same host as above). Full detail in
   `.gitignore`; `bench/run.sh` regenerates native binaries from source.
 - `git ls-files` audit: no tracked ELF binaries, no `.quill/`, `target/`,
   `__pycache__/`, `.pyc`, or temp artifacts.
-- Deliberately retained tracked generated files: `ssg/demo/dist/` (committed by
-  project design per `ssg/.gitignore`). Machine-specific benchmark result
-  snapshots (`apps/bench/results/`, `bench/suite/results/`,
-  `ssg/docs/bench-results.tsv`) and red-team evidence logs are excluded from
-  this public copy. Local absolute paths, harness session IDs and scratch
-  paths were scrubbed from this public copy.
+- Deliberately retained tracked generated/historical files: `ssg/demo/dist/`
+  (committed by project design per `ssg/.gitignore`), `apps/bench/results/`,
+  `bench/suite/results/`, `ssg/docs/bench-results.tsv`, and red-team evidence
+  logs. Local absolute paths and unrelated details were scrubbed in the
+  2026-12-29 public update; benchmark host metadata is retained for
+  reproducibility.
 - No secrets/tokens/private keys found in tracked files.
 - Dependencies: root compiler crate has zero crate dependencies (`Cargo.lock`
   contains only `quill`); example Rust apps (`apps/json_processor/rust`,
@@ -315,10 +315,10 @@ blocker was found.
   `ssg/scripts/bench.sh`; non-UTF-8 filename fuzzing; IPv6 connect; EINTR fault
   injection; 2 GiB send-chunk path; C-API embedding OOM/indirect array cycle;
   partial full validation only in the one run recorded in section 2.5.
-- Historical Spanish docs remain; some contain local absolute paths/host
-  details and stale milestone notes (marked historical/validity notes).
+- Historical Spanish docs remain; some contain stale milestone notes (marked
+  historical/validity notes).
 - Full validation log path and raw benchmark JSON are machine-local
-  (`<tmp>/...`); the scripts reproduce them.
+  (`/tmp/quill/...`); the scripts reproduce them.
 
 ## 8. Assumptions
 
@@ -327,7 +327,7 @@ blocker was found.
   verified with the tool versions in section 2.6 on CachyOS Linux. Other
   platforms are experimental/unvalidated as stated in
   `docs/PLATFORM_SUPPORT.md`.
-- `git archive HEAD` from `<repo>` faithfully represents the
+- `git archive HEAD` from `/path/to/quill` faithfully represents the
   experimental release tree; the library/script-only validation and benchmarks
   are reproducible on the same host/toolchain.
 - Historical security mission results (`13e7025`/`11d40be`) apply to the RC code
@@ -360,7 +360,7 @@ bash scripts/validate.sh --fast     # skips fuzz/mutation; exits 77 (INCOMPLETE)
 quill test tests/
 quill run examples/hello.quill
 bench/suite/rc_overhead.py --base <8ef6d49-build>/target/release/quill \
-    --current ./target/release/quill --reps 5 --output <tmp>/rc_perf/rc_overhead.json
+    --current ./target/release/quill --reps 5 --output /tmp/quill/rc_perf/rc_overhead.json
 ```
 
 ## 10. Sign-off
@@ -379,4 +379,4 @@ bench/suite/rc_overhead.py --base <8ef6d49-build>/target/release/quill \
 | License / legal decision | Resolved 2026-12-27 | MITNC-1.0 applied; see `docs/FINAL_LICENSE_AND_RELEASE_VERIFICATION.md` |
 | Native Windows/macOS validation | Untested (documented limitation) | cross-compile only; not native |
 | Hosted CI execution | Not required / not used | GitHub Actions unavailable to owner |
-| Protected repo `<baseline-repo>` unchanged | Verified | aggregate hash matches baseline |
+| Protected repo `/path/to/quill-baseline` unchanged | Verified | aggregate hash matches baseline |

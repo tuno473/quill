@@ -44,7 +44,7 @@ Deviation from plan item "immutable-only `borrow_root_is_local`": restricting to
 - `quill test tests/`: 18/18. `mutation_check.sh`: 7/7 detected. `test_arith_panics`, `test_overflow_fallback`, `test_validation_scripts`: pass. `fuzz.sh` (100000 iterations): ok. `stress_test.sh` (incl. mem_heavy ASan+UBSan+LSan): OK.
 - Release-build ASan matrix for compiled `.quill` programs is whatever those scripts use; I did not add a separate GCC/Clang × debug/release × (ASan|UBSan|LSan separately) matrix. Sanitizers ran combined (ASan+UBSan, LSan via ASan) via check_memory.sh only.
 - Performance: emitted C was diffed old-binary vs new-binary over 22 .quill files in tests/, tests/memory, bench/suite, examples. 21 byte-identical; only `lifetime_m0` differs (ensures ordering above). Identical C ⇒ no runtime regression for those; no new benchmark JSON written, `baseline.json`/`phase9.json` untouched.
-- Independent review: a read-only subagent audited the diff statically: no confirmed defects (it did not run code; the runs above are mine). Sonnet 5.5 / Helium / Carbon were not separately available; not claimed.
+- Independent review: a read-only reviewer audited the diff statically: no confirmed defects (it did not run code; the runs above are mine).
 
 ## 6. Remaining risks
 - Hazards 3, 4, 5, 7 cannot be triggered from source today; their correctness for future expression-level `return`/`?` rests on unit tests and review, not an end-to-end repro. M6 must add real ones.

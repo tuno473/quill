@@ -48,6 +48,62 @@ verified evidence and accepted limitations.
 > **Experimental release.** Quill 0.1.0 is a young language implementation;
 > expect rough edges and avoid assuming production readiness.
 
+## Update 2026-12-29 — optimization snapshot and cleanup
+
+This update publishes the hardened Quill tree after a focused optimization and
+sanitization pass. Main changes:
+
+- **Runtime:** glibc ≥ 2.32 single-threaded refcount fast path, LTO for the
+  release runtime object, `-Wl,--as-needed` on Linux, 8-byte container moves.
+- **Compiler/codegen:** opt-in `--native` (`-march=native`, not portable), a
+  sound range-proof fast path for counted integer reductions with checked
+  fallback, and `__builtin_add_overflow`-based checked add.
+- **Strings:** split slab with dynamic stride, SSE2 helpers for byte stats,
+  short copies and equal-length replace, single-byte split/join fast paths, and
+  `q_str_append_move` for local `s = s + rhs` / `s += rhs`.
+- **JSON/containers:** compact inline JSON objects (4 entries) and arrays (8
+  slots) that promote to maps/arrays, per-thread QJson/QStr/QMap/QSB pools,
+  SSE2 SwissTable maps, FNV key hashing, and iterative release of deep/wide
+  trees.
+- **Benchmarks:** new `bench/blood/` ports and runner covering six workloads in
+  Quill and Blood 0.0.26; `bench/blood/results/phase10.json` and
+  `bench/suite/results/phase10.json` carry the recorded evidence.
+- **Cleanup:** removed local absolute paths and unrelated notes from tracked
+  files; executable PoCs now derive the repository root relative to themselves.
+
+### Benchmarks on the development host
+
+Measured on **Intel Core i5-11400H, 16 GiB RAM, CachyOS Linux x86_64, glibc
+2.44, gcc 16.2.1, Rust 1.99.1, Blood 0.0.26 with clang 22.1.8**, 7 rounds
+after 2 warmups, CPU 2 pinned, stdout matched on every run. Quill uses its
+default portable target (`--release`, no `--native`); Blood uses its default
+`x86-64-v3` target with LTO off and overflow checks on.
+
+| Workload | Quill ms | Rust ms | Blood ms |
+|---|---:|---:|---:|
+| startup | 0.288 | 0.397 | 0.285 |
+| scalar | 161.997 | 172.844 | 77.881 |
+| mem_rc | 3.891 | 5.518 | 16.734 |
+| containers | 13.980 | 37.905 | 22.003 |
+| str_ops | 1.102 | 1.156 | 1.037 |
+| json_rt | 4.245 | 7.947 | 5.026 |
+
+Quill's median was lower than Rust's on all six microbenchmarks in this run,
+and it beat Blood on `mem_rc`, `containers` and `json_rt` while losing `scalar`
+and `str_ops` (and tying `startup` within noise). These are six small
+microbenchmarks on **this specific hardware/system**; they do not prove overall
+superiority for serious projects, and results will vary elsewhere. See
+[docs/PERFORMANCE_REPORT.md](docs/PERFORMANCE_REPORT.md) §10 for full tables
+(including C, C++ and Go), method, compiler flags and caveats.
+
+**Outside this hardware/system, Quill is experimental.** The primary validated
+environment is Arch Linux / Arch-based x86_64 on the host above; other Linux
+distributions, macOS and Windows have not received equivalent native validation,
+and performance and compatibility elsewhere are not guaranteed. There is no
+formal safety proof, reference cycles still leak by design, and no claim is
+made that Quill is safer than Rust. See
+[docs/PLATFORM_SUPPORT.md](docs/PLATFORM_SUPPORT.md).
+
 ## Installation and use
 
 Prerequisites: Rust (edition 2024, so Rust 1.85 or newer), `gcc` or `clang`, and
@@ -80,7 +136,8 @@ standard library.
 | `quill clean` | removes `.quill/` |
 
 Options: `--json` (machine-readable diagnostics), `--full` (complete AST),
-`--release` (`-O3 -DNDEBUG -flto`), `--debug` (DWARF debug info with `#line`
+`--release` (`-O3 -DNDEBUG -flto`), `--native` (`-march=native`, tunes for the
+host CPU and is not portable), `--debug` (DWARF debug info with `#line`
 mapping), `--deny-warnings` (`quill verify` exits 1 on lints), `--emit-c` (keep
 the generated C at `.quill/<name>.c`), `--cc <compiler>`, `--link <file|lib>`
 (repeatable; link C/C++ objects, archives, sources or `-l` libraries).
@@ -187,19 +244,28 @@ Full details: [docs/LANGUAGE_REFERENCE.md](docs/LANGUAGE_REFERENCE.md).
   and `continue`. Structs and enums own their refcounted fields via generated
   `q_ret_<T>` / `q_drop_<T>` hooks, and containers of user types use retain/drop
   hooks.
-- Reference counts are **atomic** (`q_rc_*`), which makes concurrent
-  retain/release and shared read-only JSON graphs safe. Mutating the same JSON
-  graph from several threads is not supported. This is a required concurrency
-  fix and costs ~2.15× in the refcount-heavy `mem_rc` microbenchmark (see
-  [docs/PERFORMANCE_REPORT.md](docs/PERFORMANCE_REPORT.md)).
+- Reference counts are **atomic** (`q_rc_*`) on the multi-threaded and
+  non-glibc paths, which makes concurrent retain/release and shared read-only
+  JSON graphs safe. On glibc ≥ 2.32 single-threaded processes a
+  `__libc_single_threaded` fast path avoids locked read-modify-writes; mutating
+  the same JSON graph from several threads is not supported. See
+  [docs/PERFORMANCE_REPORT.md](docs/PERFORMANCE_REPORT.md).
 - In release (`-O3 -DNDEBUG -flto`) `gcc`/`clang` can inline and optimize the
   generated C. In debug/`check`, extra checks and hints are active.
 - Array bounds, division, map keys, `requires`/`ensures` and non-exhaustive
   `match` fail with a clear panic instead of corrupting memory.
 - Benchmarks live in `bench/` (`bench/run.sh`, `bench/suite/run.py`,
-  `bench/suite/rc_overhead.py`). See
-  [docs/PERFORMANCE_REPORT.md](docs/PERFORMANCE_REPORT.md) for current,
-  reproducible interleaved results.
+  `bench/blood/run.py`, `bench/suite/rc_overhead.py`). On the development host
+  (Intel Core i5-11400H, CachyOS Linux x86_64, glibc 2.44; 2026-12-29, 7 rounds,
+  CPU pinned) Quill's median beat Rust 1.99.1 in the six microbenchmarks
+  (`startup` 0.29 vs 0.40 ms, `scalar` 162 vs 173 ms, `mem_rc` 3.9 vs 5.5 ms,
+  `containers` 14.0 vs 37.9 ms, `str_ops` 1.10 vs 1.16 ms, `json_rt` 4.25 vs
+  7.95 ms). Against Blood 0.0.26 it won `mem_rc` (4.09×), `containers` (1.55×)
+  and `json_rt` (1.17×), tied `startup` (0.98×), stayed close on `str_ops`
+  (0.90×) and lost `scalar` (0.48×). These are microbenchmarks measured on one
+  specific hardware/system, not a general superiority claim; outside it Quill
+  is experimental. See [docs/PERFORMANCE_REPORT.md](docs/PERFORMANCE_REPORT.md)
+  for method, full tables and caveats.
 
 ### Known limitations (v0.1)
 
@@ -238,17 +304,11 @@ Full details: [docs/LANGUAGE_REFERENCE.md](docs/LANGUAGE_REFERENCE.md).
 
 ## Security mission history
 
-Historical security reports and test PoCs are preserved under `docs/` and
-`redteam/`: `PERSISTENT_SECURITY_MISSION_REPORT.md`,
-`THIRD_RED_TEAM_SECURITY_REPORT.md`, remediation reports, and the PoCs under
-`redteam/`. They describe earlier tested commits; read the final report for the
-disposition summary and accepted limitations.
-
-Raw machine-specific benchmark outputs and red-team evidence logs from the
-original development machine are not included in this public copy; they can
-be regenerated locally with the documented scripts (for example
-`bench/run.sh`, `bench/suite/run.py`, `apps/bench/run_bench.py` and
-`ssg/scripts/bench.sh`).
+Historical security reports and PoCs are preserved under `docs/` and `redteam/`:
+`PERSISTENT_SECURITY_MISSION_REPORT.md`,
+`THIRD_RED_TEAM_SECURITY_REPORT.md`, remediation reports, and the full
+`redteam/` evidence tree. They describe earlier tested commits; read the final
+report for the disposition summary and accepted limitations.
 
 ## Tests
 

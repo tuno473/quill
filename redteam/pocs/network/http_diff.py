@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-import socket, subprocess, time, os, sys, json, signal, tempfile
+import socket, subprocess, time, os, sys, json, signal
 
-BASE = os.path.join(tempfile.gettempdir(), "quill-redteam-network", "http")
+BASE = "/tmp/quill/redteam_network/http"
 SERVERS = {
     "quill": [BASE + "/.quill/server"],
     "c": [BASE + "/server_c"],

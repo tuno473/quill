@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 # Mission finding BUILD3 residual bypasses (found by independent build re-attack):
 # 1. `quill test` followed a symlinked tests/ dir outside the project and wrote
 #    the build cache (.quill/quill_rt.c etc.) into the symlink target.
@@ -8,8 +9,8 @@
 #
 # Exit 0 = reproduced (bypass still works), exit 1 = NOT REPRODUCED (blocked).
 set -u
-Q="${QUILL:-./target/release/quill}"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/quill-build3_residual.XXXXXX")"
+Q="${QUILL:-$ROOT/target/release/quill}"
+WORK="$(mktemp -d /tmp/quill-build3_residual.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 BAD=0
 

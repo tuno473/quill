@@ -1,7 +1,7 @@
 # Informe de madurez del ecosistema Quill
 
 **Rama:** `exp/concurrency-runtime` · **HEAD funcional:** `039ac18` (documentación y benchmarks en commits posteriores) · **Fecha:** 2026-12-26
-**Ámbito:** `<repo>` (el repo Stable `<baseline-repo>`
+**Ámbito:** `/path/to/quill` (el repo Stable `/path/to/quill-baseline`
 permanece intacto en `8ef6d49`).
 **Método:** revisión de código, auditorías reproducibles sobre apps reales y
 SSG, ejecución de suites (sanitizers, TSan, tests de apps y SSG), benchmarks
@@ -38,11 +38,11 @@ benchmarks/apps:
 | Stdlib y regresiones | Contratos de stdlib y regresiones de la auditoría | `quill test tests/` y `quill test tests/regression_test.quill` | **34 passed, 0 failed, 3 skipped**; regresión 1 passed |
 
 Escenarios de auditoría adicionales (scripts en
-`<tmp>/eco-audit/apps/`): `atomic_audit.py` (escritura concurrente
+`/tmp/quill/eco-audit/apps/`): `atomic_audit.py` (escritura concurrente
 de processor y CLI, incluidas lecturas concurrentes y `temp_left`),
 `ssg_audit.py` (determinismo, concurrencia y tiempos del SSG) y el benchmark de
-apps (`apps/bench/run_bench.py`; raw machine-specific outputs are excluded
-from this public copy and can be regenerated locally).
+apps (`apps/bench/run_bench.py`, resultados en
+`apps/bench/results/bench_latest.json`).
 
 El benchmark de apps no solo mide tiempos: compara la salida de Quill, C y Rust
 para el procesador y para la CLI. En esta ejecución **todas las equivalencias
@@ -165,9 +165,9 @@ comandos en [`INDEPENDENT_AUDIT_REPORT.md`](INDEPENDENT_AUDIT_REPORT.md)):
 
 **Entorno medido:** Linux 7.3.5-2-cachyos x86_64, 12 CPUs lógicas, `gcc`
 16.2.1, `clang` 23.1.5, `rustc 1.99.1`, `Python 3.14.10`, `zig cc 0.17.1`.
-Cifras de una ejecución local de `apps/bench/run_bench.py` y
-`ssg/scripts/bench.sh` (raw machine-specific outputs and logs are excluded
-from this public copy). Son mediciones de esta máquina,
+Cifras de `apps/bench/results/bench_20261226_235606.json` (log
+`/tmp/quill/audit_apps_bench_final.log`) y
+`/tmp/quill/audit_ssg_bench_pass.log`. Son mediciones de esta máquina,
 una sola ejecución por escenario (con medianas internas del harness); las
 diferencias de pocos ms no son significativas.
 
@@ -255,8 +255,7 @@ Datos de esta pasada (`BENCH_SIZES="100 500 1000"`):
 ### 4.4 SSG (Quill puro; `ssg/scripts/bench.sh`)
 
 El script recompila el SSG con el modo por defecto (`-O2`, sin `--release`).
-Datos de una ejecución local con `./ssg/scripts/bench.sh` (2026-12-26T19:49:16Z;
-raw output excluded from this public copy):
+Datos de `ssg/docs/bench-results.tsv` (2026-12-26T19:49:16Z):
 
 | N docs | j=1 | j=2 | j=4 | j=8 | RSS j1 | RSS j4/j8 |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

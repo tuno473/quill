@@ -5,8 +5,8 @@ these names bypasses E032 and fails later in the C compiler with an internal
 'C backend failed (this is a compiler bug)' error."""
 import os, shutil, subprocess, sys, tempfile
 
-Q = sys.argv[1] if len(sys.argv) > 1 else "./target/release/quill"
-base = os.path.join(tempfile.gettempdir(), "quill-redteam-compiler")
+Q = sys.argv[1] if len(sys.argv) > 1 else os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../../..", "target/release/quill"))
+base = "/tmp/quill/redteam/compiler"
 os.makedirs(base, exist_ok=True)
 work = tempfile.mkdtemp(prefix="cmp2_02_", dir=base)
 candidates = [

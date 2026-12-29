@@ -54,9 +54,8 @@ Frontend check timings remain within noise of baseline (`large_30k`: 69.5 ms vs 
 
 ## 6. Independent Review
 
-- **Gemini Helium (High)** and **Gemini Carbon (High)** independently reviewed the uncommitted M1 diff in read-only mode.
-- **Claude Sonnet 5.5** was unavailable due to third-party quota exhaustion (HTTP 429).
-- All concrete findings from Helium and Carbon were fixed before the final verification run:
+- Two independent reviewers reviewed the uncommitted M1 diff in read-only mode.
+- All concrete findings from both reviewers were fixed before the final verification run:
   1. Rejected `Option[...]` / `Result[...]` cleanly in expression position (`E008`).
   2. Preserved `Pat::Variant` qualifier for lowercase variants (`Mode.fast`, `Option.none`).
   3. Made `Ty::PartialEq`/`Eq` ignore `span`.

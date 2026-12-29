@@ -1,0 +1,386 @@
+{
+  "meta": {
+    "timestamp": "2026-12-29T21:24:22Z",
+    "rounds": 7,
+    "warmup": 2,
+    "taskset": "2",
+    "quill_flags": "--release (cc -std=c11 -O3 -DNDEBUG -flto; no --native)",
+    "quill_target": "default portable x86-64 (no --native)",
+    "quill_cc": "cc (GCC) 16.2.1 20260810",
+    "blood_flags": "blood build default release (LTO off, overflow checks on; BLOOD_CC/BLOOD_CPU respected)",
+    "blood_target": "blood default (x86-64-v3 on x86_64)",
+    "quill_version": "quill 0.1.0",
+    "blood_version": "blood 0.0.26 (#9278c48e, store vintage #33f2e756)",
+    "blood_cc": "/usr/lib/llvm22/bin/clang",
+    "blood_cc_version": "clang version 22.1.8",
+    "blood_cache_dir": "/tmp/quill/blood-cache22",
+    "hardware": {
+      "cpu_model": "11th Gen Intel(R) Core(TM) i5-11400H @ 2.70GHz",
+      "cpu_count": 12,
+      "mem_total_kib": 16099828,
+      "kernel": "7.3.10-1-ai-hw"
+    }
+  },
+  "workloads": {
+    "startup": {
+      "quill": {
+        "binary_bytes": 16352,
+        "build_ms": 321.64,
+        "samples_ms": [
+          0.276,
+          0.292,
+          0.274,
+          0.304,
+          0.299,
+          0.298,
+          0.288
+        ],
+        "rss_kib": [
+          1816,
+          1816,
+          1816,
+          1816,
+          1816,
+          1808,
+          1816
+        ],
+        "median_ms": 0.292,
+        "mean_ms": 0.29,
+        "min_ms": 0.274,
+        "max_ms": 0.304,
+        "iqr_ms": 0.023,
+        "peak_rss_kib": 1816,
+        "stdout": "ok"
+      },
+      "blood": {
+        "binary_bytes": 104688,
+        "build_ms": 173.99,
+        "samples_ms": [
+          0.285,
+          0.28,
+          0.285,
+          0.285,
+          0.361,
+          0.302,
+          0.303
+        ],
+        "rss_kib": [
+          1816,
+          1816,
+          1816,
+          1816,
+          1816,
+          1800,
+          1816
+        ],
+        "median_ms": 0.285,
+        "mean_ms": 0.3,
+        "min_ms": 0.28,
+        "max_ms": 0.361,
+        "iqr_ms": 0.018,
+        "peak_rss_kib": 1816,
+        "stdout": "ok"
+      }
+    },
+    "scalar": {
+      "quill": {
+        "binary_bytes": 16488,
+        "build_ms": 340.29,
+        "samples_ms": [
+          161.913,
+          162.348,
+          161.918,
+          162.654,
+          162.698,
+          162.005,
+          161.836
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1940,
+          1944,
+          1944,
+          1944
+        ],
+        "median_ms": 162.005,
+        "mean_ms": 162.196,
+        "min_ms": 161.836,
+        "max_ms": 162.698,
+        "iqr_ms": 0.741,
+        "peak_rss_kib": 1944,
+        "stdout": "599999994 5702887"
+      },
+      "blood": {
+        "binary_bytes": 128432,
+        "build_ms": 179.74,
+        "samples_ms": [
+          77.794,
+          78.368,
+          77.834,
+          77.686,
+          78.014,
+          77.881,
+          78.53
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944
+        ],
+        "median_ms": 77.881,
+        "mean_ms": 78.015,
+        "min_ms": 77.686,
+        "max_ms": 78.53,
+        "iqr_ms": 0.574,
+        "peak_rss_kib": 1944,
+        "stdout": "599999994 5702887"
+      }
+    },
+    "mem_rc": {
+      "quill": {
+        "binary_bytes": 25840,
+        "build_ms": 469.65,
+        "samples_ms": [
+          4.09,
+          4.095,
+          3.774,
+          4.332,
+          4.241,
+          4.047,
+          5.007
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1916,
+          1944,
+          1944
+        ],
+        "median_ms": 4.095,
+        "mean_ms": 4.227,
+        "min_ms": 3.774,
+        "max_ms": 5.007,
+        "iqr_ms": 0.285,
+        "peak_rss_kib": 1944,
+        "stdout": "8"
+      },
+      "blood": {
+        "binary_bytes": 164752,
+        "build_ms": 208.42,
+        "samples_ms": [
+          16.761,
+          16.745,
+          16.744,
+          16.649,
+          16.636,
+          16.734,
+          16.655
+        ],
+        "rss_kib": [
+          2164,
+          2144,
+          2164,
+          2164,
+          2164,
+          2164,
+          2156
+        ],
+        "median_ms": 16.734,
+        "mean_ms": 16.703,
+        "min_ms": 16.636,
+        "max_ms": 16.761,
+        "iqr_ms": 0.096,
+        "peak_rss_kib": 2164,
+        "stdout": "8"
+      }
+    },
+    "containers": {
+      "quill": {
+        "binary_bytes": 30128,
+        "build_ms": 568.03,
+        "samples_ms": [
+          13.823,
+          14.346,
+          14.112,
+          14.257,
+          14.104,
+          14.19,
+          14.704
+        ],
+        "rss_kib": [
+          2072,
+          2072,
+          2072,
+          2072,
+          2072,
+          2072,
+          2072
+        ],
+        "median_ms": 14.19,
+        "mean_ms": 14.219,
+        "min_ms": 13.823,
+        "max_ms": 14.704,
+        "iqr_ms": 0.242,
+        "peak_rss_kib": 2072,
+        "stdout": "3999999999879 60 16 1000 2000001"
+      },
+      "blood": {
+        "binary_bytes": 148280,
+        "build_ms": 195.15,
+        "samples_ms": [
+          22.349,
+          21.786,
+          21.951,
+          21.999,
+          22.003,
+          22.052,
+          22.081
+        ],
+        "rss_kib": [
+          2272,
+          2272,
+          2256,
+          2268,
+          2260,
+          2272,
+          2272
+        ],
+        "median_ms": 22.003,
+        "mean_ms": 22.032,
+        "min_ms": 21.786,
+        "max_ms": 22.349,
+        "iqr_ms": 0.13,
+        "peak_rss_kib": 2272,
+        "stdout": "3999999999879 60 16 1000 2000001"
+      }
+    },
+    "str_ops": {
+      "quill": {
+        "binary_bytes": 34808,
+        "build_ms": 722.09,
+        "samples_ms": [
+          1.186,
+          1.146,
+          1.162,
+          1.15,
+          1.144,
+          1.125,
+          1.088
+        ],
+        "rss_kib": [
+          4120,
+          4120,
+          4116,
+          4120,
+          4116,
+          4120,
+          4120
+        ],
+        "median_ms": 1.146,
+        "mean_ms": 1.143,
+        "min_ms": 1.088,
+        "max_ms": 1.186,
+        "iqr_ms": 0.037,
+        "peak_rss_kib": 4120,
+        "stdout": "20001 340000 340000"
+      },
+      "blood": {
+        "binary_bytes": 167944,
+        "build_ms": 201.46,
+        "samples_ms": [
+          1.064,
+          1.044,
+          1.107,
+          1.026,
+          0.99,
+          0.983,
+          1.037
+        ],
+        "rss_kib": [
+          3288,
+          3280,
+          3312,
+          3320,
+          3308,
+          3316,
+          3316
+        ],
+        "median_ms": 1.037,
+        "mean_ms": 1.036,
+        "min_ms": 0.983,
+        "max_ms": 1.107,
+        "iqr_ms": 0.074,
+        "peak_rss_kib": 3320,
+        "stdout": "20001 340000 340000"
+      }
+    },
+    "json_rt": {
+      "quill": {
+        "binary_bytes": 60376,
+        "build_ms": 918.3,
+        "samples_ms": [
+          4.254,
+          4.387,
+          4.316,
+          4.267,
+          4.272,
+          4.282,
+          4.325
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1940,
+          1944,
+          1944
+        ],
+        "median_ms": 4.282,
+        "mean_ms": 4.3,
+        "min_ms": 4.254,
+        "max_ms": 4.387,
+        "iqr_ms": 0.058,
+        "peak_rss_kib": 1944,
+        "stdout": "60000 87"
+      },
+      "blood": {
+        "binary_bytes": 223096,
+        "build_ms": 237.48,
+        "samples_ms": [
+          4.963,
+          5.026,
+          5.057,
+          5.057,
+          4.949,
+          5.012,
+          5.058
+        ],
+        "rss_kib": [
+          2148,
+          2144,
+          2152,
+          2144,
+          2152,
+          2156,
+          2156
+        ],
+        "median_ms": 5.026,
+        "mean_ms": 5.017,
+        "min_ms": 4.949,
+        "max_ms": 5.058,
+        "iqr_ms": 0.094,
+        "peak_rss_kib": 2156,
+        "stdout": "60000 87"
+      }
+    }
+  }
+}

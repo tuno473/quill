@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 # Third-audit test: output/cache symlink handling.
 set -euo pipefail
-QUILL="${QUILL:-./target/release/quill}"
-SCRATCH="${SCRATCH:-${TMPDIR:-/tmp}/quill-redteam-build}"
+QUILL="${QUILL:-$ROOT/target/release/quill}"
+SCRATCH="${SCRATCH:-/tmp/quill/redteam/third/build}"
 mkdir -p "$SCRATCH"
 WORK="$(mktemp -d "$SCRATCH/out-symlink.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT

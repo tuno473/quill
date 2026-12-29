@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 # Cycle 6 PoC (BUILD3-03): explicit `quill build src/main.quill` derives its
 # build root from the source path. With `src` a project symlink to an outside
 # directory, `.quill` (runtime, lock, binary) is written into the outside link
 # target. `quill run` follows the same path.
 set -u
-QUILL_BIN="${QUILL_BIN:-./target/release/quill}"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/quill-qbuild3.XXXXXX")"
+QUILL_BIN="${QUILL_BIN:-$ROOT/target/release/quill}"
+mkdir -p /tmp/quill
+WORK="$(mktemp -d /tmp/quill/qbuild3.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 
 mkdir -p "$WORK/proj" "$WORK/outside"

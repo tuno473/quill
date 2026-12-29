@@ -1,7 +1,7 @@
 # Cycle 8 — SSG config symlink read (SSG-07)
 
 **Base commit:** `5ac982e`^ (`46626f8`, after Cycles 6–7). **Fix commit:** `5ac982e`. **Branch:** `exp/concurrency-runtime`.
-**Protected original `<baseline-repo>`:** unchanged (HEAD `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`, aggregate hash `1852cbdcbc796e281faeef5cd8d44d9a234b010f915f21e9e903f4326b0b150c`).
+**Protected original `/path/to/quill-baseline`:** unchanged (HEAD `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`, aggregate hash `1852cbdcbc796e281faeef5cd8d44d9a234b010f915f21e9e903f4326b0b150c`).
 
 ## Finding — SSG-07: symlinked `site.json` / `--config` read and published (High)
 

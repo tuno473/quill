@@ -4,7 +4,7 @@
 **Base de partida:** `fa24e1e` (`docs: add autonomous hardening report and final benchmark results`)  
 **HEAD de correcciones:** `039ac18` (los commits de corrección van de `84fa3a8` a `039ac18`; la documentación de este informe se añade en un commit posterior)  
 **Fecha:** 26 de diciembre de 2026  
-**Checkout protegido:** `<baseline-repo>`, comprobado en `8ef6d49` y sin cambios. Todo el trabajo se realizó en `<repo>`.
+**Checkout protegido:** `/path/to/quill-baseline`, comprobado en `8ef6d49` y sin cambios. Todo el trabajo se realizó en `/path/to/quill`.
 
 ## 0. Veredicto breve
 
@@ -22,13 +22,13 @@ Se auditaron por inspección de código y con reproducción los componentes con 
 
 Método:
 
-1. Se construyó un checkout limpio de la base `fa24e1e` en un worktree temporal (`<tmp>/quill_fa24`) con `cargo build --release --offline`.
-2. Cada hallazgo se reprodujo con el binario/compilador/runtime de `fa24e1e` y se comparó con el HEAD corregido. Los programas de repro se conservan en `<tmp>/audit_indep/` y `<tmp>/audit_repro.c`.
+1. Se construyó un checkout limpio de la base `fa24e1e` en un worktree temporal (`/tmp/quill/quill_fa24`) con `cargo build --release --offline`.
+2. Cada hallazgo se reprodujo con el binario/compilador/runtime de `fa24e1e` y se comparó con el HEAD corregido. Los programas de repro se conservan en `/tmp/quill/audit_indep/` y `/tmp/quill/audit_repro.c`.
 3. Cada corrección se acompañó de una prueba de regresión en la suite correspondiente (Quill, harness C de concurrencia, suite de apps o suite del SSG).
 4. Se ejecutó la validación completa del proyecto desde el árbol corregido, además de las suites de apps y SSG, y se repitió la validación en una segunda pasada.
 5. No se dio por cierto ningún informe previo: los números y comportamientos se comprobaron contra el código y los binarios de la base.
 
-Entorno de ejecución: Linux x86_64 (`<host>`, kernel 7.3.5), 12 CPUs, 15 GiB de RAM; GCC 16.2.1, Clang 23.1.5, rustc/cargo 1.99.1, Python 3.14.10, zig 0.17.1. Windows solo se validó por compilación cruzada con zig y Wine (cuando el paso del script lo permite); macOS no estuvo disponible.
+Entorno de ejecución: Linux x86_64 (`cachyos-x8664`, kernel 7.3.5), 12 CPUs, 15 GiB de RAM; GCC 16.2.1, Clang 23.1.5, rustc/cargo 1.99.1, Python 3.14.10, zig 0.17.1. Windows solo se validó por compilación cruzada con zig y Wine (cuando el paso del script lo permite); macOS no estuvo disponible.
 
 ## 2. Hallazgos confirmados, correcciones y evidencia
 
@@ -103,7 +103,7 @@ El contrato de `json.is_valid` se mantuvo deliberadamente: los tests existentes 
 
 Nota: esta pasada se ejecutó en `ad72068`, antes de detectar y corregir A-13 (`039ac18`); por eso apps muestra 1026 checks. La pasada 2 valida el HEAD final `039ac18`.
 
-Ejecución desde árbol limpio en HEAD `ad72068` con `scripts/validate.sh` completo (sin `--fast`) y, a continuación, las suites de apps, SSG y regresiones. Log íntegro: `<tmp>/audit_validation_pass1.log`. Resultado: **VALIDATE_RC=0, APPS_RC=0, SSG_RC=0, REGRESSION_RC=0**, **18 líneas `PASS`, 0 `FAIL`, 0 `SKIP`, 0 `TIMEOUT`**, `VALIDATION OK`.
+Ejecución desde árbol limpio en HEAD `ad72068` con `scripts/validate.sh` completo (sin `--fast`) y, a continuación, las suites de apps, SSG y regresiones. Log íntegro: `/tmp/quill/audit_validation_pass1.log`. Resultado: **VALIDATE_RC=0, APPS_RC=0, SSG_RC=0, REGRESSION_RC=0**, **18 líneas `PASS`, 0 `FAIL`, 0 `SKIP`, 0 `TIMEOUT`**, `VALIDATION OK`.
 
 | Paso | Resultado exacto |
 | --- | --- |
@@ -128,7 +128,7 @@ Ejecución desde árbol limpio en HEAD `ad72068` con `scripts/validate.sh` compl
 
 ### 3.4 Pasada 2 de validación
 
-Ejecución desde árbol limpio en HEAD final `039ac18` con `scripts/validate.sh` completo (sin `--fast`) y, a continuación, las suites de apps, SSG y regresiones. Log íntegro: `<tmp>/audit_validation_pass2.log`. Resultado: **VALIDATE_RC=0, APPS_RC=0, SSG_RC=0, REGRESSION_RC=0**, **18 líneas `PASS`, 0 `FAIL`, 0 `SKIP`, 0 `TIMEOUT`**, `VALIDATION OK`.
+Ejecución desde árbol limpio en HEAD final `039ac18` con `scripts/validate.sh` completo (sin `--fast`) y, a continuación, las suites de apps, SSG y regresiones. Log íntegro: `/tmp/quill/audit_validation_pass2.log`. Resultado: **VALIDATE_RC=0, APPS_RC=0, SSG_RC=0, REGRESSION_RC=0**, **18 líneas `PASS`, 0 `FAIL`, 0 `SKIP`, 0 `TIMEOUT`**, `VALIDATION OK`.
 
 | Paso | Resultado exacto |
 | --- | --- |
@@ -155,7 +155,7 @@ Esta pasada valida el HEAD final con la corrección A-13 y su prueba de regresi�
 
 ## 4. Benchmarks
 
-Mediciones tomadas en exclusiva (sin otra validación concurrente) en el mismo host Linux x86_64, 12 CPUs, 15 GiB, GCC 16.2.1 / Clang 23.1.5 / rustc 1.99.1 / Python 3.14.10. Raw logs and machine-specific JSON were excluded from this public copy; regenerate them with `apps/bench/run_bench.py` and `ssg/scripts/bench.sh`. Son **medidas orientativas de una sola ejecución por escenario** (el harness hace medianas internas), no garantías universales.
+Mediciones tomadas en exclusiva (sin otra validación concurrente) en el mismo host Linux x86_64, 12 CPUs, 15 GiB, GCC 16.2.1 / Clang 23.1.5 / rustc 1.99.1 / Python 3.14.10. Logs: `/tmp/quill/audit_apps_bench_final.log`, `/tmp/quill/audit_ssg_bench_pass.log`; JSON: `apps/bench/results/bench_20261226_235606.json`. Son **medidas orientativas de una sola ejecución por escenario** (el harness hace medianas internas), no garantías universales.
 
 ### 4.1 Apps (`apps/bench/run_bench.py`, implementación completa)
 
@@ -233,7 +233,7 @@ No quedaron sospechas nuevas sin reproducir: todo lo observado en esta auditorí
 - **Alcance temporal:** una auditoría dirigida sobre los cambios y los componentes de riesgo; no es una verificación formal ni una campaña prolongada de estrés. El fuzzing y la mutación son los del script del proyecto, con las semillas y el conjunto de mutantes existentes.
 - **Sin inyección de fallos:** no se probaron disco lleno, cortes de energía, señales externas ni fallos de asignación de memoria en todos los caminos.
 - **Benchmarks:** un solo host, una sola ejecución por escenario (salvo las repeticiones internas del harness); son orientativos y no garantías universales.
-- **Base y artefactos:** la base se reconstruyó desde `fa24e1e`; los repros y logs se conservan en `<tmp>/`, fuera del repositorio.
+- **Base y artefactos:** la base se reconstruyó desde `fa24e1e`; los repros y logs se conservan en `/tmp/quill/`, fuera del repositorio.
 - **`q_json_is_valid`:** su semántica sintáctica se mantiene por contrato y tests existentes; la auditoría no la cambió.
 
 ## 6. Evaluación honesta del estado de Quill

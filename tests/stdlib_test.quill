@@ -159,6 +159,54 @@ fn test_strings_edge() {
     let empty_parts: [str] = [];
     assert(empty_parts.join(",") == "");
     assert(["", ""].join("") == "");
+    // slab split: empty parts, stride boundaries 7/8/15/16, >16 fallback, all-empty
+    assert(";a;;b;".split(";").len() == 5);
+    assert(";a;;b;".split(";").join("|") == "|a||b|");
+    assert("1234567,abcdefg".split(",").join("|") == "1234567|abcdefg");
+    assert("12345678,abcdefgh".split(",").join("|") == "12345678|abcdefgh");
+    assert("123456789012345,abcdefghijklmno".split(",").join("|")
+        == "123456789012345|abcdefghijklmno");
+    assert("abcdefghijklmnop,abcdefghijklmnop,abcdefghijklmno".split(",").join("/")
+        == "abcdefghijklmnop/abcdefghijklmnop/abcdefghijklmno");
+    assert("a,bbbbbbbbbbbbbbbb,cc,dddddddddddddddddddd,ee".split(",").join("|")
+        == "a|bbbbbbbbbbbbbbbb|cc|dddddddddddddddddddd|ee");
+    let empties = ";;;".split(";");
+    assert(empties.len() == 4);
+    assert(empties[0] == "" && empties[3] == "");
+    let one = "".split(";");
+    assert(one.len() == 1 && one[0] == "");
+    var popped = "aa;bbbbbbbbbbbbbbbb;cc".split(";");
+    let tail = popped.pop();
+    assert(tail == "cc" && popped.len() == 2 && popped[1] == "bbbbbbbbbbbbbbbb");
+    assert("abc".split("").join("-") == "a-b-c");
+    // s = s + rhs / s += rhs fast paths: immortal literal, shared alias,
+    // slab part, empty RHS, self-append and array element.
+    var lit = "lit";
+    lit += "eral";
+    assert(lit == "literal");
+    var shared = "ab".repeat(2);
+    let alias = shared;
+    shared += "cd";
+    assert(shared == "ababcd" && alias == "abab");
+    let parts = "aa;bbbbbbbbbbbbbbbb;cc".split(";");
+    var part = parts[1];
+    part += "!";
+    assert(part == "bbbbbbbbbbbbbbbb!" && parts[1] == "bbbbbbbbbbbbbbbb");
+    var popped2 = "aa;bbbbbbbbbbbbbbbb;cc".split(";");
+    let tail2 = popped2.pop();
+    assert(tail2 == "cc");
+    var tail3 = popped2.pop();
+    tail3 += "!";
+    assert(tail3 == "bbbbbbbbbbbbbbbb!" && popped2.len() == 1 && popped2[0] == "aa");
+    var empty_rhs = "x".repeat(3);
+    empty_rhs = empty_rhs + "";
+    assert(empty_rhs == "xxx");
+    var self = "ab".repeat(2);
+    self = self + self;
+    assert(self == "abababab");
+    var arr = ["a".repeat(2), "b".repeat(2)];
+    arr[0] += "x";
+    assert(arr[0] == "aax" && arr[1] == "bb");
 }
 
 fn test_unicode_case() {

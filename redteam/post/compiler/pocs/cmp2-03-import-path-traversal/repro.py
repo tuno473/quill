@@ -3,8 +3,8 @@
 so absolute paths and '..' escape the project root and compile outside files."""
 import os, shutil, subprocess, sys, tempfile
 
-Q = sys.argv[1] if len(sys.argv) > 1 else "./target/release/quill"
-base = os.path.join(tempfile.gettempdir(), "quill-redteam-compiler")
+Q = sys.argv[1] if len(sys.argv) > 1 else os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../../..", "target/release/quill"))
+base = "/tmp/quill/redteam/compiler"
 os.makedirs(base, exist_ok=True)
 work = tempfile.mkdtemp(prefix="cmp2_03_", dir=base)
 outside = os.path.join(base, "cmp2_03_outside.quill")

@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 # Third-audit test: planted headers in project .quill, root and src for every
 # header included by the runtime/generated C are ignored across default,
 # --debug, --release, --emit-c and `quill test`. The --cc wrapper logs args and
 # private dir/file modes.
 set -euo pipefail
-QUILL="${QUILL:-./target/release/quill}"
-SCRATCH="${SCRATCH:-${TMPDIR:-/tmp}/quill-redteam-build}"
+QUILL="${QUILL:-$ROOT/target/release/quill}"
+SCRATCH="${SCRATCH:-/tmp/quill/redteam/third/build}"
 mkdir -p "$SCRATCH"
 WORK="$(mktemp -d "$SCRATCH/headers.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT

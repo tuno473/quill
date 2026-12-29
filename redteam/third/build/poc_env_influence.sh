@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 # Third-audit test: compiler environment is inherited (CPATH/C_INCLUDE_PATH).
 # A planted project header is ignored normally, but adding the project to CPATH
 # makes it shadow <stdio.h>. This is caller-environment control, not something
 # the project source itself can set.
 set -euo pipefail
-QUILL="${QUILL:-./target/release/quill}"
-SCRATCH="${SCRATCH:-${TMPDIR:-/tmp}/quill-redteam-build}"
+QUILL="${QUILL:-$ROOT/target/release/quill}"
+SCRATCH="${SCRATCH:-/tmp/quill/redteam/third/build}"
 mkdir -p "$SCRATCH"
 WORK="$(mktemp -d "$SCRATCH/env-influence.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT

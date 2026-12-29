@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 # Third-audit test: --link values are forwarded verbatim to the compiler/linker
 # command with no resolution or option filtering. This is caller-controlled
 # (like --cc), not something a committed Quill source can set, but it goes far
 # beyond the documented "object, archive or -l library" and lets -include,
 # @response-file and -Wl,... options enter the build.
 set -euo pipefail
-QUILL="${QUILL:-./target/release/quill}"
-SCRATCH="${SCRATCH:-${TMPDIR:-/tmp}/quill-redteam-build}"
+QUILL="${QUILL:-$ROOT/target/release/quill}"
+SCRATCH="${SCRATCH:-/tmp/quill/redteam/third/build}"
 mkdir -p "$SCRATCH"
 WORK="$(mktemp -d "$SCRATCH/link-injection.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT

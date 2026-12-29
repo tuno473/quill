@@ -1,8 +1,8 @@
 # Informe de auditoría autónoma y endurecimiento del ecosistema Quill
 
-- Repositorio de trabajo: `<repo>`
+- Repositorio de trabajo: `/path/to/quill`
 - Rama: `exp/concurrency-runtime`
-- Base de la misión: `9b24e59` (copia intacta en `<baseline-repo>`, `8ef6d49`)
+- Base de la misión: `9b24e59` (copia intacta en `/path/to/quill-baseline`, `8ef6d49`)
 - Fecha: 2026-12-26
 - Alcance: runtime C embebido, compilador Rust (`src/`), SSG, apps, scripts de validación y documentación.
 - Preferencia aplicada: toda herramienta nueva o modificada dentro del compilador/tooling es Rust; el runtime y las apps Quill siguen en C/Quill.
@@ -198,7 +198,7 @@ A/B del mismo C generado (N=400, `jobs=1`): **97 ms → 191 ms** (~2× en SSG, w
 
 ## 9. Resultados de pruebas y sanitizers
 
-Logs conservados en `<tmp>/audit/`:
+Logs conservados en `/tmp/quill/audit/`:
 
 | Prueba | Resultado | Log |
 | --- | --- | --- |
@@ -211,7 +211,7 @@ Logs conservados en `<tmp>/audit/`:
 | `bash scripts/validate.sh` — pasada previa a `f77ab3e` | VALIDATION OK, exit 0, 1042 s (sin SKIP/FAIL) | `validate_autonomous.log` (`validate_autonomous.rc` = 0) |
 | `bash scripts/validate.sh` — **pasada final sobre `f77ab3e`** | **VALIDATION OK**, exit 0, 1033 s, sin SKIP ni FAIL: cargo tests, quill tests, memory GCC/Clang (ASan+UBSan+LSan), concurrencia (ASan+TSan), arith panics, overflow fallbacks, Windows cross (`zig cc` x86_64/x86 + Wine), M5 probe, tooling, features, meta-tests (18/18), fuzzing (frontend 20 000 casos; runtime 100 000 iteraciones, seed 12345), mutation testing (17/17 mutantes detectados), benchmarks | `validate_final.log` (`validate_final.rc` = 0) |
 
-Repros de auditoría del compilador conservados en `<tmp>/audit-compiler/`: antes fallaban `mg/a,b,c`, `mi`, `gx/a,b,d`, `gx2/a,b`, `gi/a,d,e`, `cl6/json`; tras los cambios pasan. Los casos `gx/c`, `gx/f`, `cl6/get` usaban `unwrap_or` sobre el resultado de `get/pop` de array, que en Quill devuelven directamente el elemento (el test era inválido para la API actual). `cl3/idx`, `cl3/len`, `cl4/arr_index` también contenían usos inválidos del lenguaje (`[str]` como expresión, asignar `int` a `str`, variable no declarada).
+Repros de auditoría del compilador conservados en `/tmp/quill/audit-compiler/`: antes fallaban `mg/a,b,c`, `mi`, `gx/a,b,d`, `gx2/a,b`, `gi/a,d,e`, `cl6/json`; tras los cambios pasan. Los casos `gx/c`, `gx/f`, `cl6/get` usaban `unwrap_or` sobre el resultado de `get/pop` de array, que en Quill devuelven directamente el elemento (el test era inválido para la API actual). `cl3/idx`, `cl3/len`, `cl4/arr_index` también contenían usos inválidos del lenguaje (`[str]` como expresión, asignar `int` a `str`, variable no declarada).
 
 ---
 

@@ -1,6 +1,6 @@
 # Quill v0.1.0 — Final Release Clearance Report
 
-Date: 2026-12-27. Repository: `<repo>`, branch
+Date: 2026-12-27. Repository: `/path/to/quill`, branch
 `exp/concurrency-runtime`, base commit `e4d83d3`. This mission did not push,
 publish, merge, rewrite history, or tag; those remain owner actions.
 
@@ -46,16 +46,16 @@ Scope and tradeoffs that users must accept (not remaining blockers):
    ~2.15x `mem_rc` regression is an accepted thread-safety tradeoff. MITNC-1.0
    is source-available, not OSI/SPDX, excludes Anthropic PBC and Affiliates,
    and is not suitable for channels requiring an OSI/SPDX license; optional
-   owner decisions (`publish = false` for example crates, scrubbing local
-   `<local-path>` paths in historical docs, a contribution policy) remain
-   open but are not blockers.
+   owner decisions (`publish = false` for example crates, a contribution
+   policy) remain open but are not blockers. Local paths were scrubbed in the
+   2026-12-29 public update.
 
 ## 1. Basis of this clearance
 
 The release-candidate mission already completed a full fresh-`git archive`
-validation of commit `1a14a3f` in `<tmp>/rc_release/final` with default
+validation of commit `1a14a3f` in `/tmp/quill/rc_release/final` with default
 timeouts: **exit 0, `VALIDATION OK`, 22/22 top-level steps PASS, 0 FAIL,
-0 TIMEOUT, 0 SKIP, 1276 s** (`<tmp>/rc_release/validate_full_final.log`).
+0 TIMEOUT, 0 SKIP, 1276 s** (`/tmp/quill/rc_release/validate_full_final.log`).
 That run covered:
 
 - build from a fresh export with no `target/` (build-order fix included);
@@ -79,7 +79,7 @@ package metadata, and notices. The full validation was **re-run from a fresh
 timeouts: **exit 0, `VALIDATION OK`, 1247 s, 22 top-level steps PASS, 0 FAIL,
 0 TIMEOUT, 0 SKIP** (157 cargo tests; 34 Quill tests passed/0 failed; fuzz
 20,000/100,000; mutation 17/17; Windows cross+Wine; benchmarks). Log:
-`<tmp>/final_validation_full.log` (machine-local); details in
+`/tmp/quill/final_validation_full.log` (machine-local); details in
 [`docs/FINAL_LICENSE_AND_RELEASE_VERIFICATION.md`](FINAL_LICENSE_AND_RELEASE_VERIFICATION.md).
 
 ## 2. License evaluation summary
@@ -217,15 +217,15 @@ timeouts: **exit 0, `VALIDATION OK`, 1247 s, 22 top-level steps PASS, 0 FAIL,
 
 - Secret/key pattern scan of tracked files (`git grep` for private keys, AWS/
   GitHub/OpenAI-style tokens, Slack tokens, certificate markers) found none.
-  Machine-specific red-team evidence logs (`redteam/post/.../evidence/*.log`)
-  are excluded from this public copy.
-- Local absolute paths, harness session IDs and scratch paths were scrubbed
-  from this public copy; host hardware details remain in historical benchmark
-  notes (not credentials).
+  Tracked suspicious names are red-team evidence logs only
+  (`redteam/post/.../evidence/*.log`), preserved intentionally.
+- Historical tracked docs and scripts were scrubbed of local absolute paths
+  and unrelated details in the 2026-12-29 public update; benchmark host
+  metadata is retained for reproducibility.
 - Version `0.1.0` is consistent in root `Cargo.toml`, `Cargo.lock`,
   `src/main.rs` (`VERSION`), and README. No tracked ELF binaries remain (they
   were removed and ignored earlier).
-- Protected original repository `<baseline-repo>` was re-verified unchanged
+- Protected original repository `/path/to/quill-baseline` was re-verified unchanged
   during this mission: HEAD
   `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`, clean status (`git status
   --porcelain` 0 lines), aggregate file-tree SHA-256 (all files except `.git`
@@ -234,7 +234,7 @@ timeouts: **exit 0, `VALIDATION OK`, 1247 s, 22 top-level steps PASS, 0 FAIL,
   baseline as before; see verification command in
   `docs/RELEASE_CHECKLIST.md` context).
 - No push, publish, tag, merge, or history rewrite was performed. Work was
-  confined to `<repo>` and `<tmp>`.
+  confined to `/path/to/quill` and `/tmp/quill`.
 
 ## 6. Changes made by this clearance mission
 
@@ -280,8 +280,7 @@ Documentation and CI only; no source/runtime/test/validation-script changes:
    limitations, MITNC-1.0/source-available status, local validation results,
    artifact checksums if any). Publishing/tagging was not performed here.
 2. Optional owner decisions: set `publish = false` on the example crates;
-   scrub historical `<local-path>` paths (not credentials); add a
-   contribution policy.
+   add a contribution policy.
 3. Hosted CI is **not required** (GitHub Actions unavailable to the owner) and
    was not executed.
 

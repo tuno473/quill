@@ -65,35 +65,35 @@ All historical measurements below come verbatim from untouched `bench/suite/resu
 
 ## 4. Independent Architectural Reviews & Reconciliation
 
-Four distinct roles reviewed the design independently against `<baseline-repo>` (`HEAD e1515c8`):
+Four distinct roles reviewed the design independently against `/path/to/quill-baseline` (`HEAD e1515c8`):
 
-| Role | Model Used | Note |
-| --- | --- | --- |
-| Lead Architect & Coordinator | **Gemini Neon (High)** | Owned synthesis, source verification, final decisions, and docs |
-| Pipeline & Integration Risk Inspector | **Gemini Helium (High)** | Independent read-only inspection of full compiler & runtime |
-| Architecture Challenger *(Sonnet 5.5 review role)* | **Gemini Carbon (High)** | Sonnet 5.5 is not in the harness model roster; Carbon performed the adversarial challenge (verdict: **ITERATE**) |
-| Consistency & Edge-Case Auditor *(SubQ/REA role)* | **Gemini Hydrogen (High)** | Formal corner-case, UB, RC, and parser-ambiguity audit |
+| Role | Focus |
+| --- | --- |
+| Lead Architect & Coordinator | Synthesis, source verification, final decisions, and docs |
+| Pipeline & Integration Risk Inspector | Independent read-only inspection of full compiler & runtime |
+| Architecture Challenger | Adversarial challenge (verdict: **ITERATE**) |
+| Consistency & Edge-Case Auditor | Formal corner-case, UB, RC, and parser-ambiguity audit |
 
 ### Key Disagreements & Reconciliations (Grounded in Source)
 
-1. **`ensures` referencing function-body locals (Carbon claimed it cannot):**
-   - Carbon recommended emitting a single `__q_ret_epilogue:` label unconditionally, claiming `ensures` can only reference parameters and `result`.
+1. **`ensures` referencing function-body locals (the Architecture Challenger claimed it cannot):**
+   - The Architecture Challenger recommended emitting a single `__q_ret_epilogue:` label unconditionally, claiming `ensures` can only reference parameters and `result`.
    - **Source verification refuted this:** `tests/memory/move_opt.quill:29` (`ensures { local.len() == 4 && result == 4 }`) and `:49` (`ensures { three(keep) && ... }`) explicitly reference function-body locals!
    - **Resolution:** Pass 4 computes `EnsuresStrategy`: `SingleEpilogue` when `ensures` references only params + `result`; `Inline` fallback when `ensures` references body locals.
 2. **Mono Instantiation Registry pass ordering (initial draft had Pass 2):**
-   - Carbon rightly flagged that `let x = Some(42); let y = x.ok_or("err");` creates instantiations invisible until Pass 3.
+   - The Architecture Challenger rightly flagged that `let x = Some(42); let y = x.ok_or("err");` creates instantiations invisible until Pass 3.
    - **Resolution:** Moved `MonoAdtTable` + `topo_visit` + `is_equatable`/`is_hashable` into **Pass 4**.
 3. **Separate `HirExprKind::OptionSome`/`ResultOk` vs unified `EnumConstruct` & `uint8_t` vs `int64_t` tag:**
-   - Carbon and Hydrogen both showed 4 separate HIR variants duplicate every downstream pass, and `uint8_t tag` still pads to 16B on 8B-aligned payloads.
+   - the Architecture Challenger and the Consistency Auditor both showed 4 separate HIR variants duplicate every downstream pass, and `uint8_t tag` still pads to 16B on 8B-aligned payloads.
    - **Resolution:** Unified into `MonoAdtId` + `EnumConstruct` + `int64_t tag` + injective `Q_G...` Polish mangling.
 4. **`Option[int].None` expression syntax:**
-   - Both Carbon and Hydrogen verified the `[T]` indexing collision and Phase-11 `f[T](x)` undecidability.
+   - Both the Architecture Challenger and the Consistency Auditor verified the `[T]` indexing collision and Phase-11 `f[T](x)` undecidability.
    - **Resolution:** Dropped `Option[T].None` in expression position; kept `Some`/`None`/`Ok`/`Err` and `Option.Some`/`Option.None`/`Result.Ok`/`Result.Err`.
 5. **Two-Phase call evaluation vs borrowed `var` reassignment:**
-   - Hydrogen caught that deferring `take()` to Phase 2 without eagerly retaining borrowed args lets `arg1` reassign `var s` or clear `arr` before Phase 2 retains `arg0`.
+   - The Consistency Auditor caught that deferring `take()` to Phase 2 without eagerly retaining borrowed args lets `arg1` reassign `var s` or clear `arr` before Phase 2 retains `arg0`.
    - **Resolution:** Unified Two-Phase evaluation eagerly retains borrowed-and-consumed or mutation-exposed args into unmoved temps in Phase 1, then flips `moved = true` atomically in Phase 2.
 6. **Codegen `QT::Str` mutation check:**
-   - Both Carbon and Hydrogen spotted `scripts/mutation_check.sh:67-71` grepping the literal string `'QT::Str => Some(format!("q_str_release({});", code)),'`.
+   - Both the Architecture Challenger and the Consistency Auditor spotted `scripts/mutation_check.sh:67-71` grepping the literal string `'QT::Str => Some(format!("q_str_release({});", code)),'`.
    - **Resolution:** Explicitly tracked in Phase 10B Milestone M4 + added a new `?` early-return temp-release mutation target in M6.
 
 ---

@@ -159,8 +159,7 @@ Independently of `check.rs`, using zero recursion (iterative worklists throughou
 
 ## 13. Independent Review
 
-- **Gemini Helium (High)** and **Gemini Carbon (High)** independently reviewed `src/hir/{mod,ty,resolve,check,verify}.rs` and `src/main.rs` read-only.
-- **Claude Sonnet 5.5** was unavailable in this session (not claimed).
+- Two independent reviewers reviewed `src/hir/{mod,ty,resolve,check,verify}.rs` and `src/main.rs` read-only.
 - Concrete findings fixed before final verification:
   1. `ArrayLit` non-array expected-type mismatch no longer silently passes Pass 3 into `E999`.
   2. Tail-less `if` branch with non-unit expected type now reports `err_code` cleanly.

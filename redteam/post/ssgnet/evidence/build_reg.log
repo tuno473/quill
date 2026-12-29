@@ -1,0 +1,64 @@
+== Valid builds still succeed (default and release) ==
+ok - default build succeeds (rc=0)
+ok - default binary runs (rc=0)
+ok - default binary output is legit
+ok - embedded runtime source written
+ok - embedded runtime header written
+ok - no cached runtime object left in .quill
+ok - no private runtime temp dir left in .quill
+ok - release build succeeds (rc=0)
+ok - release binary runs (rc=0)
+ok - release binary output is legit
+ok - no cached runtime object left after release build
+ok - no private runtime temp dir after release build
+== BUILD-01 planted runtime objects are never linked ==
+ok - setup build for poison test (rc=0)
+ok - build with planted cached objects succeeds (rc=0)
+ok - binary from build with planted objects runs (rc=0)
+ok - binary output is legit (not poisoned)
+ok - planted constructor did not execute
+ok - no private temp dir left after poisoned cache build
+ok - release build with planted cached objects succeeds (rc=0)
+ok - release binary from build with planted objects runs (rc=0)
+ok - release planted constructor did not execute
+== Tampered runtime source is rewritten, never trusted ==
+ok - setup build for runtime source test (rc=0)
+ok - build with tampered runtime source succeeds (rc=0)
+ok - binary from tampered runtime source runs (rc=0)
+ok - tampered runtime binary output is legit
+ok - tampered runtime source constructor did not execute
+ok - tampered runtime source restored from embedded copy
+== Symlink hardening of cache, lock and runtime sources ==
+ok - setup build for symlink runtime c test (rc=0)
+ok - build refuses symlinked quill_rt.c (rc=1)
+ok - symlinked quill_rt.c error mentions symlink
+ok - symlinked quill_rt.c target unchanged
+ok - no temp dir after symlink refusal (c)
+ok - setup build for symlink runtime h test (rc=0)
+ok - build refuses symlinked quill_rt.h (rc=1)
+ok - symlinked quill_rt.h error mentions symlink
+ok - symlinked quill_rt.h target unchanged
+ok - setup build for symlink lock test (rc=0)
+ok - build refuses symlinked build.lock (rc=1)
+ok - symlinked build.lock error mentions symlink
+ok - symlinked build.lock target unchanged
+ok - build refuses symlinked .quill directory (rc=1)
+ok - symlinked .quill error mentions symlink
+ok - no files written through symlinked .quill
+ok - no runtime source written through symlinked .quill
+== Build modes preserve runtime flags ==
+ok - build with logging cc wrapper succeeds (default) (rc=0)
+ok - default runtime compile uses -O2
+ok - build with logging cc wrapper succeeds (release) (rc=0)
+ok - release runtime compile uses -O3
+ok - release runtime compile uses -DNDEBUG
+ok - release runtime compile uses -flto
+== quill test temp files are exclusive and cleaned up ==
+ok - quill test passes (rc=0)
+ok - quill test reports success
+ok - no quill test temp file left behind
+== Original BUILD-01 PoC is blocked ==
+ok - original BUILD-01 PoC not reproduced (rc=2)
+
+RESULTS: 54 passed, 0 failed
+SECURITY BUILD REGRESSION OK

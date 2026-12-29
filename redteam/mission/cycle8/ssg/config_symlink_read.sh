@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 # Cycle 8 PoC (SSG-07): load_config read site.json (or a --config path) without
 # checking symlinks. A site shipping site.json as a symlink to an external JSON
 # file caused build to render the external title into dist pages and check to
 # report ok.
 set -u
-SSG_BIN="${SSG_BIN:-./ssg/src/.quill/main}"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/quill-ssgcfg.XXXXXX")"
+SSG_BIN="${SSG_BIN:-$ROOT/ssg/src/.quill/main}"
+mkdir -p /tmp/quill
+WORK="$(mktemp -d /tmp/quill/ssgcfg.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 
 mkdir -p "$WORK/site/content" "$WORK/site/templates" "$WORK/site/static" "$WORK/outside"

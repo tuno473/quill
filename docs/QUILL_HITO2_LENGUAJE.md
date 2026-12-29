@@ -1,7 +1,7 @@
 # Hito 2 — Lenguaje: macros, genéricos, traits, closures, hilos y red
 
 Fecha: 2026-12-25
-Estado: implementado y verificado con tests reales. `<baseline-repo>` permanece intacto.
+Estado: implementado y verificado con tests reales. `/path/to/quill-baseline` permanece intacto.
 
 ## 1. Qué se ha añadido
 
@@ -210,7 +210,7 @@ tests existentes.
   paso a función, `thread.spawn` + `thread.join`, TCP cliente/servidor en un
   proceso, y diagnósticos E270, E267, E266 y E269.
 - `./scripts/validate.sh` completo: **VALIDATION OK** (rc=0), log en
-  `<tmp>/validate_hito2.log`. Incluye cargo tests, quill tests,
+  `/tmp/quill/validate_hito2.log`. Incluye cargo tests, quill tests,
   memoria GCC/Clang con ASan/UBSan/LSan, panics aritméticos, fallbacks,
   tooling tests, feature tests, meta-tests, fuzzing, mutación 17/17 y
   benchmarks.

@@ -295,9 +295,9 @@ The project owner explicitly approved:
    `LICENSE` and the notices.
 
 Remaining optional owner decisions (not license blockers): whether to set
-`publish = false` on the example crates; whether to scrub local
-`<local-path>` paths in historical docs before public release (not
-credentials, but host-specific); whether to add a contribution policy.
+`publish = false` on the example crates; whether to add a contribution
+policy. Local absolute paths were scrubbed from tracked files in the
+2026-12-29 public update.
 
 ## 7. Application steps completed
 

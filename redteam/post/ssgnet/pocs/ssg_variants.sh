@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 # Post-remediation SSG verification + bypass variants for SSG-01..SSG-03.
 # Prints one line per case: PASS (attack blocked/contained) or FAIL (escape
 # or unexpected write). Everything stays under $SCRATCH.
 set -u
-SSG="${SSG_BIN:-./ssg/src/.quill/main}"
-SCRATCH="${SCRATCH:-${TMPDIR:-/tmp}/quill-redteam-ssgnet}"
+SSG="${SSG_BIN:-$ROOT/ssg/src/.quill/main}"
+SCRATCH="${SCRATCH:-/tmp/quill/redteam/ssgnet}"
 mkdir -p "$SCRATCH"
 WORK="$(mktemp -d "$SCRATCH/ssgvar.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT

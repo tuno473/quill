@@ -37,7 +37,7 @@ Independent adversarial review (Agent F) found **no remaining memory-safety, own
 
 ## 3. Original reproductions H-1–H-4
 
-Reproductions from the audit (source preserved at `<tmp>/remed/h*.quill`):
+Reproductions from the audit (source preserved at `/tmp/quill/remed/h*.quill`):
 
 **H-1 — array assignment base UAF**
 ```quill
@@ -231,7 +231,7 @@ All production changes are in the default backend and verifier; the legacy backe
 
 ## 9. Generated C analysis (representative)
 
-Built from `<tmp>/remed/lead_c/rep.quill` with `quill build rep.quill --emit-c` after the fix.
+Built from `/tmp/quill/remed/lead_c/rep.quill` with `quill build rep.quill --emit-c` after the fix.
 
 **H-1 place snapshot (array):**
 ```c
@@ -358,7 +358,7 @@ All 8 new `.quill` files failed at base (rc=1): `remediation_combined` (ASan UAF
 
 ## 12. Complete verification matrix
 
-All rows were run freshly by the lead on the working tree after the final edits (unless noted), 2026-12-23; logs under `<tmp>/remed/lead_*.log` and `<tmp>/remed/E/`.
+All rows were run freshly by the lead on the working tree after the final edits (unless noted), 2026-12-23; logs under `/tmp/quill/remed/lead_*.log` and `/tmp/quill/remed/E/`.
 
 | Stage | Command | Result | rc |
 | --- | --- | --- | ---: |
@@ -380,7 +380,7 @@ All rows were run freshly by the lead on the working tree after the final edits 
 | Original repros | h1, h2, h3, h4a, h4b × GCC/Clang sanitized | §3 table; all fixed | 0 / 134 (defined panic h3) |
 | `validate.sh` (full) | `bash scripts/validate.sh` | all 10 stages PASS (`VALIDATION OK`), including benchmarks | 0 |
 
-**`validate.sh` full (unmodified script, all stages, log `<tmp>/remed/lead_validate_full.log`):** `PASS cargo tests`; `PASS quill tests`; `PASS memory suite (GCC, ASan+UBSan+LSan)`; `PASS memory suite (Clang, ASan+UBSan+LSan)`; `PASS arith panics (-O0 and -O3 -DNDEBUG)`; `PASS portable overflow fallbacks`; `PASS validation script meta-tests`; `PASS fuzzing`; `PASS mutation testing`; `PASS benchmarks`; **`VALIDATION OK`, rc=0**. No stages skipped, no exclusions needed.
+**`validate.sh` full (unmodified script, all stages, log `/tmp/quill/remed/lead_validate_full.log`):** `PASS cargo tests`; `PASS quill tests`; `PASS memory suite (GCC, ASan+UBSan+LSan)`; `PASS memory suite (Clang, ASan+UBSan+LSan)`; `PASS arith panics (-O0 and -O3 -DNDEBUG)`; `PASS portable overflow fallbacks`; `PASS validation script meta-tests`; `PASS fuzzing`; `PASS mutation testing`; `PASS benchmarks`; **`VALIDATION OK`, rc=0**. No stages skipped, no exclusions needed.
 
 **Unavailable configurations:** none of the required configs were unavailable on this machine (GCC 16.2.1, Clang 23.1.5 both present; ASan/UBSan/LSan supported).
 
@@ -388,7 +388,7 @@ All rows were run freshly by the lead on the working tree after the final edits 
 
 ## 13. Independent review findings
 
-Agent F (independent adversarial reviewer, read-only on the repository; did not participate in implementation) reviewed the complete uncommitted diff plus all untracked test files, then built and ran its own counterexample probes against GCC and Clang (`-O0`/`-O2`, ASan+UBSan+LSan, LSan detect_leaks) under `<tmp>/remed/F/`.
+An independent adversarial reviewer (read-only on the repository; did not participate in implementation) reviewed the complete uncommitted diff plus all untracked test files, then built and ran its own counterexample probes against GCC and Clang (`-O0`/`-O2`, ASan+UBSan+LSan, LSan detect_leaks) under `/tmp/quill/remed/F/`.
 
 **Verdict: all four High findings are genuinely resolved.** No memory-safety, ownership, verifier, or evaluation-order regression found in any attack surface constructed (assignment places/keys/compound ops/self-assignment/RHS removal/failed `?` in place components; recursive structs/enums/named-field variants/contract helper functions; eager defaults and receiver snapshots; `?` failure at every expression position; `Inline` and `SingleEpilogue`). Repository checks re-run read-only: `quill test tests/` 30 passed/0 failed; `check_memory.sh` 18/18 GCC and 18/18 Clang; `cargo test --release hir::regression_tests` 10 passed.
 

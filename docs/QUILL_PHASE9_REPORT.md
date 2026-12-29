@@ -67,7 +67,7 @@ Probing 12 constructs revealed three distinct failure mechanisms:
 
 ## 4. Independent Review Findings & Resolutions
 
-A fresh-context read-only audit subagent reviewed `git diff 82b9089..f8d9529` and caught 6 actionable code issues (all fixed in `d8c03ec`) plus benchmark fairness notes:
+A fresh-context read-only independent review examined `git diff 82b9089..f8d9529` and caught 6 actionable code issues (all fixed in `d8c03ec`) plus benchmark fairness notes:
 
 1. **HIGH — Fusion shadowing (`try_fuse_has_get`)**: `index_cache` matched raw AST idents without rejecting `let`/`for`/pattern shadowing inside the branch. **Fixed** via `block_shadows_any` + regression test.
 2. **HIGH — Pratt cross-precedence comparison chaining**: `a && b == c == d` could bind `== d` to the outer `&&` expression. **Fixed** with `max_l_bp` monotonicity guard + unit tests.

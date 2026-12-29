@@ -1,0 +1,88 @@
+== SSG-01 POSIX backslash confinement ==
+ok - SSG-01 basic backslash dir builds without traversal (rc=0)
+ok - SSG-01 output stays lexically inside dist
+ok - SSG-01 no escaped output outside site root
+ok - SSG-01 no index.html outside dist (basic)
+ok - SSG-01 nested backslash/.. builds confined (rc=0)
+ok - SSG-01 no write to site/escaped3
+ok - SSG-01 no write to parent/escaped4
+ok - SSG-01 no index.html outside dist (nested)
+== SSG-02 output and ancestor symlink refusal ==
+ok - SSG-02 build refuses symlinked output_dir (rc=2)
+ok - SSG-02 output symlink message
+ok - SSG-02 no outside write through output symlink
+ok - SSG-02 no outside static copy through output symlink
+ok - SSG-02 output symlink not deleted
+ok - SSG-02 build refuses symlinked output ancestor (rc=2)
+ok - SSG-02 ancestor symlink message
+ok - SSG-02 no outside write through ancestor
+ok - SSG-02 --out refuses symlinked ancestor (rc=2)
+ok - SSG-02 --out ancestor wrote nothing
+ok - SSG-02 clean refuses symlinked output root (rc=2)
+ok - SSG-02 clean preserved target file
+ok - SSG-02 clean preserved output symlink
+ok - SSG-02 clean refuses symlinked output ancestor (rc=2)
+ok - SSG-02 clean ancestor preserved target
+ok - SSG-02 setup valid build (rc=0)
+ok - SSG-02 clean refuses output tree containing symlink (rc=2)
+ok - SSG-02 clean nested preserved target
+ok - SSG-02 clean nested preserved symlink
+ok - SSG-02 clean nested did not delete dist output
+ok - SSG-02 setup valid build for destination test (rc=0)
+ok - SSG-02 build refuses destination file symlink (rc=2)
+ok - SSG-02 destination unchanged
+ok - SSG-02 destination symlink preserved
+== SSG-03 template/partial symlinks and fatal abort ==
+ok - SSG-03 build refuses symlinked template directory (rc=1)
+ok - SSG-03 template message
+ok - SSG-03 no output written for template dir symlink
+ok - SSG-03 no index written for template dir symlink
+ok - SSG-03 build refuses symlinked template file (rc=1)
+ok - SSG-03 template file message
+ok - SSG-03 no output written for template file symlink
+ok - SSG-03 no index written for template file symlink
+ok - SSG-03 build refuses symlinked partial directory (rc=1)
+ok - SSG-03 partial directory message
+ok - SSG-03 no output written for partial dir symlink
+ok - SSG-03 build refuses symlinked partial file (rc=1)
+ok - SSG-03 partial file message
+ok - SSG-03 no output written for partial file symlink
+ok - SSG-03 fatal error aborts before writes (jobs=1) (rc=1)
+ok - SSG-03 reports missing template (jobs=1)
+ok - SSG-03 no good page written on fatal error (jobs=1)
+ok - SSG-03 no index written on fatal error (jobs=1)
+ok - SSG-03 no static copied on fatal error (jobs=1)
+ok - SSG-03 no cache written on fatal error (jobs=1)
+ok - SSG-03 fatal error aborts before writes (jobs=2) (rc=1)
+ok - SSG-03 reports missing template (jobs=2)
+ok - SSG-03 no good page written on fatal error (jobs=2)
+ok - SSG-03 no index written on fatal error (jobs=2)
+ok - SSG-03 no static copied on fatal error (jobs=2)
+ok - SSG-03 no cache written on fatal error (jobs=2)
+ok - SSG-03 fatal error aborts before writes (jobs=4) (rc=1)
+ok - SSG-03 reports missing template (jobs=4)
+ok - SSG-03 no good page written on fatal error (jobs=4)
+ok - SSG-03 no index written on fatal error (jobs=4)
+ok - SSG-03 no static copied on fatal error (jobs=4)
+ok - SSG-03 no cache written on fatal error (jobs=4)
+ok - SSG-03 markdown error aborts before writes (jobs=2) (rc=1)
+ok - SSG-03 no good page written on markdown error
+ok - SSG-03 no static copied on markdown error
+ok - SSG-03 static symlink is fatal (rc=1)
+ok - SSG-03 static message
+ok - SSG-03 no output written for static symlink
+ok - SSG-03 static symlink not copied
+== Positive: valid builds still succeed ==
+ok - valid build with jobs=2 succeeds (rc=0)
+ok - valid build index written
+ok - valid build page written
+ok - valid build second page written
+ok - valid build static copied
+ok - valid build renders content
+ok - valid build index links pages
+ok - valid incremental rebuild succeeds (rc=0)
+ok - valid clean succeeds (rc=0)
+ok - valid clean removed dist
+
+RESULTS: 81 passed, 0 failed
+SECURITY SSG REGRESSION OK

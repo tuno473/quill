@@ -1,6 +1,6 @@
 # Endurecimiento de fiabilidad de la stdlib de Quill
 
-Fecha: 2026-12-26. Árbol: `<repo>` (el original `<baseline-repo>` no se tocó).
+Fecha: 2026-12-26. Árbol: `/path/to/quill` (el original `/path/to/quill-baseline` no se tocó).
 
 Este documento cierra la misión de corrección de los problemas de fiabilidad detectados en
 `docs/QUILL_EVALUACION_APPS.md` (§7.1 y §8.1). Todo el trabajo está en el runtime C embebido, la
@@ -26,8 +26,8 @@ biblioteca estándar, el compilador HIR/legacy y algunos ajustes de las apps de 
 
 - `cargo test --release`: 133 passed, 0 failed.
 - `./target/release/quill test tests/`: 33 passed, 0 failed.
-- `./scripts/test_features.sh`: rc 0 (incluidos red/timeout y eprint variádico), log `<tmp>/test_features_after.log`.
-- `./scripts/validate.sh`: rc 0, `VALIDATION OK`, sin pasos omitidos (cargo tests 133/133, quill tests, ASan+UBSan+LSan GCC y Clang, arith, overflow, tooling, feature tests, meta-tests 18/18, fuzzing, mutation testing, benchmarks), revalidado tras la consolidación en `<tmp>/validate_full.log`.
+- `./scripts/test_features.sh`: rc 0 (incluidos red/timeout y eprint variádico), log `/tmp/quill/test_features_after.log`.
+- `./scripts/validate.sh`: rc 0, `VALIDATION OK`, sin pasos omitidos (cargo tests 133/133, quill tests, ASan+UBSan+LSan GCC y Clang, arith, overflow, tooling, feature tests, meta-tests 18/18, fuzzing, mutation testing, benchmarks), revalidado tras la consolidación en `/tmp/quill/validate_full.log`.
 - Suite compartida de apps (`python3 apps/tests/run_tests.py`): `[quill] 302`, `[c] 302`, `[rust] 302`, `906/906` y equivalencia de todas las salidas del benchmark (`MATCH`) con 0 errores HTTP.
 - Benchmarks: `apps/bench/results/bench_20261226_015442.json` (estado de esta misión) y
   `apps/bench/results/bench_20261226_021806.json` (tras la consolidación); baseline original en

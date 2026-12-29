@@ -1,6 +1,6 @@
 # Quill Runtime Red-Team Findings
 
-**Repository:** `<repo>`  
+**Repository:** `/path/to/quill`  
 **Branch:** `exp/concurrency-runtime`  
 **Commit:** `91db288`  
 **Scope:** `runtime/quill_rt.c` and `runtime/quill_rt.h`, including reachability through generated Quill programs and the compiler's runtime build flags in `src/main.rs`.
@@ -80,7 +80,7 @@ fn main() {
 Build and run:
 
 ```sh
-cd <repo>
+cd /path/to/quill
 timeout 60 target/release/quill build redteam/pocs/runtime/rt_deep_array_release.quill
 cd redteam/pocs/runtime
 ulimit -s 8192
@@ -102,11 +102,11 @@ The crash happens after the array has been built, during normal cleanup at the e
 Source: `redteam/pocs/runtime/rt_arr_release_deep.c`. The harness mirrors the compiler-generated hook pair for `Node { child: [Node] }`.
 
 ```sh
-cd <repo>
+cd /path/to/quill
 clang -std=c11 -g -O2 -I runtime runtime/quill_rt.c \
   redteam/pocs/runtime/rt_arr_release_deep.c -pthread -lm \
-  -o <tmp>/redteam_runtime/rt_arr_deep
-timeout 30 <tmp>/redteam_runtime/rt_arr_deep 200000
+  -o /tmp/quill/redteam_runtime/rt_arr_deep
+timeout 30 /tmp/quill/redteam_runtime/rt_arr_deep 200000
 ```
 
 Observed:
@@ -126,9 +126,9 @@ Build the harness with ASan + UBSan:
 clang -std=c11 -g -O1 -fsanitize=address,undefined \
   -fno-omit-frame-pointer -I runtime runtime/quill_rt.c \
   redteam/pocs/runtime/rt_arr_release_deep.c -pthread -lm \
-  -o <tmp>/redteam_runtime/rt_arr_deep_asan
+  -o /tmp/quill/redteam_runtime/rt_arr_deep_asan
 ASAN_OPTIONS=detect_leaks=0 timeout 60 \
-  <tmp>/redteam_runtime/rt_arr_deep_asan 100000
+  /tmp/quill/redteam_runtime/rt_arr_deep_asan 100000
 ```
 
 Representative output:
@@ -137,11 +137,11 @@ Representative output:
 built 100000
 AddressSanitizer:DEADLYSIGNAL
 ==425974==ERROR: AddressSanitizer: stack-overflow on address 0x7ffe338e5ff0
-    #0 0x55ce829b8540 in q_arr_release <repo>/runtime/quill_rt.c:1902:12
-    #1 0x55ce829b8661 in q_arr_release <repo>/runtime/quill_rt.c:1904:59
-    #2 0x55ce829b8661 in q_arr_release <repo>/runtime/quill_rt.c:1904:59
+    #0 0x55ce829b8540 in q_arr_release /path/to/quill/runtime/quill_rt.c:1902:12
+    #1 0x55ce829b8661 in q_arr_release /path/to/quill/runtime/quill_rt.c:1904:59
+    #2 0x55ce829b8661 in q_arr_release /path/to/quill/runtime/quill_rt.c:1904:59
 ...
-SUMMARY: AddressSanitizer: stack-overflow <repo>/runtime/quill_rt.c:1902:12 in q_arr_release
+SUMMARY: AddressSanitizer: stack-overflow /path/to/quill/runtime/quill_rt.c:1902:12 in q_arr_release
 ==425974==ABORTING
 ```
 
@@ -216,7 +216,7 @@ fn main() {
 Release build and run:
 
 ```sh
-cd <repo>
+cd /path/to/quill
 timeout 60 target/release/quill build --release \
   redteam/pocs/runtime/rt_json_cycle.quill --emit-c
 cd redteam/pocs/runtime
@@ -244,13 +244,13 @@ exit 134
 Source: `redteam/pocs/runtime/rt_json_cycle_runtime.c`.
 
 ```sh
-cd <repo>
+cd /path/to/quill
 clang -std=c11 -g -O1 -DNDEBUG -fsanitize=address,undefined \
   -fno-omit-frame-pointer -I runtime runtime/quill_rt.c \
   redteam/pocs/runtime/rt_json_cycle_runtime.c -pthread -lm \
-  -o <tmp>/redteam_runtime/rt_json_cycle_ndebug
+  -o /tmp/quill/redteam_runtime/rt_json_cycle_ndebug
 ASAN_OPTIONS=detect_leaks=1 timeout 30 \
-  <tmp>/redteam_runtime/rt_json_cycle_ndebug
+  /tmp/quill/redteam_runtime/rt_json_cycle_ndebug
 ```
 
 Representative output:
@@ -319,12 +319,12 @@ The JSON string parsers reject unescaped control characters below `0x20` and val
 Source: `redteam/pocs/runtime/rt_json_invalid_utf8.c`. It probes ASCII, a lone `0xFF` byte inside a JSON string, and the overlong sequence `0xC0 0x80`.
 
 ```sh
-cd <repo>
+cd /path/to/quill
 clang -std=c11 -g -O1 -fsanitize=address,undefined \
   -fno-omit-frame-pointer -I runtime runtime/quill_rt.c \
   redteam/pocs/runtime/rt_json_invalid_utf8.c -pthread -lm \
-  -o <tmp>/redteam_runtime/rt_json_invalid_utf8
-timeout 20 <tmp>/redteam_runtime/rt_json_invalid_utf8
+  -o /tmp/quill/redteam_runtime/rt_json_invalid_utf8
+timeout 20 /tmp/quill/redteam_runtime/rt_json_invalid_utf8
 ```
 
 Observed (hex inspection confirms the raw bytes are preserved):
@@ -370,9 +370,9 @@ Source: `redteam/pocs/runtime/rt_thread_join_tsan.c`
 ```sh
 clang -std=gnu11 -g -O1 -fsanitize=thread -pthread -I runtime \
   runtime/quill_rt.c redteam/pocs/runtime/rt_thread_join_tsan.c -lm \
-  -o <tmp>/redteam_runtime/rt_thread_join_tsan
+  -o /tmp/quill/redteam_runtime/rt_thread_join_tsan
 TSAN_OPTIONS=halt_on_error=1 timeout 120 \
-  <tmp>/redteam_runtime/rt_thread_join_tsan
+  /tmp/quill/redteam_runtime/rt_thread_join_tsan
 ```
 
 ### Shared refcounts and TLS pools
@@ -386,9 +386,9 @@ Source: `redteam/pocs/runtime/rt_refcount_tsan.c`
 ```sh
 clang -std=c11 -g -O1 -fsanitize=thread -pthread -I runtime \
   runtime/quill_rt.c redteam/pocs/runtime/rt_refcount_tsan.c -lm \
-  -o <tmp>/redteam_runtime/rt_refcount_tsan
+  -o /tmp/quill/redteam_runtime/rt_refcount_tsan
 TSAN_OPTIONS=halt_on_error=1 timeout 120 \
-  <tmp>/redteam_runtime/rt_refcount_tsan
+  /tmp/quill/redteam_runtime/rt_refcount_tsan
 ```
 
 ### Other hypotheses checked
@@ -425,7 +425,7 @@ TSAN_OPTIONS=halt_on_error=1 timeout 120 \
 
 ## PoC Index
 
-All files are under `<repo>/redteam/pocs/runtime/`:
+All files are under `/path/to/quill/redteam/pocs/runtime/`:
 
 - `rt_deep_array_release.quill` — language-level recursive struct/array depth PoC (RT-01).
 - `rt_arr_release_deep.c` — runtime harness mirroring generated drop/retain hooks (RT-01).

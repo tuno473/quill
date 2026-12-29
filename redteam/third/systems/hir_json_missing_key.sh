@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 # Mission finding HIR-JSON-GET (found by independent runtime re-attack):
 # the default HIR backend emitted `q_json_get()` for `.get(key)` with no NULL
 # guard. A missing key yields a NULL QJson* and any use of the value segfaults
@@ -8,8 +9,8 @@
 # Exit 0 = reproduced (crash without diagnostic), exit 1 = NOT REPRODUCED
 # (controlled panic rc=134 with "json key not found").
 set -u
-Q="${QUILL:-./target/release/quill}"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/quill-hir_json.XXXXXX")"
+Q="${QUILL:-$ROOT/target/release/quill}"
+WORK="$(mktemp -d /tmp/quill-hir_json.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/src"
 cat > "$WORK/src/main.quill" <<'EOF'

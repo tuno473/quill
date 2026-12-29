@@ -3,8 +3,8 @@
 C preprocessor directive injection into the generated .quill/main.c."""
 import os, shutil, subprocess, sys, tempfile
 
-Q = sys.argv[1] if len(sys.argv) > 1 else "./target/release/quill"
-work = tempfile.mkdtemp(prefix="cmp01_", )
+Q = sys.argv[1] if len(sys.argv) > 1 else os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../../..", "target/release/quill"))
+work = tempfile.mkdtemp(prefix="cmp01_")
 try:
     modname = "m\n#error PWNED_BY_MODULE_NAME\n"
     with open(os.path.join(work, modname + ".quill"), "w") as f:

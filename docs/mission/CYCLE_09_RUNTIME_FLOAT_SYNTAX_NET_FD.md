@@ -1,10 +1,9 @@
 # Cycle 9 — Runtime float syntax and POSIX socket fd range
 
 **Base commit:** `da7eb1c` (docs after Cycle 8). **Fix commit:** `11d40be`. **Branch:** `exp/concurrency-runtime`.
-**Protected original `<baseline-repo>`:** unchanged (HEAD `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`, aggregate hash `1852cbdcbc796e281faeef5cd8d44d9a234b010f915f21e9e903f4326b0b150c`).
+**Protected original `/path/to/quill-baseline`:** unchanged (HEAD `8ef6d4919e729264c18dab42f7c3fc1359b09bdb`, aggregate hash `1852cbdcbc796e281faeef5cd8d44d9a234b010f915f21e9e903f4326b0b150c`).
 
-Both findings came from the independent runtime/JSON/net re-attack
-(`<session>`) of `46626f8` (runtime identical to
+Both findings came from the independent runtime/JSON/net re-attack of `46626f8` (runtime identical to
 `182c480`), which otherwise found all prior RT PoCs blocked and the runtime
 suites/fuzzers green. Both are Low-severity correctness/API bugs, not memory
 safety.

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
+ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 # Cycle 6 PoC: `quill fmt` (no args) discovers src/main.quill via exists(),
 # which follows an entry symlink, then fs::write() follows the same symlink
 # and rewrites a file outside the project root in place.
 set -u
-QUILL_BIN="${QUILL_BIN:-./target/release/quill}"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/quill-qfmt.XXXXXX")"
+QUILL_BIN="${QUILL_BIN:-$ROOT/target/release/quill}"
+mkdir -p /tmp/quill
+WORK="$(mktemp -d /tmp/quill/qfmt.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 
 mkdir -p "$WORK/proj/src" "$WORK/victim"

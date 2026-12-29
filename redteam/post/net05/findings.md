@@ -33,7 +33,7 @@ python3 redteam/post/net05/pocs/net05_queue.py 18103 16 apps/http_server/.quill/
 
 `net05_queue.py` opens N connections, sends a single partial request byte on each, then sends a complete `/health` request on a new connection and measures the response delay. `net05_probe.py` additionally tests trickled headers and staggered replacement.
 
-Evidence logs (`redteam/post/net05/evidence/`) are excluded from this public copy; regenerate them with `net05_queue.py` and `net05_probe.py`.
+Evidence logs: `redteam/post/net05/evidence/net05_queue.log` and `net05_sustained.log`.
 
 ## Measured results (2026-12-27, localhost)
 

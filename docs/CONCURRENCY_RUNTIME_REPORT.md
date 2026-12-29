@@ -1,7 +1,7 @@
 # Concurrencia real y escalabilidad del runtime
 
 Informe de la misión `exp/concurrency-runtime` (rama experimental sobre
-`<repo>`). Objetivo: eliminar la contención global del
+`/path/to/quill`). Objetivo: eliminar la contención global del
 runtime de Quill para que hilos reales escalen en strings, mapas, JSON y
 asignaciones, sin sacrificar seguridad de memoria, determinismo ni el
 rendimiento de un hilo.
@@ -125,7 +125,7 @@ hilo se indican debajo:
 
 Se recompiló el compilador con el runtime nuevo y se ejecutaron
 `ssg/scripts/test.sh` (167 checks en esta misión; 172 tras los tests posteriores + fuzzer, OK) y `ssg/scripts/bench.sh`
-completo (raw output excluded from this public copy; regenerate locally).
+completo (datos en `ssg/docs/bench-results.tsv`).
 
 Build completo (`full`, una muestra por escenario). **Esta tabla compara el
 mismo número de hilos antes y después del cambio de pools TLS**: «Antes» es el
@@ -271,8 +271,8 @@ algunas de sus afirmaciones. El estado de madurez completo está en
 `quill test tests/stdlib_test.quill` 1 passed; `scripts/check_concurrency.sh`
 OK con ASan+UBSan+LSan y TSan (12 checks); `ssg/scripts/test.sh` 172 passed,
 0 failed; benchmark de apps con equivalencia de salida en todos los checks
-(raw outputs excluded from this public copy); benchmark SSG regenerable con
-`ssg/scripts/bench.sh` (raw output excluded).
+(`apps/bench/results/bench_latest.json`); benchmark SSG regenerado en
+`ssg/docs/bench-results.tsv`.
 
 **Regresión medida de los refcounts atómicos:** A/B del mismo `main.c` del SSG
 (`-O3`, N=400): 97 ms con el runtime de `492a366` frente a 191 ms con el

@@ -229,6 +229,9 @@ run_panic_case builtin_int_float 'fn main() { let f = 1e300; println(int(f)); }'
 run_panic_case method_to_int 'fn main() { let f = 1e300; println(f.to_int()); }' 'float-to-int' 1
 run_panic_case pow_to_int 'fn main() { let p = pow(10.0, 400.0) as int; println(p); }' 'float-to-int' 1
 run_panic_case float_loop 'fn main() { var x = 9223372036854775807; var i = 0; while i < 3 { x += 1; i += 1; } println(x); }' 'integer overflow' 1
+run_panic_case reduction_overflow_guard_fails 'fn main() { var x = 9223372036854775807; for i in 0..3 { x += i % 7; } println(x); }' 'integer overflow' 1
+run_panic_case reduction_overflow_multiline $'fn main() {\n    var x = 9223372036854775807;\n    for i in 0..3 {\n        x += i % 7;\n    }\n    println(x);\n}' 'integer overflow' 4
+run_panic_case reduction_overflow_negative $'fn main() {\n    var x = -9223372036854775808;\n    for i in 0..3 {\n        x += -1;\n    }\n    println(x);\n}' 'integer overflow' 4
 
 # Multiline operator spans: panics must point at the operator line, not the left operand.
 run_panic_case div_zero_multiline $'fn main() {\n    var a = 1;\n    var b = 0;\n    println(a\n        / b);\n}' 'division by zero' 5
@@ -246,6 +249,7 @@ run_panic_case nested_cast_method_multiline $'fn main() {\n    let f = 1e300;\n 
 
 # Floating-point remainder must follow IEEE semantics and be UB-free.
 run_pass_case float_remainder $'fn main() {\n    let a = 5.5;\n    let b = 2.0;\n    let z = 0.0;\n    let one = 1.0;\n    assert(a % b == 1.5);\n    assert(5.5 % 2 == 1.5);\n    assert((-5.5) % 2.0 == -1.5);\n    assert(5.5 % (-2.0) == 1.5);\n    let r = one % z;\n    assert(r != r);\n    let inf = one / z;\n    assert(a % inf == 5.5);\n    let q = inf % b;\n    assert(q != q);\n    let negz = (-0.0) % b;\n    assert(negz == 0.0);\n    assert(one / negz < 0.0);\n    let big = 1e300;\n    assert(big % b == 0.0);\n    assert(big % 3.0 == 0.0);\n}'
+run_pass_case reduction_negative_safe $'fn main() {\n    var x = -9223372036854775805;\n    for i in 0..3 {\n        x += -1;\n    }\n    assert(x == -9223372036854775808);\n}'
 
 # Compile-time constant diagnostics (no accidental reliance on the C compiler).
 run_compile_error_case const_add 'fn main() { println(9223372036854775807 + 1); }' 'integer overflow in constant expression' 1
