@@ -50,8 +50,8 @@ def build_blood(blood, work_dir, name):
 def main():
     parser = argparse.ArgumentParser(description="Quill vs Blood runtime/RSS benchmark")
     parser.add_argument("--blood", default=os.environ.get("BLOOD") or shutil.which("blood"))
-    parser.add_argument("--rounds", type=int, default=7)
-    parser.add_argument("--warmup", type=int, default=2)
+    parser.add_argument("--rounds", type=int, default=15)
+    parser.add_argument("--warmup", type=int, default=3)
     parser.add_argument("--output", default=os.path.join(HERE, "results", "latest.json"))
     parser.add_argument("--taskset", default="", help="optional CPU list, passed to taskset -c")
     parser.add_argument("--cool-below", type=float, default=None, help="wait until package temp <= C between workloads")
@@ -73,6 +73,15 @@ def main():
             **sysmeta,
             "rounds": args.rounds,
             "warmup": args.warmup,
+            "statistics": {
+                "primary": "median",
+                "ci95": "exact distribution-free order-statistic interval for the median",
+                "rounds_ci95_coverage": (
+                    round(suite.median_ci(list(range(args.rounds)))["coverage"], 6)
+                    if suite.median_ci(list(range(args.rounds))) is not None
+                    else None
+                ),
+            },
             "taskset": args.taskset or None,
             "cool_below_c": args.cool_below,
             "cool_timeout_s": args.cool_timeout,
@@ -84,7 +93,12 @@ def main():
             "quill_flags": "--release (cc -std=c11 -O3 -DNDEBUG -flto; no --native)",
             "quill_target": "default portable x86-64 (no --native)",
             "quill_cc": suite.get_version(["cc", "--version"]),
-            "blood_flags": "blood build default release (LTO off, overflow checks on; BLOOD_CC/BLOOD_CPU respected)",
+            "blood_flags": "blood build default release (LTO off; scalar functions use @overflow(wrap); BLOOD_CC/BLOOD_CPU respected)",
+            "scalar_overflow_policy": (
+                "64-bit signed two's-complement wrapping on scalar workloads: "
+                "Quill explicit wrapping_*, Blood @overflow(wrap), C/C++ -fwrapv, "
+                "Rust -C overflow-checks=off, Go native; division checks stay per language"
+            ),
             "blood_target": os.environ.get("BLOOD_CPU") or "blood default (x86-64-v3 on x86_64)",
             "quill_version": suite.get_version([QUILL, "--version"]),
             "blood_version": suite.get_version([args.blood, "--version"]),
@@ -169,7 +183,10 @@ def main():
             print(
                 f"{name:11s} quill={q:8.3f} ms blood={b:8.3f} ms "
                 f"speedup={b / q:5.2f}x rss_q={data['quill']['peak_rss_kib']} "
-                f"rss_b={data['blood']['peak_rss_kib']} out={data['quill']['stdout']!r}"
+                f"rss_b={data['blood']['peak_rss_kib']} "
+                f"ci_q={data['quill']['median_ci95_ms']} "
+                f"ci_b={data['blood']['median_ci95_ms']} "
+                f"out={data['quill']['stdout']!r}"
             )
     os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
     with open(args.output, "w") as f:

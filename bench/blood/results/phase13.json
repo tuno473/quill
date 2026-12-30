@@ -1,0 +1,2383 @@
+{
+  "meta": {
+    "timestamp": "2026-12-30T14:23:00Z",
+    "git_commit": "0765909d958ab99e2f99f2c9af81915adf1e4b26",
+    "source": {
+      "git_commit": "0765909d958ab99e2f99f2c9af81915adf1e4b26",
+      "git_tree": "41e04901620b260b44eeb544bf089e0b0828d255",
+      "worktree_sha256": "156ead80cd4b970acb228aebeb34520baf950db32956b3fc2ded6a13a544c50f",
+      "worktree_dirty": true,
+      "dirty_paths": 30
+    },
+    "platform": "Linux-7.3.10-2-ai-hw-x86_64-with-glibc2.44",
+    "machine": "x86_64",
+    "os_release": {
+      "ID": "cachyos",
+      "PRETTY_NAME": "CachyOS"
+    },
+    "libc": "glibc 2.44",
+    "kernel": "7.3.10-2-ai-hw",
+    "hardware": {
+      "cpu_model": "11th Gen Intel(R) Core(TM) i5-11400H @ 2.70GHz",
+      "cpu_count": 12,
+      "mem_total_kib": 16102168,
+      "kernel": "7.3.10-2-ai-hw"
+    },
+    "loadavg_start": [
+      1.62,
+      0.6,
+      0.62
+    ],
+    "cpu_control": {
+      "governor": "powersave",
+      "energy_performance_preference": "balance_performance",
+      "scaling_driver": "intel_pstate",
+      "cpu_max_freq_khz": 4500000
+    },
+    "rounds": 15,
+    "warmup": 3,
+    "statistics": {
+      "primary": "median",
+      "ci95": "exact distribution-free order-statistic interval for the median",
+      "rounds_ci95_coverage": 0.964844
+    },
+    "taskset": "2",
+    "cool_below_c": null,
+    "cool_timeout_s": 120.0,
+    "order": {
+      "seed": 20261230,
+      "algorithm": "ABBA/BAAB randomized pairs",
+      "workload_order": [
+        "startup",
+        "scalar",
+        "mem_rc",
+        "containers",
+        "str_ops",
+        "json_rt",
+        "scalar_mod_var",
+        "scalar_mul_mod",
+        "scalar_neg_div",
+        "scalar_branch"
+      ]
+    },
+    "quill_flags": "--release (cc -std=c11 -O3 -DNDEBUG -flto; no --native)",
+    "quill_target": "default portable x86-64 (no --native)",
+    "quill_cc": "cc (GCC) 16.2.1 20260810",
+    "blood_flags": "blood build default release (LTO off; scalar functions use @overflow(wrap); BLOOD_CC/BLOOD_CPU respected)",
+    "scalar_overflow_policy": "64-bit signed two's-complement wrapping on scalar workloads: Quill explicit wrapping_*, Blood @overflow(wrap), C/C++ -fwrapv, Rust -C overflow-checks=off, Go native; division checks stay per language",
+    "blood_target": "blood default (x86-64-v3 on x86_64)",
+    "quill_version": "quill 0.1.0",
+    "blood_version": "blood 0.0.26 (#9278c48e, store vintage #33f2e756)",
+    "blood_cc": "/usr/lib/llvm22/bin/clang",
+    "blood_cc_version": "clang version 22.1.8",
+    "blood_cache_dir_configured": false,
+    "compilers": {
+      "quill": "quill 0.1.0",
+      "blood": "blood 0.0.26 (#9278c48e, store vintage #33f2e756)",
+      "cc": "cc (GCC) 16.2.1 20260810",
+      "blood_cc": "clang version 22.1.8"
+    },
+    "binaries": {
+      "quill_compiler": {
+        "path": "target/release/quill",
+        "sha256": "e44ad1b1ba7d381ae8f1d364a65da0e853ecdc7ee7e36e432c20cc7cd3211e39"
+      },
+      "blood_compiler": {
+        "name": "blood",
+        "sha256": "f6f1c44da629d35f7fc79dfb3fe16bbc4ed8aaeaba0877659229b579e2413f40"
+      }
+    }
+  },
+  "workloads": {
+    "startup": {
+      "quill": {
+        "binary_bytes": 16544,
+        "binary_sha256": "f7858cb7be0769a48b8a14056689ccaf5eaf6936d65029fbc7cadf1c27ff6ad1",
+        "build_ms": 335.27,
+        "samples_ms": [
+          0.273,
+          0.292,
+          0.277,
+          0.269,
+          0.278,
+          0.266,
+          0.305,
+          0.279,
+          0.285,
+          0.283,
+          0.277,
+          0.273,
+          0.283,
+          0.278,
+          0.275
+        ],
+        "rss_kib": [
+          1816,
+          1816,
+          1816,
+          1816,
+          1816,
+          1816,
+          1816,
+          1816,
+          1816,
+          1816,
+          1816,
+          1816,
+          1816,
+          1816,
+          1816
+        ],
+        "median_ms": 0.278,
+        "median_ci95_ms": [
+          0.273,
+          0.283
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 0.28,
+        "min_ms": 0.266,
+        "max_ms": 0.305,
+        "iqr_ms": 0.01,
+        "stdev_ms": 0.01,
+        "ci95_ms": [
+          0.273,
+          0.283
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          0.274,
+          0.285
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1816,
+        "stdout": "ok"
+      },
+      "blood": {
+        "binary_bytes": 104688,
+        "binary_sha256": "a3fba13ecad0ca37e75cae00536d68894f8a8e5f352bc4759bd1aa412542e3f7",
+        "build_ms": 218.41,
+        "samples_ms": [
+          0.295,
+          0.307,
+          0.281,
+          0.275,
+          0.295,
+          0.273,
+          0.283,
+          0.293,
+          0.284,
+          0.289,
+          0.287,
+          0.282,
+          0.29,
+          0.292,
+          0.293
+        ],
+        "rss_kib": [
+          1816,
+          1816,
+          1816,
+          1816,
+          1812,
+          1816,
+          1816,
+          1816,
+          1816,
+          1816,
+          1816,
+          1816,
+          1812,
+          1816,
+          1816
+        ],
+        "median_ms": 0.289,
+        "median_ci95_ms": [
+          0.282,
+          0.293
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 0.288,
+        "min_ms": 0.273,
+        "max_ms": 0.307,
+        "iqr_ms": 0.011,
+        "stdev_ms": 0.009,
+        "ci95_ms": [
+          0.282,
+          0.293
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          0.283,
+          0.293
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1816,
+        "stdout": "ok"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 799135,
+          "median": 3961194.0,
+          "max": 4178476
+        },
+        "package_temp_c": {
+          "min": 67.0,
+          "median": 67.0,
+          "max": 67.0
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 12713977923960689597,
+        "warmup": [
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ]
+        ],
+        "rounds": [
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ]
+        ]
+      },
+      "cool_before_c": null
+    },
+    "scalar": {
+      "quill": {
+        "binary_bytes": 16648,
+        "binary_sha256": "ee984fdf4746fa708233bf97084f7991d36811f62d48e73cad83efcbb4fcce9f",
+        "build_ms": 369.2,
+        "samples_ms": [
+          68.903,
+          68.411,
+          68.746,
+          68.47,
+          68.352,
+          68.632,
+          68.739,
+          69.153,
+          68.423,
+          68.652,
+          69.092,
+          68.4,
+          69.118,
+          69.052,
+          68.675
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944
+        ],
+        "median_ms": 68.675,
+        "median_ci95_ms": [
+          68.423,
+          69.052
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 68.721,
+        "min_ms": 68.352,
+        "max_ms": 69.153,
+        "iqr_ms": 0.629,
+        "stdev_ms": 0.284,
+        "ci95_ms": [
+          68.423,
+          69.052
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          68.564,
+          68.878
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944,
+        "stdout": "599999994 5702887"
+      },
+      "blood": {
+        "binary_bytes": 130992,
+        "binary_sha256": "ef7a02e556eec369e1468c8930f5b1a73c81e42eafc6334bf6fe9a6f0f65708f",
+        "build_ms": 221.08,
+        "samples_ms": [
+          74.055,
+          73.832,
+          74.535,
+          74.124,
+          73.896,
+          74.219,
+          74.126,
+          74.137,
+          74.122,
+          73.97,
+          73.887,
+          73.879,
+          73.974,
+          74.435,
+          74.055
+        ],
+        "rss_kib": [
+          1948,
+          1944,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948
+        ],
+        "median_ms": 74.055,
+        "median_ci95_ms": [
+          73.896,
+          74.137
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 74.083,
+        "min_ms": 73.832,
+        "max_ms": 74.535,
+        "iqr_ms": 0.241,
+        "stdev_ms": 0.2,
+        "ci95_ms": [
+          73.896,
+          74.137
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          73.972,
+          74.194
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1948,
+        "stdout": "599999994 5702887"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 990894,
+          "median": 4500000.0,
+          "max": 4500045
+        },
+        "package_temp_c": {
+          "min": 67.0,
+          "median": 90.0,
+          "max": 93.0
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 6769611778864273566,
+        "warmup": [
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ]
+        ],
+        "rounds": [
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ]
+        ]
+      },
+      "cool_before_c": null
+    },
+    "mem_rc": {
+      "quill": {
+        "binary_bytes": 26304,
+        "binary_sha256": "3ad75f06f28419686218426dbc6d64ddc589d401dd576cf7820019cced1cce78",
+        "build_ms": 404.16,
+        "samples_ms": [
+          4.701,
+          4.652,
+          4.721,
+          4.765,
+          5.019,
+          4.686,
+          4.732,
+          4.653,
+          4.509,
+          4.586,
+          4.857,
+          4.822,
+          4.677,
+          4.844,
+          4.749
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1940,
+          1944,
+          1944,
+          1944,
+          1944
+        ],
+        "median_ms": 4.721,
+        "median_ci95_ms": [
+          4.653,
+          4.822
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 4.732,
+        "min_ms": 4.509,
+        "max_ms": 5.019,
+        "iqr_ms": 0.169,
+        "stdev_ms": 0.122,
+        "ci95_ms": [
+          4.653,
+          4.822
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          4.664,
+          4.799
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944,
+        "stdout": "8"
+      },
+      "blood": {
+        "binary_bytes": 164752,
+        "binary_sha256": "d3d275ca5aff2e8a91c285f29e5addc278ac752825319bd6ac6c708c9b6f8d4e",
+        "build_ms": 247.92,
+        "samples_ms": [
+          16.501,
+          16.602,
+          16.438,
+          16.633,
+          16.51,
+          16.57,
+          16.463,
+          16.576,
+          16.559,
+          16.536,
+          16.543,
+          16.537,
+          16.382,
+          16.573,
+          16.597
+        ],
+        "rss_kib": [
+          2152,
+          2148,
+          2156,
+          2164,
+          2156,
+          2136,
+          2164,
+          2164,
+          2164,
+          2132,
+          2136,
+          2144,
+          2128,
+          2160,
+          2164
+        ],
+        "median_ms": 16.543,
+        "median_ci95_ms": [
+          16.501,
+          16.576
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 16.535,
+        "min_ms": 16.382,
+        "max_ms": 16.633,
+        "iqr_ms": 0.075,
+        "stdev_ms": 0.067,
+        "ci95_ms": [
+          16.501,
+          16.576
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          16.498,
+          16.572
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2164,
+        "stdout": "8"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 1097556,
+          "median": 4376170.5,
+          "max": 4479956
+        },
+        "package_temp_c": {
+          "min": 74.0,
+          "median": 74.0,
+          "max": 74.0
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 17601830280451637894,
+        "warmup": [
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ]
+        ],
+        "rounds": [
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ]
+        ]
+      },
+      "cool_before_c": null
+    },
+    "containers": {
+      "quill": {
+        "binary_bytes": 30688,
+        "binary_sha256": "d12c6a6f06c74eff0befc4da93e7ba5c04862751bb720cb33d21a97305bf5ba5",
+        "build_ms": 492.04,
+        "samples_ms": [
+          15.54,
+          14.362,
+          14.727,
+          14.464,
+          14.843,
+          14.841,
+          14.584,
+          14.63,
+          14.697,
+          14.166,
+          14.176,
+          14.696,
+          14.692,
+          14.73,
+          14.373
+        ],
+        "rss_kib": [
+          2072,
+          2072,
+          2072,
+          2068,
+          2072,
+          2072,
+          2072,
+          2072,
+          2072,
+          2072,
+          2072,
+          2072,
+          2072,
+          2072,
+          2072
+        ],
+        "median_ms": 14.692,
+        "median_ci95_ms": [
+          14.373,
+          14.73
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 14.635,
+        "min_ms": 14.166,
+        "max_ms": 15.54,
+        "iqr_ms": 0.357,
+        "stdev_ms": 0.332,
+        "ci95_ms": [
+          14.373,
+          14.73
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          14.451,
+          14.818
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2072,
+        "stdout": "3999999999879 60 16 1000 2000001"
+      },
+      "blood": {
+        "binary_bytes": 148280,
+        "binary_sha256": "270a5efe25811c72811a5ae02ad558d5c419c17132d3f896c3aaf154a0cebf23",
+        "build_ms": 234.75,
+        "samples_ms": [
+          22.415,
+          22.558,
+          22.535,
+          22.737,
+          22.421,
+          22.454,
+          22.567,
+          22.583,
+          22.578,
+          22.615,
+          22.599,
+          22.798,
+          22.551,
+          22.56,
+          22.807
+        ],
+        "rss_kib": [
+          2272,
+          2268,
+          2272,
+          2272,
+          2272,
+          2268,
+          2272,
+          2264,
+          2272,
+          2272,
+          2272,
+          2264,
+          2272,
+          2268,
+          2272
+        ],
+        "median_ms": 22.567,
+        "median_ci95_ms": [
+          22.535,
+          22.615
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 22.585,
+        "min_ms": 22.415,
+        "max_ms": 22.807,
+        "iqr_ms": 0.08,
+        "stdev_ms": 0.119,
+        "ci95_ms": [
+          22.535,
+          22.615
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          22.519,
+          22.651
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2272,
+        "stdout": "3999999999879 60 16 1000 2000001"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 801765,
+          "median": 4200000.0,
+          "max": 4463803
+        },
+        "package_temp_c": {
+          "min": 77.0,
+          "median": 77.0,
+          "max": 77.0
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 222021810197908227,
+        "warmup": [
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ]
+        ],
+        "rounds": [
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ]
+        ]
+      },
+      "cool_before_c": null
+    },
+    "str_ops": {
+      "quill": {
+        "binary_bytes": 35816,
+        "binary_sha256": "86d0edd96d6eb6f34352c58a96e5cb66dafff6a86eb5726d4b92a071b3b6f7e9",
+        "build_ms": 639.69,
+        "samples_ms": [
+          0.964,
+          0.974,
+          0.945,
+          0.947,
+          0.92,
+          0.975,
+          0.922,
+          0.922,
+          0.92,
+          0.909,
+          0.911,
+          0.918,
+          0.925,
+          0.914,
+          1.0
+        ],
+        "rss_kib": [
+          4120,
+          4120,
+          4120,
+          4120,
+          4120,
+          4116,
+          4120,
+          4120,
+          4120,
+          4120,
+          4120,
+          4120,
+          4120,
+          4120,
+          4120
+        ],
+        "median_ms": 0.922,
+        "median_ci95_ms": [
+          0.918,
+          0.964
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 0.938,
+        "min_ms": 0.909,
+        "max_ms": 1.0,
+        "iqr_ms": 0.046,
+        "stdev_ms": 0.028,
+        "ci95_ms": [
+          0.918,
+          0.964
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          0.922,
+          0.953
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 4120,
+        "stdout": "20001 340000 340000"
+      },
+      "blood": {
+        "binary_bytes": 167944,
+        "binary_sha256": "40908ad544e221845a0265c825d2b7c653166d2904f7cdcbe4d1258aa10b628e",
+        "build_ms": 277.68,
+        "samples_ms": [
+          1.029,
+          1.132,
+          0.999,
+          1.005,
+          1.063,
+          1.001,
+          1.003,
+          0.996,
+          1.031,
+          1.055,
+          0.993,
+          0.997,
+          0.997,
+          0.987,
+          0.993
+        ],
+        "rss_kib": [
+          3316,
+          3320,
+          3288,
+          3320,
+          3308,
+          3320,
+          3316,
+          3320,
+          3296,
+          3284,
+          3320,
+          3300,
+          3292,
+          3296,
+          3316
+        ],
+        "median_ms": 1.001,
+        "median_ci95_ms": [
+          0.996,
+          1.031
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 1.019,
+        "min_ms": 0.987,
+        "max_ms": 1.132,
+        "iqr_ms": 0.035,
+        "stdev_ms": 0.039,
+        "ci95_ms": [
+          0.996,
+          1.031
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          0.997,
+          1.04
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 3320,
+        "stdout": "20001 340000 340000"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 3889137,
+          "median": 4101814.0,
+          "max": 4200054
+        },
+        "package_temp_c": {
+          "min": 71.0,
+          "median": 71.0,
+          "max": 71.0
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 17714701774112760432,
+        "warmup": [
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ]
+        ],
+        "rounds": [
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ]
+        ]
+      },
+      "cool_before_c": null
+    },
+    "json_rt": {
+      "quill": {
+        "binary_bytes": 61360,
+        "binary_sha256": "65060f2f9db1c5bfd938b742ded59573301cddd0ad5f3e474670cb3f09834062",
+        "build_ms": 532.77,
+        "samples_ms": [
+          4.498,
+          4.523,
+          4.448,
+          4.561,
+          4.477,
+          4.488,
+          4.506,
+          4.504,
+          4.491,
+          4.524,
+          4.528,
+          4.493,
+          4.576,
+          4.54,
+          4.563
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944
+        ],
+        "median_ms": 4.506,
+        "median_ci95_ms": [
+          4.491,
+          4.54
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 4.515,
+        "min_ms": 4.448,
+        "max_ms": 4.576,
+        "iqr_ms": 0.049,
+        "stdev_ms": 0.035,
+        "ci95_ms": [
+          4.491,
+          4.54
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          4.495,
+          4.534
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944,
+        "stdout": "60000 87"
+      },
+      "blood": {
+        "binary_bytes": 223096,
+        "binary_sha256": "57f26fb7837050d1251868f68df30527bed71a5ccd324f420b6cdea8765cf059",
+        "build_ms": 321.91,
+        "samples_ms": [
+          4.96,
+          4.951,
+          5.026,
+          4.974,
+          4.945,
+          4.955,
+          4.954,
+          4.973,
+          4.97,
+          5.012,
+          5.007,
+          4.954,
+          4.912,
+          5.202,
+          5.018
+        ],
+        "rss_kib": [
+          2140,
+          2136,
+          2156,
+          2156,
+          2156,
+          2144,
+          2156,
+          2156,
+          2156,
+          2156,
+          2156,
+          2156,
+          2156,
+          2136,
+          2152
+        ],
+        "median_ms": 4.97,
+        "median_ci95_ms": [
+          4.954,
+          5.012
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 4.988,
+        "min_ms": 4.912,
+        "max_ms": 5.202,
+        "iqr_ms": 0.058,
+        "stdev_ms": 0.067,
+        "ci95_ms": [
+          4.954,
+          5.012
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          4.95,
+          5.025
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2156,
+        "stdout": "60000 87"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 4100041,
+          "median": 4280128.0,
+          "max": 4388727
+        },
+        "package_temp_c": {
+          "min": 71.0,
+          "median": 71.0,
+          "max": 71.0
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 14873148194344860087,
+        "warmup": [
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ]
+        ],
+        "rounds": [
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ]
+        ]
+      },
+      "cool_before_c": null
+    },
+    "scalar_mod_var": {
+      "quill": {
+        "binary_bytes": 16320,
+        "binary_sha256": "c270dc7dedcbfc4c2d910505b18fc94fe5c9ad1c972635120981ae99ec62a133",
+        "build_ms": 335.62,
+        "samples_ms": [
+          63.109,
+          63.62,
+          63.03,
+          63.08,
+          63.245,
+          63.523,
+          63.412,
+          63.22,
+          63.285,
+          63.139,
+          63.425,
+          63.302,
+          63.281,
+          63.277,
+          63.47
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944
+        ],
+        "median_ms": 63.281,
+        "median_ci95_ms": [
+          63.139,
+          63.425
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 63.295,
+        "min_ms": 63.03,
+        "max_ms": 63.62,
+        "iqr_ms": 0.286,
+        "stdev_ms": 0.17,
+        "ci95_ms": [
+          63.139,
+          63.425
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          63.201,
+          63.388
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944,
+        "stdout": "479791219"
+      },
+      "blood": {
+        "binary_bytes": 130480,
+        "binary_sha256": "6a93bd4f7c0241a3eb595c07d502f9a204d2ea057475a46934611730f606e8bf",
+        "build_ms": 217.43,
+        "samples_ms": [
+          82.21,
+          82.126,
+          82.373,
+          82.02,
+          82.256,
+          82.158,
+          82.332,
+          82.212,
+          82.311,
+          82.313,
+          82.153,
+          82.268,
+          85.612,
+          84.439,
+          82.565
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1940,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944
+        ],
+        "median_ms": 82.268,
+        "median_ci95_ms": [
+          82.158,
+          82.373
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 82.623,
+        "min_ms": 82.02,
+        "max_ms": 85.612,
+        "iqr_ms": 0.215,
+        "stdev_ms": 1.008,
+        "ci95_ms": [
+          82.158,
+          82.373
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          82.065,
+          83.181
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944,
+        "stdout": "479791219"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 800516,
+          "median": 4499954.0,
+          "max": 4500045
+        },
+        "package_temp_c": {
+          "min": 70.0,
+          "median": 74.0,
+          "max": 74.0
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 4447109480895069478,
+        "warmup": [
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ]
+        ],
+        "rounds": [
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ]
+        ]
+      },
+      "cool_before_c": null
+    },
+    "scalar_mul_mod": {
+      "quill": {
+        "binary_bytes": 16320,
+        "binary_sha256": "37a4f00ef65cc81b410459f04ca6ee7c37bedf8c1d6330c079062b0bbe46eaab",
+        "build_ms": 336.42,
+        "samples_ms": [
+          54.2,
+          54.561,
+          54.222,
+          54.567,
+          54.255,
+          54.279,
+          54.179,
+          54.672,
+          54.318,
+          54.103,
+          54.124,
+          54.245,
+          54.309,
+          54.445,
+          54.161
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1924,
+          1944,
+          1944,
+          1944,
+          1944,
+          1940,
+          1944,
+          1944,
+          1944,
+          1940,
+          1944,
+          1944
+        ],
+        "median_ms": 54.255,
+        "median_ci95_ms": [
+          54.179,
+          54.445
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 54.309,
+        "min_ms": 54.103,
+        "max_ms": 54.672,
+        "iqr_ms": 0.266,
+        "stdev_ms": 0.174,
+        "ci95_ms": [
+          54.179,
+          54.445
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          54.213,
+          54.406
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944,
+        "stdout": "803493042"
+      },
+      "blood": {
+        "binary_bytes": 130544,
+        "binary_sha256": "f28725f7be116c3b4354ad3bd7b92407478e6d862eea4a8b89b63b47a27705ce",
+        "build_ms": 218.99,
+        "samples_ms": [
+          66.078,
+          66.141,
+          66.262,
+          66.315,
+          65.872,
+          66.122,
+          65.919,
+          66.126,
+          65.998,
+          66.209,
+          66.056,
+          66.423,
+          66.0,
+          66.629,
+          65.94
+        ],
+        "rss_kib": [
+          1948,
+          1944,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948
+        ],
+        "median_ms": 66.122,
+        "median_ci95_ms": [
+          65.998,
+          66.262
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 66.139,
+        "min_ms": 65.872,
+        "max_ms": 66.629,
+        "iqr_ms": 0.264,
+        "stdev_ms": 0.204,
+        "ci95_ms": [
+          65.998,
+          66.262
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          66.026,
+          66.252
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1948,
+        "stdout": "803493042"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 800624,
+          "median": 4500000.0,
+          "max": 4500045
+        },
+        "package_temp_c": {
+          "min": 67.0,
+          "median": 72.0,
+          "max": 72.0
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 2335022989076115582,
+        "warmup": [
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ]
+        ],
+        "rounds": [
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ]
+        ]
+      },
+      "cool_before_c": null
+    },
+    "scalar_neg_div": {
+      "quill": {
+        "binary_bytes": 16320,
+        "binary_sha256": "fd21d01f2907b450752b98b151381c42c13e8e1e1a901753476addb42b735606",
+        "build_ms": 335.83,
+        "samples_ms": [
+          27.372,
+          27.538,
+          27.341,
+          27.917,
+          27.115,
+          27.122,
+          27.201,
+          27.404,
+          27.374,
+          27.188,
+          27.269,
+          27.363,
+          27.29,
+          27.622,
+          27.228
+        ],
+        "rss_kib": [
+          1940,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944
+        ],
+        "median_ms": 27.341,
+        "median_ci95_ms": [
+          27.201,
+          27.404
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 27.356,
+        "min_ms": 27.115,
+        "max_ms": 27.917,
+        "iqr_ms": 0.203,
+        "stdev_ms": 0.21,
+        "ci95_ms": [
+          27.201,
+          27.404
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          27.24,
+          27.472
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944,
+        "stdout": "-64285789285710"
+      },
+      "blood": {
+        "binary_bytes": 130800,
+        "binary_sha256": "e4cba7f8ffb837025267ec9f3e1d39fc1d96f42091edb1763c20904bccb82f58",
+        "build_ms": 234.19,
+        "samples_ms": [
+          10.496,
+          10.549,
+          10.427,
+          10.437,
+          10.343,
+          10.363,
+          10.34,
+          10.516,
+          10.471,
+          10.352,
+          10.391,
+          10.34,
+          10.463,
+          10.738,
+          10.356
+        ],
+        "rss_kib": [
+          1948,
+          1948,
+          1948,
+          1948,
+          1944,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1944,
+          1948,
+          1948,
+          1948
+        ],
+        "median_ms": 10.427,
+        "median_ci95_ms": [
+          10.352,
+          10.496
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 10.439,
+        "min_ms": 10.34,
+        "max_ms": 10.738,
+        "iqr_ms": 0.144,
+        "stdev_ms": 0.108,
+        "ci95_ms": [
+          10.352,
+          10.496
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          10.379,
+          10.499
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1948,
+        "stdout": "-64285789285710"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 4106757,
+          "median": 4463454.0,
+          "max": 4486716
+        },
+        "package_temp_c": {
+          "min": 69.0,
+          "median": 69.0,
+          "max": 69.0
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 6270991668918487800,
+        "warmup": [
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ]
+        ],
+        "rounds": [
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ]
+        ]
+      },
+      "cool_before_c": null
+    },
+    "scalar_branch": {
+      "quill": {
+        "binary_bytes": 16320,
+        "binary_sha256": "61d0324c19a87ed16f3c6330906d85e80b4afeee469f8136d102cdb05d922b95",
+        "build_ms": 340.18,
+        "samples_ms": [
+          334.401,
+          333.602,
+          333.768,
+          334.342,
+          335.713,
+          333.142,
+          333.646,
+          335.545,
+          335.273,
+          333.832,
+          333.88,
+          334.161,
+          334.365,
+          334.512,
+          333.809
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944
+        ],
+        "median_ms": 334.161,
+        "median_ci95_ms": [
+          333.768,
+          334.512
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 334.266,
+        "min_ms": 333.142,
+        "max_ms": 335.713,
+        "iqr_ms": 0.744,
+        "stdev_ms": 0.743,
+        "ci95_ms": [
+          333.768,
+          334.512
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          333.854,
+          334.678
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944,
+        "stdout": "277182223"
+      },
+      "blood": {
+        "binary_bytes": 130352,
+        "binary_sha256": "b8e4ee5813080af6c60c7abd589c65163367f35df263995d2aa752abd39ab211",
+        "build_ms": 226.42,
+        "samples_ms": [
+          212.645,
+          212.59,
+          213.236,
+          212.679,
+          212.973,
+          213.229,
+          213.737,
+          213.427,
+          212.949,
+          212.778,
+          212.911,
+          213.468,
+          212.717,
+          212.983,
+          212.863
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1936,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944
+        ],
+        "median_ms": 212.949,
+        "median_ci95_ms": [
+          212.717,
+          213.236
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 213.012,
+        "min_ms": 212.59,
+        "max_ms": 213.737,
+        "iqr_ms": 0.519,
+        "stdev_ms": 0.339,
+        "ci95_ms": [
+          212.717,
+          213.236
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          212.825,
+          213.2
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944,
+        "stdout": "277182223"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 1257540,
+          "median": 4500000.0,
+          "max": 4500045
+        },
+        "package_temp_c": {
+          "min": 70.0,
+          "median": 80.0,
+          "max": 81.0
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 15699205612094996233,
+        "warmup": [
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ]
+        ],
+        "rounds": [
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ]
+        ]
+      },
+      "cool_before_c": null
+    }
+  }
+}

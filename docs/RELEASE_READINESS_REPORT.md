@@ -304,7 +304,7 @@ blocker was found.
   blocking; mutating a shared `Json` graph concurrently is unsupported.
 - Contracts: `requires`/`ensures` are runtime checks only (no formal verifier).
 - Language shortcuts: no nested enum patterns; `match` exhaustiveness is a
-  runtime panic; strings byte-indexed with ASCII-only case functions; `float`
+  runtime panic; strings byte-indexed with Unicode-aware case functions; `float`
   not allowed as `Map` key.
 - CLI: no per-subcommand `--help`; no `quill.toml` search rules documented in
   `--help`; `QUILL_BACKEND=legacy` lacks Option/Result/`?`.

@@ -106,7 +106,7 @@ fn is_token(s: str) -> bool {
 fn drain_and_close(c: int) {
     net.shutdown(c, 1);
     let retimed = net.set_timeout(c, 50);
-    let deadline = time.clock_ms() + 300;
+    let deadline = time.clock_ms() + 100;
     var drained = 0;
     while drained < 1048576 && time.clock_ms() < deadline {
         let r = net.try_recv(c, 4096);
@@ -119,13 +119,20 @@ fn drain_and_close(c: int) {
 }
 
 fn recv_chunk(c: int, deadline: int) -> Result[str, str] {
-    // The per-connection inactivity timeout (net.set_timeout(c, 500)) bounds how
-    // long an idle peer can hold a worker; the total deadline still bounds a
-    // peer that trickles bytes within that inactivity window.
-    if time.clock_ms() > deadline {
+    // Cap each blocking recv at the remaining request budget so a peer that
+    // trickles bytes near the deadline cannot stretch it by a full 500 ms.
+    let remaining = deadline - time.clock_ms();
+    if remaining <= 0 {
+        return Err("timeout");
+    }
+    let wait = if remaining < 500 { remaining } else { 500 };
+    if wait < 500 && !net.set_timeout(c, wait) {
         return Err("timeout");
     }
     let r = net.try_recv(c, 8192);
+    if wait < 500 {
+        let restored = net.set_timeout(c, 500);
+    }
     if !r.is_err() {
         return Ok(r.unwrap());
     }

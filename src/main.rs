@@ -649,6 +649,14 @@ fn find_cc(preferred: &Option<String>) -> String {
     "cc".to_string()
 }
 
+fn cc_is_gcc(cc: &str) -> bool {
+    let Ok(out) = Command::new(cc).arg("--version").output() else {
+        return false;
+    };
+    let v = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+    (v.contains("gcc") || v.contains("free software foundation")) && !v.contains("clang")
+}
+
 // Every build writes into the shared <root>/.quill cache (runtime sources,
 // runtime object, generated C and the final binary). Serialize builds per
 // project root so concurrent `quill build` invocations cannot link a
@@ -1262,13 +1270,22 @@ fn build_binary(entry: &Path, root: &Path, flags: &Flags, quiet: bool) -> Result
     let bin_name = if cfg!(windows) { format!("{}.exe", stem) } else { stem.to_string() };
     let bin = cache.join(&bin_name);
     let opt = if flags.release { "-O3" } else { "-O2" };
+    // GCC's default LTO jobs are serial with many partitions; parallel LTO
+    // only pays off when there are enough CPUs to hide the link cost.
+    let parallel_lto = (flags.release || default_lto)
+        && cc_is_gcc(&cc)
+        && std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) >= 4;
     let mut cmd = Command::new(&cc);
     cmd.arg("-std=c11").arg(opt);
     if flags.debug {
         cmd.arg("-g");
     }
     if flags.release || default_lto {
-        cmd.arg("-flto");
+        if parallel_lto {
+            cmd.arg("-flto=auto").arg("-flto-partition=max");
+        } else {
+            cmd.arg("-flto");
+        }
     }
     if flags.release {
         cmd.arg("-DNDEBUG");

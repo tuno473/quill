@@ -50,6 +50,7 @@ step "SSG functional + fuzzer" bash ssg/scripts/test.sh
 step "portable overflow fallbacks" ./scripts/test_overflow_fallback.sh
 step "Windows cross-compile (zig cc, Wine when available)" ./scripts/check_windows_cross.sh
 step "M5 main Result contract probe" ./scripts/m5_main_result_probe.sh
+step "benchmark harness self-check (stats, order, gate)" python3 scripts/test_bench_harness.py
 step "tooling tests (verify, lsp, dwarf, ffi)" ./scripts/test_tooling.sh
 step "phase-2 feature tests (macros, generics, traits, closures, threads, net)" ./scripts/test_features.sh
 step "validation script meta-tests" ./scripts/test_validation_scripts.sh

@@ -1,9 +1,10 @@
 # Quill v0.1.0 — Platform Support Statement
 
 Date: 2026-12-30. Snapshots: `9ef810c` (sections 10–11 of
-`PERFORMANCE_REPORT.md`) and the phase-12 update (`4a30fbc` for code and
+`PERFORMANCE_REPORT.md`), the phase-12 update (`4a30fbc` for code and
 microbenchmarks, `55ec7ea` for the clean app benchmark; documentation
-committed afterwards).
+committed afterwards), and the phase-13 update (measured on `0765909` plus
+the phase-13 working tree; results and documentation committed afterwards).
 
 **Quill 0.1.0 is an experimental release.** It is not a declaration of full
 cross-platform compatibility, production maturity, or universal security. This
@@ -19,7 +20,7 @@ Validation was performed on:
 | Component | Verified value |
 |---|---|
 | Distribution | CachyOS Linux x86_64 (`ID=cachyos`, `ID_LIKE=arch`, rolling) |
-| Kernel | 7.3.10-1-ai-hw |
+| Kernel | 7.3.10-2-ai-hw (phase-13 runs and validation) |
 | Rust | rustc/cargo 1.99.1 (edition 2024) |
 | C compilers | gcc 16.2.1, clang 23.1.5 |
 | Python | 3.14.10 |
@@ -28,16 +29,17 @@ Validation was performed on:
 | QEMU (cross-architecture smoke only) | qemu-aarch64 11.1.3 |
 | Go (benchmarks and Go app ports) | 1.27.4 |
 
-On this host, the full validation gate was run for the phase-12 update (on the
-phase-12 working tree, before the results/docs commit): build, Rust and Quill
-tests, GCC and Clang ASan+UBSan+LSan memory
-suites, concurrency/TSan, arithmetic/security regressions, app and SSG suites,
-overflow fallbacks, Windows cross-compile + Wine smoke, tooling/feature tests,
-validation meta-tests, fuzzing (20,000 frontend cases + 100,000 runtime
-iterations), mutation testing (17/17), and benchmarks. `scripts/validate.sh
---fast` skips fuzzing and mutation (it exits 77 by design); those two steps are
-run separately. This is one host with one toolchain; it is not a guarantee for
-other hosts or distributions.
+On this host, the full validation gate was run for the phase-13 update (on the
+phase-13 code tree, before the results/docs commit; 27 PASS stages, exit 0):
+build, Rust tests (158 passed) and Quill tests (35 passed, 3 skipped), GCC and
+Clang ASan+UBSan+LSan memory suites, concurrency/TSan, arithmetic/security
+regressions (including direct array/`Map` cycle guards), app and SSG suites,
+benchmark-harness self-check, overflow fallbacks, Windows cross-compile + Wine
+smoke, tooling/feature tests, validation meta-tests (18 checks), fuzzing
+(20,000 frontend cases + 100,000 runtime iterations), mutation testing (17/17),
+and benchmarks. `scripts/validate.sh --fast` skips fuzzing and mutation (it
+exits 77 by design); those two steps are run separately. This is one host with
+one toolchain; it is not a guarantee for other hosts or distributions.
 
 ## Support status by platform
 

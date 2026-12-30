@@ -1,8 +1,8 @@
 fn main() {
     var s = 0;
     for i in 0..30000000 {
-        let x = 0 - i;
-        s += x / 7 + x % 7;
+        let x = 0.wrapping_sub(i);
+        s = s.wrapping_add((x / 7).wrapping_add(x % 7));
     }
     println(s);
 }

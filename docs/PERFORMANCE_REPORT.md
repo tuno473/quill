@@ -1,10 +1,11 @@
 # Quill Performance Report — v0.1.0 (Experimental Release)
 
-Date: 2026-12-30. Published snapshots: `9ef810c` (sections 10–11) and the
+Date: 2026-12-30. Published snapshots: `9ef810c` (sections 10–11), the
 phase-12 update (`4a30fbc` for code and microbenchmarks, `55ec7ea` for the
-clean app benchmark; documentation committed afterwards). Sections 1–7 are
-kept as the historical 2026-12-27 report measured at `e4d83d3`; sections
-10–12 record the 2026-12-29/30 updates.
+clean app benchmark) and the phase-13 update (measured on `0765909` plus the
+phase-13 working-tree changes, committed afterwards). Sections 1–7 are kept
+as the historical 2026-12-27 report measured at `e4d83d3`; sections 10–13
+record the 2026-12-29/30 updates.
 
 ## 1. Environment
 
@@ -813,3 +814,238 @@ Raw evidence: `bench/blood/results/phase12.json`,
 `bench/suite/results/phase12.json` and
 `apps/bench/results/bench_20261230_061915.json`
 (`apps/bench/results/bench_latest.json`).
+
+## 13. Update 2026-12-30 — phase 13: fair scalar policy, 15 rounds, faster processor and interleaved apps
+
+Phase 13 closes the remaining audit items from the phase-12 review without
+weakening Quill's portable release build (`--release`, `-O3 -DNDEBUG -flto`,
+no `--native`). The code changes are:
+
+- **Equal arithmetic policy in scalar microbenchmarks:** all `+ - *` scalar
+  workloads now use defined 64-bit signed wrapping: Quill `.wrapping_*`, Blood
+  `@overflow(wrap)`, C/C++ `-fwrapv`, Rust `-C overflow-checks=off`, and Go's
+  native arithmetic. Quill's `uint32_t` reduction fast path now recognises
+  `IntWrappingAdd`/`IntWrappingSub`/`IntWrappingMul` instead of falling back to
+  checked helpers. Division and remainder checks remain each language's own
+  semantics. All 10 workloads printed identical stdout across Quill, C, C++,
+  Rust, Go and Blood.
+- **Statistics:** 15 rounds and 3 warmups by default. The primary 95% interval
+  is the exact distribution-free order-statistic interval for the median
+  (`[x(4), x(12)]` for n=15, coverage 96.484%); the Student-t interval for the
+  mean is reported separately. The benchmark harness has a self-check
+  (`scripts/test_bench_harness.py`) integrated into `scripts/validate.sh`.
+- **Order and load control:** both microbenchmark runners randomize and balance
+  the execution order (ABBA/BAAB for Quill vs Blood; balanced Latin-block
+  rotations for five languages). The app harness interleaves all
+  implementations on every round, randomizes the compile-task order, and gates
+  the start on 1-min loadavg while sampling loadavg, frequency and package
+  temperature throughout.
+- **`scalar_branch` diagnosis:** the loss is a GCC-vs-Clang backend difference,
+  not overflow policy. On the same generated code, Quill built with GCC takes
+  334.0 ms and C built with GCC 405.6 ms; Quill built with Clang takes 220.1 ms
+  and C with Clang 212.9 ms, matching Blood's 212.9 ms (Blood uses Clang 22).
+  Likewise for `scalar_neg_div`, C with GCC takes 27.9 ms and C with Clang
+  13.7 ms (Blood 10.4 ms, Quill-GCC 27.3 ms). Quill's checked division helpers
+  fold away for constant divisors; the remaining gap is loop codegen.
+- **JSON processor:** `QJObj` stores 6 inline entries instead of 4; `qsb_grow`
+  uses `realloc` in place for large non-pooled blocks; `q_str_append_move`
+  grows large strings by 1.5x; `q_str_casemap` returns the retained input when
+  ASCII case folding changes nothing; `lower_ascii`/`upper_ascii` use an ASCII
+  fast path when `char_len() == len()`. On 100k records Quill is now 254.8 ms /
+  175,844 kB (previous phase-12 app run: 378.0 ms / 265,952 kB; absolute values
+  are not directly comparable because the app run conditions changed, but the
+  direction matches the runtime changes). Output is semantically identical to C
+  for 100k records and for a non-ASCII case-folding input.
+- **HTTP slow clients:** `recv_chunk` caps each blocking receive at the
+  remaining 2 s request budget and restores the 500 ms inactivity timeout;
+  `drain_and_close` waits at most 100 ms. In the slow-client probe (4 half-sent
+  requests, then a fast request with a 1.5 s timeout) Quill answers in 0.309 s
+  and Go in 0.001 s; C and Rust time out (1.502 s, four blocked workers).
+- **Compilation time:** the final link uses `-flto=auto -flto=partition=max`
+  only when the compiler is GCC, LTO is enabled and at least 4 CPUs are
+  available (objects still compile with `-flto`). The processor app compiles in
+  841.9 ms median, down from 1,192.7 ms recorded in the phase-12 app run; it is
+  still slower than C (188.0 ms) and Go (109.0 ms), and faster than Rust
+  (5,087.4 ms).
+- **Cycles:** direct array self-insertion (`push`, `set`, `insert`) and direct
+  `Map` self-insertion are rejected with a controlled panic in release builds;
+  direct and indirect `Json` cycles are rejected too. Indirect `Map`/struct/
+  enum cycles and cycles through user hooks remain documented leaks.
+  `tests/security/runtime_rt02_cycle_release.c` now verifies the direct array
+  and `Map` panics and that releasing an indirect `Map`/hook cycle neither
+  crashes nor recurses (in a child process, with the intentional leak).
+- **`str_ops` RSS:** the 1.5x large-string growth is kept as a general memory
+  improvement, but `str_ops` peak RSS remains 4,120 KiB (not reduced from phase
+  12; the earlier 3,992 KiB reading did not reproduce), still above Blood's
+  3,320 KiB. Speed on `str_ops` was 0.922 ms vs Blood 1.001 ms (1.09x).
+- **Documentation fixes:** `upper`/`lower` are documented as full Unicode 16
+  case folding with an ASCII fast path (grapheme clusters unsupported), cycle
+  limits are stated consistently, and the benchmark overflow policy is
+  recorded here.
+
+### 13.1 Method and conditions
+
+Host: Intel Core i5-11400H (6C/12T), 16 GiB RAM, CachyOS Linux x86_64, kernel
+`7.3.10-2-ai-hw`, glibc 2.44, gcc 16.2.1, clang 23.1.5, Rust 1.99.1, Go 1.27.4,
+Blood 0.0.26 with clang 22.1.8. Execution was pinned to CPU 2; the CPU governor
+was `powersave` with EPP `balance_performance` (cannot be changed without
+root). All three JSON files came from HEAD `0765909` plus the same uncommitted
+phase-13 tree (`worktree_sha256` `156ead80cd4b970acb228aebeb34520baf950db32956b3fc2ded6a13a544c50f`,
+dirty because results/docs were committed afterwards). Microbenchmark runs used
+15 rounds and 3 warmups with seed 20261230. Package temperatures were 66–93 °C
+in the suite and Blood runs (start loadavg 0.17 and 1.62 respectively). The app
+run started at loadavg 0.65 (gate max 1.0) but the continuous monitor observed
+median 4.18 and max 7.11 loadavg and 64–98 °C (median 94 °C); interleaving
+mitigates but does not remove that noise.
+
+### 13.2 Quill vs Blood
+
+Medians in ms with exact 95% median CIs; CPU 2, 15 rounds, 3 warmups, Clang 22
+for Blood.
+
+| Workload | Quill ms (95% CI) | Blood ms (95% CI) | Blood/Quill | RSS Q / B (KiB) |
+|---|---:|---:|---:|---:|
+| startup | 0.278 (0.273–0.283) | 0.289 (0.282–0.293) | 1.04× | 1816 / 1816 |
+| scalar | 68.675 (68.423–69.052) | 74.055 (73.896–74.137) | 1.08× | 1944 / 1948 |
+| mem_rc | 4.721 (4.653–4.822) | 16.543 (16.501–16.576) | 3.50× | 1944 / 2164 |
+| containers | 14.692 (14.373–14.730) | 22.567 (22.535–22.615) | 1.54× | 2072 / 2272 |
+| str_ops | 0.922 (0.918–0.964) | 1.001 (0.996–1.031) | 1.09× | 4120 / 3320 |
+| json_rt | 4.506 (4.491–4.540) | 4.970 (4.954–5.012) | 1.10× | 1944 / 2156 |
+| scalar_mod_var | 63.281 (63.139–63.425) | 82.268 (82.158–82.373) | 1.30× | 1944 / 1944 |
+| scalar_mul_mod | 54.255 (54.179–54.445) | 66.122 (65.998–66.262) | 1.22× | 1944 / 1948 |
+| scalar_neg_div | 27.341 (27.201–27.404) | 10.427 (10.352–10.496) | 0.38× | 1944 / 1948 |
+| scalar_branch | 334.161 (333.768–334.512) | 212.949 (212.717–213.236) | 0.64× | 1944 / 1944 |
+
+Quill had the lower median on 8/10 workloads. Blood won `scalar_neg_div`
+(10.427 vs 27.341 ms, 0.38×) and `scalar_branch` (212.949 vs 334.161 ms, 0.64×);
+both are consistent with the GCC-vs-Clang backend difference above, not with
+the arithmetic policy. The `startup` margin is within noise (1.04×, CIs
+overlap at 0.282–0.283). Quill used equal or less peak RSS on 9/10; `str_ops`
+remains higher (4120 vs 3320 KiB); `scalar_mod_var` and `scalar_branch` tie at
+1944 KiB. Quill binaries were 16,320–61,360 bytes vs Blood 104,688–223,096
+bytes. Blood builds were faster on all 10 workloads (217–322 ms vs Quill
+335–640 ms).
+
+### 13.3 Quill vs C, C++, Rust and Go
+
+Medians in ms, 15 rounds, 3 warmups.
+
+| Workload | Quill (95% CI) | C | C++ | Rust | Go | RSS Q KiB |
+|---|---:|---:|---:|---:|---:|---:|
+| startup | 0.287 (0.284–0.294) | 0.332 | 0.767 | 0.398 | 0.564 | 1816 |
+| scalar | 68.540 (68.453–68.850) | 168.067 | 169.193 | 173.021 | 160.569 | 1944 |
+| mem_rc | 4.712 (4.647–4.744) | 12.421 | 8.050 | 5.577 | 2.382 | 1944 |
+| containers | 14.195 (13.921–14.267) | 8.090 | 10.133 | 38.039 | 38.590 | 2072 |
+| str_ops | 0.953 (0.942–0.994) | 1.554 | 2.527 | 1.218 | 2.226 | 4120 |
+| json_rt | 4.460 (4.424–4.494) | 7.407 | 6.587 | 8.172 | 54.424 | 1944 |
+| scalar_mod_var | 63.105 (63.062–63.529) | 63.177 | 63.613 | 64.827 | 78.298 | 1944 |
+| scalar_mul_mod | 54.251 (54.128–54.396) | 54.294 | 54.801 | 68.348 | 63.866 | 1944 |
+| scalar_neg_div | 27.294 (27.231–27.364) | 27.296 | 27.762 | 36.849 | 30.863 | 1944 |
+| scalar_branch | 334.051 (333.973–334.454) | 405.584 | 284.239 | 212.002 | 400.387 | 1944 |
+
+Quill had the lowest median on 7/10 workloads. On the three scalar workloads
+`scalar_mod_var`, `scalar_mul_mod` and `scalar_neg_div` it edged C by under
+0.1% with overlapping intervals. It lost `containers` to C and C++, `mem_rc`
+to Go, and `scalar_branch` to Rust and C++; it beat Rust on 9/10 workloads. Peak RSS was 1816–4120 KiB (C
+2052–4120, C++ 4072–6660, Rust 2560–3820, Go 1784–8180); Quill's `str_ops` is
+higher than Rust's 3820 KiB. Quill binaries were 16,320–61,360 bytes vs C
+15,976–20,944, C++ 16,160–44,504, Rust 4.53–4.58 MB and Go 2.40–4.02 MB. Quill
+warm compile medians were 334.9–634.9 ms, slower than C (29.2–126.8 ms), Rust
+(41.4–175.8 ms) and Go (22.3–24.7 ms), and faster than C++ on `json_rt` only
+(524.2 vs 805.0 ms; C++ otherwise 238.8–418.2 ms).
+
+### 13.4 Real applications
+
+Three apps built from source and compared across Quill, C, Rust and Go, with
+15 interleaved rounds (15 compile repetitions) and randomized balanced task
+order. All 18 output/equivalence checks matched; every HTTP profile and
+stability run had zero errors.
+
+Compilation from source (median ms, 95% CI, binary bytes):
+
+| App | Quill | C | Rust | Go |
+|---|---:|---:|---:|---:|
+| processor | 841.9 (836.6–845.5) / 127,192 B | 188.0 / 31,184 B | 5,087.4 / 567,352 B | 109.0 / 4,112,376 B |
+| CLI | 1,064.0 (1,061.0–1,074.0) / 129,416 B | 223.3 / 36,320 B | 4,595.6 / 584,704 B | 109.8 / 4,166,510 B |
+| server | 860.3 (852.4–868.8) / 100,360 B | 206.4 / 25,912 B | 303.1 / 4,633,144 B | 131.5 / 3,925,557 B |
+
+Processor (median wall ms / max RSS kB):
+
+| Records | Quill | C | Rust | Go |
+|---|---:|---:|---:|---:|
+| 1,000 | 2.84 / 3,752 | 3.67 / 5,116 | 1.38 / 3,184 | 5.28 / 5,120 |
+| 10,000 | 25.81 / 19,668 | 37.62 / 30,344 | 7.97 / 8,008 | 42.66 / 17,792 |
+| 100,000 | 254.77 (252.6–257.6) / 175,844 | 362.37 (357.7–368.9) / 282,784 | 73.29 (73.0–74.3) / 56,624 | 393.71 (392.1–394.5) / 148,184 |
+
+Quill was faster than C and Go on every size and used less RSS than C and Go;
+Rust remained 3.48× faster at 100k and used 3.1× less memory. Quill's 100k
+result improved substantially over the phase-12 app run (254.8 vs 378.0 ms,
+175.8 vs 266.0 MiB), though run conditions differ.
+
+CLI: Quill was fastest at startup (0.402 ms, 1,824 kB vs C 0.430/1,984, Rust
+0.519/2,736, Go 0.773/2,840) and faster than C and Go on every 10k operation.
+Rust was faster on all 10k operations (e.g. `validate_10k`: 9.63 vs Quill
+11.90, C 18.42, Go 23.78 ms) with similar RSS (13.5–14.3 MB vs Quill
+11.9–13.2 MB).
+
+HTTP (median rps / median p99 ms; 0 errors in every profile):
+
+| Profile | Quill | C | Rust | Go |
+|---|---:|---:|---:|---:|
+| health_c1 | 34,198 / 0.035 | 33,261 / 0.036 | 33,495 / 0.037 | 24,762 / 0.061 |
+| health_c8 | 139,321 / 0.081 | 132,570 / 0.083 | 133,427 / 0.084 | 86,508 / 0.233 |
+| health_c32 | 131,532 / 0.288 | 124,771 / 0.302 | 124,962 / 0.300 | 95,789 / 0.822 |
+| health_c64 | 125,372 / 0.587 | 120,274 / 0.587 | 120,158 / 0.603 | 89,806 / 1.459 |
+| json_c8 | 133,353 / 0.085 | 127,449 / 0.089 | 125,132 / 0.090 | 82,128 / 0.243 |
+| hello_c8 | 129,652 / 0.084 | 124,572 / 0.089 | 125,829 / 0.088 | 81,716 / 0.240 |
+| echo_small_c8 | 117,343 / 0.094 | 122,072 / 0.090 | 124,922 / 0.091 | 77,944 / 0.254 |
+| echo_4k_c8 | 107,735 / 0.097 | 110,739 / 0.099 | 106,783 / 0.101 | 59,723 / 0.315 |
+| mixed_c8 | 125,210 / 0.089 | 121,250 / 0.092 | 122,296 / 0.091 | 75,655 / 0.268 |
+
+Quill led median throughput on 7/9 profiles; C edged `echo_small_c8` and Rust
+edged `echo_4k_c8`. Server RSS after load: Quill 2,256 kB (idle 2,196), C
+2,184, Rust 2,760, Go 11,396 (idle 5,348, peak 13,072). In the 20 s stability
+phase (mixed, concurrency 8) Quill sustained 117,432 rps with 0 errors, p99
+0.097 ms and flat RSS 2256→2256 kB; C reached 114,976 rps, Rust 117,226, Go
+73,895 (p99 0.271 ms). In the slow-client probe Quill and Go answered the fast
+request (0.309 s and 0.001 s); C and Rust timed out at 1.5 s.
+
+### 13.5 Validation
+
+`scripts/validate.sh` exited 0 (`VALIDATION OK`, 27 PASS stages) on the final
+code tree:
+
+- `cargo build --release`; `cargo test --release` 158 passed, 0 failed.
+- `quill test tests/`: 35 passed, 0 failed, 3 skipped.
+- GCC and Clang ASan+UBSan+LSan memory suites, TSan concurrency harness,
+  arithmetic panic tests at `-O0` and `-O3 -DNDEBUG`, security runtime
+  (including the extended `runtime_rt02_cycle_release.c`), SSG/build-cache/
+  import-confinement regressions.
+- Apps: 39/39 security checks and 343/343 shared checks; SSG fuzzer 208/208;
+  harness self-check (median CI, balanced order, load gate, monitor); tooling,
+  phase-2 features and validation meta-tests (18 checks).
+- Fuzzing (20,000 frontend + 100,000 runtime cases), mutation testing (17/17),
+  portable overflow fallbacks, Windows cross-compile + Wine smoke, and the
+  scalar benchmarks.
+
+### 13.6 Limits and non-claims
+
+- One host and one toolchain; the governor remained `powersave` and package
+  temperatures reached 93 °C in the microbenchmarks and 98 °C in the app run.
+  The app run's load monitor reached median 4.18 / max 7.11 loadavg after the
+  gate, so app absolute times are noisy; interleaving and medians reduce but do
+  not eliminate this.
+- Phase-13 absolute times are not comparable to phase-12 absolute times
+  because temperatures, load and policies changed; use within-run ratios.
+- Quill does **not** beat Blood on `scalar_neg_div` or `scalar_branch` (Clang
+  backend advantage on this host), nor Rust on the JSON processor and CLI, nor
+  C/C++ on `containers`; Blood uses less RSS on `str_ops`, and Quill's compile
+  times are slower than C, Go and Rust on most/all workloads.
+- The cycle guarantee is limited to direct `Array`/`Map` self-insertion and
+  direct/indirect `Json` cycles; indirect `Map`/struct/hook cycles still leak.
+  There is no formal safety proof; concurrent mutation of a shared object is
+  unsupported; Go's JSON parser is not strict; macOS is unvalidated.
+
+Raw evidence: `bench/suite/results/phase13.json`,
+`bench/blood/results/phase13.json`,
+`apps/bench/results/bench_phase13.json` (`apps/bench/results/bench_latest.json`).

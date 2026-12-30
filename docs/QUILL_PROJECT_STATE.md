@@ -74,7 +74,7 @@ Reference repos (read-only, untouched):
 | `quill fmt`, `quill ast --full`, `quill symbols` | Fully implemented and validated | `quill-ast/1` and `quill-symbols/1` JSON schemas |
 | Validation scripts (`validate.sh`, ASan/UBSan/LSan, fuzz, mutation) | Fully implemented and validated | 18 meta-tests, 17 mutation checks (post-M6 remediation), separate GCC and Clang memory steps |
 | `extern fn` C ABI interop | Implemented but insufficiently tested | Non-root module struct prototypes use `resolve_ty_quiet` instead of qualified `sig.params` |
-| UTF-8 string ops (`char_at`, `chars`, `char_len`) | Implemented but insufficiently tested | ASCII-only `upper`/`lower`; no grapheme tables |
+| UTF-8 string ops (`char_at`, `chars`, `char_len`) | Implemented and tested | Unicode 16 `upper`/`lower`; no grapheme tables |
 | `if m.has(k) { ... m[k] ... }` fusion | Implemented but insufficiently tested | Conservative mutation gate; Typed-HIR `analysis.rs` `fusion_plan` (M4) is the default path; legacy gate in `stmt.rs`/`mod.rs` |
 | Move & borrowed-param analysis | Implemented (Typed-HIR default) | `analysis.rs` `move_plan`/`tail_move_plan`/`param_borrows` (straight-line root `Let`/`Return` only); legacy escape analysis remains behind `QUILL_BACKEND=legacy`; `move_opt.quill` & `borrow_params.quill` pass ASan/UBSan/LSan |
 | Windows `_WIN32` paths | Implemented but insufficiently tested | Untested on Windows; `q_fs_list_dir` stubbed |

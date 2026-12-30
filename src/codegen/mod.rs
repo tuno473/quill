@@ -2450,27 +2450,9 @@ static inline int64_t q_mul_i(int64_t a, int64_t b, int64_t line) {
 }
 static inline int64_t q_neg_i(int64_t x, int64_t line) { if (QUILL_UNLIKELY(x == INT64_MIN)) q_panic_arith("integer overflow", line); return -x; }
 static inline int64_t q_abs_i(int64_t x, int64_t line) { return x < 0 ? q_neg_i(x, line) : x; }
-static inline int64_t q_wrapping_add_i(int64_t a, int64_t b) {
-#if Q_OVERFLOW_BUILTINS
-    int64_t r; (void)__builtin_add_overflow(a, b, &r); return r;
-#else
-    return (int64_t)((uint64_t)a + (uint64_t)b);
-#endif
-}
-static inline int64_t q_wrapping_sub_i(int64_t a, int64_t b) {
-#if Q_OVERFLOW_BUILTINS
-    int64_t r; (void)__builtin_sub_overflow(a, b, &r); return r;
-#else
-    return (int64_t)((uint64_t)a - (uint64_t)b);
-#endif
-}
-static inline int64_t q_wrapping_mul_i(int64_t a, int64_t b) {
-#if Q_OVERFLOW_BUILTINS
-    int64_t r; (void)__builtin_mul_overflow(a, b, &r); return r;
-#else
-    return (int64_t)((uint64_t)a * (uint64_t)b);
-#endif
-}
+static inline int64_t q_wrapping_add_i(int64_t a, int64_t b) { return (int64_t)((uint64_t)a + (uint64_t)b); }
+static inline int64_t q_wrapping_sub_i(int64_t a, int64_t b) { return (int64_t)((uint64_t)a - (uint64_t)b); }
+static inline int64_t q_wrapping_mul_i(int64_t a, int64_t b) { return (int64_t)((uint64_t)a * (uint64_t)b); }
 static inline int64_t q_saturating_add_i(int64_t a, int64_t b) {
 #if Q_OVERFLOW_BUILTINS
     int64_t r; if (__builtin_add_overflow(a, b, &r)) return a > 0 ? INT64_MAX : INT64_MIN; return r;

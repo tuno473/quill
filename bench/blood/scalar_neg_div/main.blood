@@ -1,5 +1,6 @@
 namespace scalar_neg_div
 
+@overflow(wrap)
 pub fn main() fails { std.sys.IoError } {
     let s: i64 = 0i64
     for i in 0..30000000u64 {

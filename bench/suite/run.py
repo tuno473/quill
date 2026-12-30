@@ -22,10 +22,15 @@ QUILL = os.path.join(ROOT, "target", "release", "quill")
 
 COMPILER_FLAGS = {
     "quill": "--release (cc -std=c11 -O3 -DNDEBUG -flto)",
-    "c": "gcc -std=c11 -D_POSIX_C_SOURCE=200809L -O3 -lm",
-    "cpp": "g++ -std=c++20 -O3",
-    "rust": "rustc -O",
+    "c": "gcc -std=c11 -D_POSIX_C_SOURCE=200809L -O3 -lm; -fwrapv on scalar workloads",
+    "cpp": "g++ -std=c++20 -O3; -fwrapv on scalar workloads",
+    "rust": "rustc -O; -C overflow-checks=off on scalar workloads",
     "go": "go build",
+}
+
+SCALAR_WORKLOADS = {
+    "scalar", "bench", "scalar_mod_var", "scalar_mul_mod",
+    "scalar_neg_div", "scalar_branch",
 }
 
 
@@ -255,20 +260,72 @@ def t_critical_95(df):
     return T95[lo] + (T95[hi] - T95[lo]) * (x - x0) / (x1 - x0)
 
 
+def median_ci(xs, confidence=0.95):
+    """Exact distribution-free order-statistic interval for the median.
+
+    [x_(k), x_(n-k+1)] covers the population median with probability
+    1 - 2 * P(Binomial(n, 0.5) <= k-1).  The largest k reaching the
+    requested confidence gives the narrowest such interval.  With fewer
+    than 6 samples no 95% interval exists without extra assumptions.
+    """
+    vals = sorted(xs)
+    n = len(vals)
+    if n < 6:
+        return None
+    tail = 0
+    total = 1 << n
+    best = None
+    for k in range(1, n // 2 + 1):
+        tail += math.comb(n, k - 1)
+        coverage = 1.0 - 2.0 * tail / total
+        if coverage < confidence:
+            break
+        best = {
+            "lo": vals[k - 1],
+            "hi": vals[n - k],
+            "rank_low": k,
+            "rank_high": n - k + 1,
+            "n": n,
+            "coverage": coverage,
+        }
+    return best
+
+
+def median_ci_method(ci):
+    if ci is None:
+        return "unavailable: exact distribution-free 95% interval requires n >= 6"
+    return (
+        f"exact distribution-free order-statistic interval "
+        f"[x({ci['rank_low']}), x({ci['rank_high']})], n={ci['n']}, "
+        f"coverage={ci['coverage'] * 100:.2f}%"
+    )
+
+
 def summarize_samples(xs):
     n = len(xs)
     mean = statistics.mean(xs)
     stdev = statistics.stdev(xs) if n >= 2 else 0.0
     half = t_critical_95(n - 1) * stdev / math.sqrt(n) if n >= 2 else 0.0
+    ci = median_ci(xs)
+    median_ci_ms = [round(ci["lo"], 3), round(ci["hi"], 3)] if ci else None
+    method = median_ci_method(ci)
     return {
         "median_ms": round(statistics.median(xs), 3),
+        "median_ci95_ms": median_ci_ms,
+        "median_ci95_coverage": round(ci["coverage"], 6) if ci else None,
+        "median_ci95_rank": [ci["rank_low"], ci["rank_high"]] if ci else None,
+        "median_ci95_method": method,
         "mean_ms": round(mean, 3),
         "min_ms": round(min(xs), 3),
         "max_ms": round(max(xs), 3),
         "iqr_ms": iqr(xs),
         "stdev_ms": round(stdev, 3),
-        "ci95_ms": [round(mean - half, 3), round(mean + half, 3)],
-        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        # ci95_* is the interval for the reported (median) statistic.  The
+        # mean interval remains available explicitly for backwards analysis.
+        "ci95_ms": median_ci_ms,
+        "ci95_method": method,
+        "mean_ci95_ms": [round(mean - half, 3), round(mean + half, 3)],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
     }
 
 
@@ -479,6 +536,7 @@ def compile_entry(lang, src, out_dir):
     stem = os.path.splitext(os.path.basename(src))[0]
     d = os.path.join(out_dir, lang, stem)
     os.makedirs(d, exist_ok=True)
+    scalar = stem in SCALAR_WORKLOADS
     if lang == "quill":
         dst = os.path.join(d, f"{stem}.quill")
         shutil.copy2(src, dst)
@@ -487,16 +545,22 @@ def compile_entry(lang, src, out_dir):
         bin_path = os.path.join(d, ".quill", stem)
     elif lang == "c":
         bin_path = os.path.join(d, stem)
-        cold_ms = build_and_time(["gcc", "-std=c11", "-D_POSIX_C_SOURCE=200809L", "-O3", src, "-o", bin_path, "-lm"], d)
-        warm_ms = build_and_time(["gcc", "-std=c11", "-D_POSIX_C_SOURCE=200809L", "-O3", src, "-o", bin_path, "-lm"], d)
+        extra = ["-fwrapv"] if scalar else []
+        cmd = ["gcc", "-std=c11", "-D_POSIX_C_SOURCE=200809L", "-O3", *extra, src, "-o", bin_path, "-lm"]
+        cold_ms = build_and_time(cmd, d)
+        warm_ms = build_and_time(cmd, d)
     elif lang == "cpp":
         bin_path = os.path.join(d, stem)
-        cold_ms = build_and_time(["g++", "-std=c++20", "-O3", src, "-o", bin_path], d)
-        warm_ms = build_and_time(["g++", "-std=c++20", "-O3", src, "-o", bin_path], d)
+        extra = ["-fwrapv"] if scalar else []
+        cmd = ["g++", "-std=c++20", "-O3", *extra, src, "-o", bin_path]
+        cold_ms = build_and_time(cmd, d)
+        warm_ms = build_and_time(cmd, d)
     elif lang == "rust":
         bin_path = os.path.join(d, stem)
-        cold_ms = build_and_time(["rustc", "-O", src, "-o", bin_path], d)
-        warm_ms = build_and_time(["rustc", "-O", src, "-o", bin_path], d)
+        extra = ["-C", "overflow-checks=off"] if scalar else []
+        cmd = ["rustc", "-O", *extra, src, "-o", bin_path]
+        cold_ms = build_and_time(cmd, d)
+        warm_ms = build_and_time(cmd, d)
     elif lang == "go":
         bin_path = os.path.join(d, stem)
         cold_ms = build_and_time(["go", "build", "-o", bin_path, src], d)
@@ -513,8 +577,8 @@ def main():
         default=os.path.join(RESULTS_DIR, "phase9.json"),
         help="Output JSON path (default: bench/suite/results/phase9.json; never overwrites baseline.json unless explicitly passed)",
     )
-    parser.add_argument("--rounds", type=int, default=int(os.environ.get("BENCH_ROUNDS", "7")))
-    parser.add_argument("--warmup", type=int, default=int(os.environ.get("BENCH_WARMUP", "2")))
+    parser.add_argument("--rounds", type=int, default=int(os.environ.get("BENCH_ROUNDS", "15")))
+    parser.add_argument("--warmup", type=int, default=int(os.environ.get("BENCH_WARMUP", "3")))
     parser.add_argument("--taskset", default="", help="optional CPU list, passed to taskset -c")
     parser.add_argument("--cool-below", type=float, default=None, help="wait until package temp <= C between workloads")
     parser.add_argument("--cool-timeout", type=float, default=120.0, help="max seconds to wait for cooling")
@@ -539,6 +603,15 @@ def main():
         **sysmeta,
         "rounds": args.rounds,
         "warmup": args.warmup,
+        "statistics": {
+            "primary": "median",
+            "ci95": "exact distribution-free order-statistic interval for the median",
+            "rounds_ci95_coverage": (
+                round(median_ci(list(range(args.rounds)))["coverage"], 6)
+                if median_ci(list(range(args.rounds))) is not None
+                else None
+            ),
+        },
         "taskset": args.taskset or None,
         "cool_below_c": args.cool_below,
         "cool_timeout_s": args.cool_timeout,
@@ -548,6 +621,11 @@ def main():
             "workload_order": [name for name, _ in workloads],
         },
         "compiler_flags": COMPILER_FLAGS,
+        "scalar_overflow_policy": (
+            "64-bit signed two's-complement wrapping on scalar workloads: "
+            "Quill explicit wrapping_*, Blood @overflow(wrap), C/C++ -fwrapv, "
+            "Rust -C overflow-checks=off, Go native; division checks stay per language"
+        ),
         "compilers": {
             "quill": get_version([QUILL, "--version"]),
             "cc": get_version(["cc", "--version"]),
@@ -619,7 +697,8 @@ def main():
                     f"  {lang:<6} median={wdata[lang]['median_ms']:>8.3f} ms  "
                     f"mean={wdata[lang]['mean_ms']:>8.3f}  "
                     f"stdev={wdata[lang]['stdev_ms']:>6.3f}  "
-                    f"ci95={wdata[lang]['ci95_ms']}  "
+                    f"median_ci95={wdata[lang]['median_ci95_ms']}  "
+                    f"mean_ci95={wdata[lang]['mean_ci95_ms']}  "
                     f"iqr={wdata[lang]['iqr_ms']:>6.3f}  "
                     f"rss={wdata[lang]['peak_rss_kib']:>6} KiB  "
                     f"bin={wdata[lang]['binary_bytes']:>8} B  "

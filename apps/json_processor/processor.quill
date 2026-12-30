@@ -74,6 +74,7 @@ fn trim_ascii(s: str) -> str {
 }
 
 fn lower_ascii(s: str) -> str {
+    if s.char_len() == s.len() { return s.lower(); }
     let src = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     let dst = "abcdefghijklmnopqrstuvwxyz";
     var out = "";
@@ -89,6 +90,7 @@ fn lower_ascii(s: str) -> str {
 }
 
 fn upper_ascii(s: str) -> str {
+    if s.char_len() == s.len() { return s.upper(); }
     let src = "abcdefghijklmnopqrstuvwxyz";
     let dst = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     var out = "";

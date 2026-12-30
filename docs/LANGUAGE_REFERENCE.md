@@ -45,7 +45,9 @@ invoking C.
 | `fn(T1, ...) -> R` | function value type (closures and named functions) |
 
 Strings: `len()`, indexing and `slice` use **bytes**; `char_at`, `chars()` and
-`char_len()` use **Unicode code points**. `upper`/`lower` are ASCII-only.
+`char_len()` use **Unicode code points**. `upper`/`lower` fold full Unicode
+(Unicode 16 case tables with an ASCII fast path); grapheme clusters are not
+supported.
 
 ## 3. Variables and bindings
 
@@ -386,9 +388,10 @@ those; `float` is rejected); otherwise `E103`.
   across threads and a `Json` graph can be read concurrently. Mutating a shared
   graph concurrently is not supported.
 - Reference **cycles are not collected**. Direct array self-insertion
-  (`a.push(a)`) and direct or indirect `Json` cycles are rejected with a panic
-  by the runtime mutators (`q_arr_push_raw`, `q_json_obj_set`,
-  `q_json_arr_push`). `Map` and struct cycles are not detected and leak until
+  (`a.push(a)`, `a[i] = a`) and direct `Map` self-insertion (`m[k] = m`) are
+  rejected with a panic, as are direct or indirect `Json` cycles
+  (`q_arr_push_raw`, `q_map_set_raw`, `q_json_obj_set`, `q_json_arr_push`).
+  Indirect `Map` cycles and struct/enum cycles are not detected and leak until
   `Weak[T]` / cycle collection exists.
 - Bindings are released at scope exit; temporaries at statement end, including
   `return`, `break` and `continue`. Structs/enums own their refcounted fields
@@ -452,8 +455,8 @@ There is no per-subcommand help.
 - `thread.spawn` cannot capture variables or accept nested closures; no
   channels; `net` is blocking.
 - Nested enum patterns unsupported; `match` exhaustiveness is a runtime panic.
-- String indexing is bytes; `upper`/`lower` ASCII-only; grapheme clusters
-  unsupported.
+- String indexing is bytes; `upper`/`lower` fold full Unicode (Unicode 16
+  tables); grapheme clusters unsupported.
 - Native Windows and macOS are not validated (Windows is cross-compiled from
   Linux only).
 - Security: see the accepted TOCTOU, `--link`/`CPATH`, NET-05 and platform

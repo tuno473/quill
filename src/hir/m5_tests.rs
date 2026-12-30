@@ -1124,4 +1124,32 @@ fn main() {
     );
     let (code, stdout, stderr) = compile_and_run_c(&c_src, "m5_u32_reduction");
     assert_eq!(code, 0, "stdout={} stderr={}", stdout, stderr);
+
+    // Explicit wrapping_add must also reach the uint32 fast path while the
+    // guard-failure fallback keeps wrapping semantics.
+    let src = r#"
+fn main() {
+    var s = 0;
+    for i in 0..1000 {
+        s = s.wrapping_add(i % 7);
+    }
+    assert(s == 2997);
+    var wrapped: int = 9223372036854775807;
+    for i in 1..3 {
+        wrapped = wrapped.wrapping_add(1);
+    }
+    assert(wrapped == -9223372036854775807);
+}
+"#;
+    let (prog, diags) = parse_and_lower(src);
+    assert!(diags.is_empty(), "{:?}", diags);
+    let (c_src, cerrs) = crate::codegen::hir_gen::generate_c(&prog);
+    assert!(cerrs.is_empty(), "{:?}", cerrs);
+    assert!(
+        c_src.contains("uint32_t _qi_") && c_src.contains("q_wrapping_add_i"),
+        "expected wrapping-add uint32 reduction and wrapping fallback:\n{}",
+        c_src
+    );
+    let (code, stdout, stderr) = compile_and_run_c(&c_src, "m5_u32_reduction_wrap");
+    assert_eq!(code, 0, "stdout={} stderr={}", stdout, stderr);
 }

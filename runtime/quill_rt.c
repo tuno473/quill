@@ -162,7 +162,7 @@ typedef struct QPoolTLS {
     int64_t arr8_pool_len;
     struct QJson *json_pool;
     int64_t json_pool_len;
-    void *jobj_pool;       /* 4-entry compact JSON object blocks */
+    void *jobj_pool;       /* compact JSON object blocks */
     int64_t jobj_pool_len;
     void *jarr_pool;       /* 8-entry compact JSON array blocks */
     int64_t jarr_pool_len;
@@ -324,6 +324,7 @@ static void q_rel_submit(int32_t kind, void *p) {
 /* Writes directly into a pooled QStr block so JSON serialization needs no
    temporary heap buffer plus final copy. */
 static QStr q_str_alloc_raw(int64_t cap);
+static inline int q_str_pool_class(int64_t bytes);
 typedef struct { QStr buf; int64_t len; } QSB;
 static void qsb_grow(QSB *b, int64_t need) {
     int64_t want = q_add_checked(b->len, need);
@@ -335,6 +336,19 @@ static void qsb_grow(QSB *b, int64_t need) {
     }
     int64_t nc = b->buf->cap > 0 ? q_mul_checked(b->buf->cap, 2) : 96;
     if (nc < want) nc = want;
+    // Large builders own a non-pooled block, so realloc can extend it in
+    // place instead of copying the whole serialized payload on each double.
+    int64_t hdr = (int64_t)sizeof(struct QStrHdr) + 1;
+    int64_t old_bytes = q_add_checked(b->buf->cap, hdr);
+    int64_t new_bytes = q_add_checked(nc, hdr);
+    if (b->buf->cap >= 0 && q_str_pool_class(old_bytes) < 0
+        && q_str_pool_class(new_bytes) < 0) {
+        QStr ns = (QStr)realloc(b->buf, (size_t)new_bytes);
+        if (!ns) oom();
+        ns->cap = nc;
+        b->buf = ns;
+        return;
+    }
     QStr ns = q_str_alloc_raw(nc);
     if (b->len > 0) memcpy(ns->data, b->buf->data, (size_t)b->len);
     ns->len = 0;
@@ -666,7 +680,8 @@ QUILL_EXPORT QStr q_str_append_move(QStr a, QStr b) {
             cap = q_str_pool_sizes[cls] - hdr;
             bytes = (size_t)q_str_pool_sizes[cls];
         } else {
-            cap = q_mul_checked(a->cap, 2);
+            cap = a->cap >= 1024 ? q_add_checked(a->cap, a->cap / 2)
+                                 : q_mul_checked(a->cap, 2);
             if (cap < need) cap = need;
             bytes = (size_t)q_add_checked(cap, hdr);
         }
@@ -1899,6 +1914,15 @@ static QStr q_str_casemap(QStr s, bool upper) {
         if ((unsigned char)s->data[i] >= 0x80) { ascii = false; break; }
     }
     if (ascii) {
+        bool changed = false;
+        for (int64_t i = 0; i < n; i++) {
+            char c = s->data[i];
+            if (upper ? (c >= 'a' && c <= 'z') : (c >= 'A' && c <= 'Z')) {
+                changed = true;
+                break;
+            }
+        }
+        if (!changed) return q_str_retain(s);
         QStr r = q_str_new(s->data, n);
         for (int64_t i = 0; i < n; i++) {
             char c = r->data[i];
@@ -3674,12 +3698,13 @@ QUILL_EXPORT void q_arr_insert_raw(QArr *a, int64_t i, const void *elem) {
 }
 
 /* ---------- json ---------- */
+#define Q_JSON_OBJ_INLINE 6
 /* Small objects/arrays stay in compact pooled blocks with linear lookup;
-   larger ones are promoted to QMap/QArr. JSON containers rarely exceed a
-   handful of entries, so this avoids hash-table setup for every node. */
+   larger ones are promoted to QMap/QArr. Six keys cover common flat records
+   without promoting them to a hash table. */
 typedef struct QJObj {
-    QStr keys[4];
-    QJson *vals[4];
+    QStr keys[Q_JSON_OBJ_INLINE];
+    QJson *vals[Q_JSON_OBJ_INLINE];
     int32_t len;
 } QJObj;
 typedef struct QJArr {
@@ -3882,7 +3907,7 @@ static void q_json_obj_set_impl(QJson *j, QStr key, QJson *val, bool retain_new)
         o->vals[i] = val;
         return;
     }
-    if (o->len == 4) {
+    if (o->len == Q_JSON_OBJ_INLINE) {
         q_json_promote_obj(j);
         q_map_set_impl(j->u.m, &key, &val, retain_new);
         return;

@@ -76,9 +76,11 @@ Estado: confirmado (auto-ciclo de `Json`: 32.8 MB filtrados en 100k iteraciones)
 Decisiones:
 
 1. **Prevención de auto-inserción directa** (implementado): `a.push(a)`,
-   `j.set(k, j)`, `j.push(j)` y, en el runtime, `q_map_set_raw` cuando el valor
-   es `QK_MAP` y apunta al propio mapa → panic controlado. Los ciclos que pasan
-   por `Map` o structs/enums de usuario no se detectan.
+   `a[i] = a`, `m[k] = m`, `j.set(k, j)`, `j.push(j)` y, en el runtime,
+   `q_map_set_raw` cuando el valor es `QK_MAP` y apunta al propio mapa → panic
+   controlado. Los ciclos indirectos que pasan por `Map` o structs/enums de
+   usuario no se detectan (cubiertos por `runtime_rt02_cycle_release.c`, que
+   verifica que liberarlos no corrompe ni recursa).
 2. **Detección de ciclos indirectos de `Json`** (implementado, siempre activa
    también con `NDEBUG`): DFS del subárbol insertado antes de insertar. Coste
    O(subárbol) en cada inserción. Verificado: `a.set("b", b); b.set("a", a)` →
@@ -280,7 +282,8 @@ compartido no está soportado, no hay canales ni checker `Send`/`Sync`, y
   (fuga documentada; auto-inserción directa en `Array`/`Json` y ciclos `Json`
   sí se rechazan).
 - Mutación y préstamo en la misma expresión: contrato, no checker.
-- `upper/lower` y grapheme clusters: solo ASCII (UTF-8 plano correcto).
+- `upper/lower`: Unicode completo (tablas Unicode 16 con fast path ASCII);
+  los grapheme clusters no están soportados.
 - Mutación concurrente de objetos compartidos, ausencia de `Send`/`Sync` checker
   y de canales: ver §8.
 - El bench de RC muestra overhead frente a `Rc`; optimizarlo requiere IR propio.

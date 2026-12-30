@@ -1,5 +1,6 @@
 namespace scalar_branch
 
+@overflow(wrap)
 fn collatz_steps(start: i64) -> i64 {
     loop (n: i64 = start, steps: i64 = 0i64) {
         if n == 1i64 {
@@ -12,6 +13,7 @@ fn collatz_steps(start: i64) -> i64 {
     }
 }
 
+@overflow(wrap)
 pub fn main() fails { std.sys.IoError } {
     let total: i64 = 0i64
     for i in 1..=2000000u64 {

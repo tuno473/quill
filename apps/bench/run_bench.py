@@ -128,6 +128,23 @@ def median(xs):
     return statistics.median(xs)
 
 
+def median_stats(xs, digits=3):
+    ci = suite_run.median_ci(xs)
+    return {
+        "median": round(median(xs), digits),
+        "ci95": [round(ci["lo"], digits), round(ci["hi"], digits)] if ci else None,
+        "ci95_coverage": round(ci["coverage"], 6) if ci else None,
+        "ci95_rank": [ci["rank_low"], ci["rank_high"]] if ci else None,
+        "ci95_method": suite_run.median_ci_method(ci),
+    }
+
+
+def make_order(impls, rounds, seed, label):
+    """Counterbalanced randomized order shared by every interleaved app phase."""
+    plan = suite_run.make_execution_order(list(impls), 0, rounds, seed, label)
+    return plan
+
+
 def free_port():
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     s.bind(("127.0.0.1", 0))
@@ -149,8 +166,51 @@ def proc_mem(pid):
         pass
     return out
 
-def bench_compile(impl, reps=2):
-    """Build each app from its own source with the documented toolchain."""
+def compile_once(impl, app, src):
+    with tempfile.TemporaryDirectory(prefix="qbench_build_") as td:
+        d = Path(td)
+        t0 = time.perf_counter()
+        if impl == "quill":
+            local = d / src.name
+            shutil.copyfile(src, local)
+            r = subprocess.run([str(QUILL), "build", src.name, "--release"],
+                               cwd=d, capture_output=True, text=True, timeout=180)
+            binp = d / ".quill" / src.stem
+        elif impl == "c":
+            binp = d / app
+            cmd = ["gcc", "-O3", "-DNDEBUG", str(src), "-o", str(binp)]
+            if app == "server":
+                cmd.insert(3, "-pthread")
+            if app in ("processor", "cli"):
+                cmd += ["-ljson-c"]
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        elif impl == "rust":
+            if src.is_dir():
+                crate = d / "crate"
+                shutil.copytree(src, crate, ignore=shutil.ignore_patterns("target"))
+                target = d / "target"
+                env = dict(os.environ, CARGO_TARGET_DIR=str(target))
+                r = subprocess.run(["cargo", "build", "--release", "--offline"],
+                                   cwd=crate, env=env, capture_output=True, text=True, timeout=300)
+                name = "processor_rs" if app == "processor" else "tasks_rs"
+                binp = target / "release" / name
+            else:
+                binp = d / "server_rs"
+                r = subprocess.run(["rustc", "-O", "--edition", "2021", str(src), "-o", str(binp)],
+                                   capture_output=True, text=True, timeout=180)
+        else:
+            binp = d / app
+            r = subprocess.run(["go", "build", "-o", str(binp), str(src)],
+                               capture_output=True, text=True, timeout=180)
+        dt = (time.perf_counter() - t0) * 1000.0
+        if r.returncode != 0 or not binp.exists():
+            raise RuntimeError("compile %s/%s failed rc=%s: %s" % (
+                impl, app, r.returncode, (r.stderr or r.stdout)[:400]))
+        return dt, binp.stat().st_size
+
+
+def bench_compile(impls, reps, seed):
+    """Build every app/impl in a randomized balanced order on each repetition."""
     apps = {
         "processor": {
             "quill": APPS / "json_processor/processor.quill",
@@ -171,62 +231,39 @@ def bench_compile(impl, reps=2):
             "go": APPS / "http_server/go/main.go",
         },
     }
-    out = {}
-    for app, sources in apps.items():
-        src = sources[impl]
-        times, sizes = [], []
-        for _ in range(reps):
-            with tempfile.TemporaryDirectory(prefix="qbench_build_") as td:
-                d = Path(td)
-                t0 = time.perf_counter()
-                if impl == "quill":
-                    local = d / src.name
-                    shutil.copyfile(src, local)
-                    r = subprocess.run([str(QUILL), "build", src.name, "--release"],
-                                       cwd=d, capture_output=True, text=True, timeout=180)
-                    binp = d / ".quill" / src.stem
-                elif impl == "c":
-                    binp = d / app
-                    cmd = ["gcc", "-O3", "-DNDEBUG", str(src), "-o", str(binp)]
-                    if app == "server":
-                        cmd.insert(3, "-pthread")
-                    if app in ("processor", "cli"):
-                        cmd += ["-ljson-c"]
-                    r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
-                elif impl == "rust":
-                    if src.is_dir():
-                        crate = d / "crate"
-                        shutil.copytree(src, crate, ignore=shutil.ignore_patterns("target"))
-                        target = d / "target"
-                        env = dict(os.environ, CARGO_TARGET_DIR=str(target))
-                        r = subprocess.run(["cargo", "build", "--release", "--offline"],
-                                           cwd=crate, env=env, capture_output=True, text=True, timeout=300)
-                        name = "processor_rs" if app == "processor" else "tasks_rs"
-                        binp = target / "release" / name
-                    else:
-                        binp = d / "server_rs"
-                        r = subprocess.run(["rustc", "-O", "--edition", "2021", str(src), "-o", str(binp)],
-                                           capture_output=True, text=True, timeout=180)
-                else:
-                    binp = d / app
-                    r = subprocess.run(["go", "build", "-o", str(binp), str(src)],
-                                       capture_output=True, text=True, timeout=180)
-                dt = (time.perf_counter() - t0) * 1000.0
-                if r.returncode != 0 or not binp.exists():
-                    raise RuntimeError("compile %s/%s failed rc=%s: %s" % (
-                        impl, app, r.returncode, (r.stderr or r.stdout)[:400]))
-                times.append(dt)
-                sizes.append(binp.stat().st_size)
-        out[app] = {
-            "reps": reps,
-            "build_median_ms": round(median(times), 1),
-            "build_min_ms": round(min(times), 1),
-            "build_max_ms": round(max(times), 1),
-            "binary_bytes": sizes[-1],
-        }
-        print("  compile %-9s median %8.1f ms  bin %8d B" % (
-            app, out[app]["build_median_ms"], out[app]["binary_bytes"]), flush=True)
-    return out
+    task_keys = [f"{impl}/{app}" for impl in sorted(impls)
+                 for app in ("processor", "cli", "server")]
+    plan = make_order(task_keys, reps, seed, "apps:compile")
+    samples = {impl: {app: [] for app in apps} for impl in impls}
+    sizes = {impl: {} for impl in impls}
+    for rep_idx, order in enumerate(plan["rounds"]):
+        for key in order:
+            impl, app = key.split("/", 1)
+            dt, size = compile_once(impl, app, apps[app][impl])
+            samples[impl][app].append(dt)
+            sizes[impl][app] = size
+    out = {impl: {} for impl in impls}
+    for impl in impls:
+        for app in ("processor", "cli", "server"):
+            xs = samples[impl][app]
+            st = median_stats(xs, 1)
+            out[impl][app] = {
+                "reps": reps,
+                "build_samples_ms": [round(x, 1) for x in xs],
+                "build_median_ms": st["median"],
+                "build_median_ci95_ms": st["ci95"],
+                "build_median_ci95_coverage": st["ci95_coverage"],
+                "build_median_ci95_method": st["ci95_method"],
+                "build_min_ms": round(min(xs), 1),
+                "build_max_ms": round(max(xs), 1),
+                "binary_bytes": sizes[impl][app],
+            }
+            print("  compile %-6s %-9s median %8.1f ms  ci95 %s  bin %8d B" % (
+                impl, app, out[impl][app]["build_median_ms"],
+                out[impl][app]["build_median_ci95_ms"],
+                out[impl][app]["binary_bytes"]), flush=True)
+    return out, {"seed": plan["seed"], "scheme": plan["scheme"],
+                 "orders": plan["rounds"]}
 
 
 def loadavg():
@@ -277,116 +314,264 @@ def env_info():
     return info
 
 
+def wait_for_load(max_loadavg, timeout_s):
+    """Gate the start of a run on a quiet host; record the wait."""
+    if not max_loadavg or max_loadavg <= 0:
+        return {"enabled": False, "max_loadavg": max_loadavg,
+                "waited_s": 0.0, "loadavg_at_release": loadavg()}
+    t0 = time.monotonic()
+    while True:
+        la = loadavg()
+        elapsed = time.monotonic() - t0
+        if la is None or la[0] <= max_loadavg:
+            return {
+                "enabled": True,
+                "max_loadavg": max_loadavg,
+                "waited_s": round(elapsed, 3),
+                "loadavg_at_release": la,
+            }
+        if elapsed >= timeout_s:
+            raise RuntimeError(
+                "load gate timed out after %.1fs: loadavg %s > %.2f; "
+                "wait for an idle host or pass --max-loadavg 0" % (
+                    elapsed, la, max_loadavg))
+        time.sleep(1.0)
+
+
+class EnvMonitor:
+    """Sample loadavg/frequency/temperature while the benchmark runs."""
+
+    def __init__(self, interval=1.0):
+        self.interval = interval
+        self.t0 = None
+        self.samples = []
+        self.stop_event = threading.Event()
+        self.thread = None
+
+    def _take(self):
+        la = loadavg()
+        self.samples.append({
+            "t_s": round(time.monotonic() - self.t0, 2),
+            "loadavg1": la[0] if la else None,
+            "cpu_freq_khz": suite_run.read_cpu_freq_khz("0"),
+            "package_temp_c": suite_run.read_package_temp_c(),
+        })
+
+    def start(self):
+        self.t0 = time.monotonic()
+        self._take()
+
+        def loop():
+            while not self.stop_event.wait(self.interval):
+                self._take()
+
+        self.thread = threading.Thread(target=loop, daemon=True)
+        self.thread.start()
+
+    @staticmethod
+    def _summary(values):
+        if not values:
+            return None
+        return {
+            "min": min(values),
+            "median": round(statistics.median(values), 3),
+            "max": max(values),
+        }
+
+    def stop(self):
+        self.stop_event.set()
+        if self.thread is not None:
+            self.thread.join(timeout=2)
+        self._take()
+        loads = [s["loadavg1"] for s in self.samples if s["loadavg1"] is not None]
+        freqs = [s["cpu_freq_khz"] for s in self.samples if s["cpu_freq_khz"] is not None]
+        temps = [s["package_temp_c"] for s in self.samples if s["package_temp_c"] is not None]
+        return {
+            "duration_s": round(time.monotonic() - self.t0, 3),
+            "sample_count": len(self.samples),
+            "interval_s": self.interval,
+            "loadavg1": self._summary(loads),
+            "cpu_freq_khz": self._summary(freqs),
+            "package_temp_c": self._summary(temps),
+            "samples": self.samples,
+        }
+
+
 # ---------------------------------------------------------------------------
 # Processor benchmark
 # ---------------------------------------------------------------------------
 
-def bench_processor(binp, outdir):
-    res = {}
-    for n, reps in [(1000, 5), (10000, 5), (100000, 3)]:
+def bench_processor(binps, outdir, impls, rounds, seed):
+    res = {impl: {} for impl in impls}
+    orders = {}
+    for n, reps in [(1000, rounds), (10000, rounds), (100000, rounds)]:
         inpath = DATA / ("proc_%d.json" % n)
-        walls, rss = [], []
-        stdout = digest = None
-        for r in range(reps):
-            outp = outdir / ("proc_%d_%d.json" % (n, r))
-            if outp.exists():
+        plan = make_order(impls, reps, seed, "apps:processor:%d" % n)
+        orders[str(n)] = {"seed": plan["seed"], "scheme": plan["scheme"],
+                          "orders": plan["rounds"]}
+        walls = {impl: [] for impl in impls}
+        rss = {impl: [] for impl in impls}
+        stdout = {impl: None for impl in impls}
+        digest = {impl: None for impl in impls}
+        for rep_idx, order in enumerate(plan["rounds"]):
+            for impl in order:
+                outp = outdir / ("proc_%d_%d_%s.json" % (n, rep_idx, impl))
+                if outp.exists():
+                    outp.unlink()
+                m = run_measured([str(binps[impl]), str(inpath), str(outp)])
+                if m["rc"] != 0:
+                    raise RuntimeError("processor %s n=%d rc=%s stderr=%r" % (
+                        impl, n, m["rc"], m["stderr"][:400]))
+                walls[impl].append(m["wall_ms"])
+                rss[impl].append(m["maxrss_kb"])
+                cur_stdout = m["stdout"].strip()
+                cur_digest = canonical_digest(outp)
                 outp.unlink()
-            m = run_measured([binp, inpath, outp])
-            if m["rc"] != 0:
-                raise RuntimeError("processor rc=%s stderr=%r" % (m["rc"], m["stderr"][:400]))
-            walls.append(m["wall_ms"])
-            rss.append(m["maxrss_kb"])
-            stdout = m["stdout"].strip()
-            digest = canonical_digest(outp)
-            outp.unlink()
-        res[str(n)] = {
-            "reps": reps,
-            "stdout": stdout,
-            "output_digest": digest,
-            "wall_median_ms": round(median(walls), 3),
-            "wall_min_ms": round(min(walls), 3),
-            "wall_max_ms": round(max(walls), 3),
-            "rss_max_kb": max(rss),
-        }
-        print("  processor %-6d median %8.2f ms  rss %7d kB  %s" % (
-            n, res[str(n)]["wall_median_ms"], res[str(n)]["rss_max_kb"], stdout), flush=True)
-    return res
+                if stdout[impl] is None:
+                    stdout[impl], digest[impl] = cur_stdout, cur_digest
+                elif (cur_stdout, cur_digest) != (stdout[impl], digest[impl]):
+                    raise RuntimeError("unstable processor output for %s n=%d" % (impl, n))
+        for impl in impls:
+            xs = walls[impl]
+            st = median_stats(xs, 3)
+            res[impl][str(n)] = {
+                "reps": reps,
+                "stdout": stdout[impl],
+                "output_digest": digest[impl],
+                "wall_samples_ms": [round(x, 3) for x in xs],
+                "wall_median_ms": st["median"],
+                "wall_median_ci95_ms": st["ci95"],
+                "wall_median_ci95_coverage": st["ci95_coverage"],
+                "wall_median_ci95_method": st["ci95_method"],
+                "wall_min_ms": round(min(xs), 3),
+                "wall_max_ms": round(max(xs), 3),
+                "rss_samples_kb": rss[impl],
+                "rss_max_kb": max(rss[impl]),
+            }
+            print("  processor %-5s %-6d median %8.2f ms  ci95 %s  rss %7d kB" % (
+                impl, n, res[impl][str(n)]["wall_median_ms"],
+                res[impl][str(n)]["wall_median_ci95_ms"],
+                res[impl][str(n)]["rss_max_kb"]), flush=True)
+    return res, orders
 
 
 # ---------------------------------------------------------------------------
 # CLI benchmark
 # ---------------------------------------------------------------------------
 
-def bench_cli(binp, outdir):
-    res = {}
+def bench_cli(binps, impls, rounds, seed):
+    res = {impl: {} for impl in impls}
+    orders = {}
     base = DATA / "cli_10000.json"
+    op_names = ["list_10k", "list_json_10k", "stats_10k", "validate_10k",
+                "export_10k", "done_10k", "add_10k"]
 
     # Startup: no arguments -> usage error (exit 1); measures process start cost.
-    walls, rss = [], []
-    for _ in range(30):
-        m = run_measured([binp])
-        if m["rc"] != 1:
-            raise RuntimeError("cli startup rc=%s stderr=%r" % (m["rc"], m["stderr"][:200]))
-        walls.append(m["wall_ms"])
-        rss.append(m["maxrss_kb"])
-    res["startup_ms"] = round(median(walls), 3)
-    res["startup_rss_kb"] = max(rss)
+    startup_reps = max(30, rounds)
+    plan = make_order(impls, startup_reps, seed, "apps:cli:startup")
+    orders["startup"] = {"seed": plan["seed"], "scheme": plan["scheme"],
+                         "orders": plan["rounds"]}
+    walls = {impl: [] for impl in impls}
+    rss = {impl: [] for impl in impls}
+    for order in plan["rounds"]:
+        for impl in order:
+            m = run_measured([str(binps[impl])])
+            if m["rc"] != 1:
+                raise RuntimeError("cli %s startup rc=%s stderr=%r" % (
+                    impl, m["rc"], m["stderr"][:200]))
+            walls[impl].append(m["wall_ms"])
+            rss[impl].append(m["maxrss_kb"])
+    for impl in impls:
+        st = median_stats(walls[impl], 3)
+        res[impl]["startup_ms"] = st["median"]
+        res[impl]["startup_median_ci95_ms"] = st["ci95"]
+        res[impl]["startup_median_ci95_coverage"] = st["ci95_coverage"]
+        res[impl]["startup_median_ci95_method"] = st["ci95_method"]
+        res[impl]["startup_samples_ms"] = [round(x, 3) for x in walls[impl]]
+        res[impl]["startup_rss_kb"] = max(rss[impl])
+        res[impl]["startup_rss_samples_kb"] = rss[impl]
 
-    # (name, argv builder given workdir, expect_output_digest)
-    def make_ops(d):
-        work = d / "tasks_work.json"
-        return [
-            ("list_10k", lambda: [binp, "--file", base, "list"], False),
-            ("list_json_10k", lambda: [binp, "--file", base, "list", "--json"], True),
-            ("stats_10k", lambda: [binp, "--file", base, "stats"], False),
-            ("validate_10k", lambda: [binp, "--file", base, "validate"], False),
-            ("export_10k", lambda: [binp, "--file", base, "export", d / "export_out.json"], "export"),
-            ("done_10k", lambda: [binp, "--file", work, "done", "9999"], False),
-            ("add_10k", lambda: [binp, "--file", work, "add", "a new benchmark task", "--priority", "3", "--tag", "bench"], False),
-        ], work
+    with tempfile.TemporaryDirectory(prefix="qbench_cli_") as td:
+        root = Path(td)
+        for name in op_names:
+            plan = make_order(impls, rounds, seed, "apps:cli:%s" % name)
+            orders[name] = {"seed": plan["seed"], "scheme": plan["scheme"],
+                            "orders": plan["rounds"]}
+            walls = {impl: [] for impl in impls}
+            rss = {impl: [] for impl in impls}
+            sig = {impl: None for impl in impls}
+            stdout_last = {impl: None for impl in impls}
+            dirs = {impl: root / ("%s_%s" % (impl, name)) for impl in impls}
+            for d in dirs.values():
+                d.mkdir(parents=True, exist_ok=True)
 
-    for name in ["list_10k", "list_json_10k", "stats_10k", "validate_10k", "export_10k", "done_10k", "add_10k"]:
-        walls, rss = [], []
-        sig = None
-        stdout_last = None
-        reps = 5
-        with tempfile.TemporaryDirectory(prefix="qbench_cli_") as td:
-            d = Path(td)
-            ops, work = make_ops(d)
-            argv = dict((n, (fn, mode)) for n, fn, mode in ops)[name]
-            for r in range(reps):
-                if name in ("done_10k", "add_10k"):
-                    shutil.copyfile(base, work)
-                outp = d / "export_out.json"
-                if outp.exists():
-                    outp.unlink()
-                m = run_measured(argv[0]())
-                if m["rc"] != 0:
-                    raise RuntimeError("cli %s rc=%s stderr=%r" % (name, m["rc"], m["stderr"][:300]))
-                walls.append(m["wall_ms"])
-                rss.append(m["maxrss_kb"])
-                stdout_last = m["stdout"].strip()
-                if argv[1] is True:
-                    # Compare list --json semantically: field order may legitimately differ.
-                    obj = json.loads(m["stdout"])
-                    blob = json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-                    sig = hashlib.sha256(blob).hexdigest()
-                elif argv[1] == "export":
-                    sig = canonical_digest(outp)
-        entry = {
-            "reps": reps,
-            "wall_median_ms": round(median(walls), 3),
-            "wall_min_ms": round(min(walls), 3),
-            "wall_max_ms": round(max(walls), 3),
-            "rss_max_kb": max(rss),
-            "stdout": stdout_last if len(stdout_last) <= 80 else stdout_last[:80] + "...",
-        }
-        if sig:
-            entry["sig"] = sig
-        res[name] = entry
-        print("  cli %-14s median %8.2f ms  rss %7d kB" % (
-            name, entry["wall_median_ms"], entry["rss_max_kb"]), flush=True)
-    return res
+            def argv_for(impl, d):
+                binp = str(binps[impl])
+                work = d / "tasks_work.json"
+                if name == "list_10k":
+                    return [binp, "--file", str(base), "list"], False
+                if name == "list_json_10k":
+                    return [binp, "--file", str(base), "list", "--json"], True
+                if name == "stats_10k":
+                    return [binp, "--file", str(base), "stats"], False
+                if name == "validate_10k":
+                    return [binp, "--file", str(base), "validate"], False
+                if name == "export_10k":
+                    return [binp, "--file", str(base), "export", str(d / "export_out.json")], "export"
+                if name == "done_10k":
+                    return [binp, "--file", str(work), "done", "9999"], False
+                return [binp, "--file", str(work), "add", "a new benchmark task",
+                        "--priority", "3", "--tag", "bench"], False
+
+            for order in plan["rounds"]:
+                for impl in order:
+                    d = dirs[impl]
+                    work = d / "tasks_work.json"
+                    if name in ("done_10k", "add_10k"):
+                        shutil.copyfile(base, work)
+                    outp = d / "export_out.json"
+                    if outp.exists():
+                        outp.unlink()
+                    argv, mode = argv_for(impl, d)
+                    m = run_measured(argv)
+                    if m["rc"] != 0:
+                        raise RuntimeError("cli %s %s rc=%s stderr=%r" % (
+                            impl, name, m["rc"], m["stderr"][:300]))
+                    walls[impl].append(m["wall_ms"])
+                    rss[impl].append(m["maxrss_kb"])
+                    stdout_last[impl] = m["stdout"].strip()
+                    if mode is True:
+                        # Field order may legitimately differ between implementations.
+                        obj = json.loads(m["stdout"])
+                        blob = json.dumps(obj, sort_keys=True, separators=(",", ":"),
+                                          ensure_ascii=False).encode("utf-8")
+                        sig[impl] = hashlib.sha256(blob).hexdigest()
+                    elif mode == "export":
+                        sig[impl] = canonical_digest(outp)
+            for impl in impls:
+                xs = walls[impl]
+                st = median_stats(xs, 3)
+                entry = {
+                    "reps": rounds,
+                    "wall_samples_ms": [round(x, 3) for x in xs],
+                    "wall_median_ms": st["median"],
+                    "wall_median_ci95_ms": st["ci95"],
+                    "wall_median_ci95_coverage": st["ci95_coverage"],
+                    "wall_median_ci95_method": st["ci95_method"],
+                    "wall_min_ms": round(min(xs), 3),
+                    "wall_max_ms": round(max(xs), 3),
+                    "rss_samples_kb": rss[impl],
+                    "rss_max_kb": max(rss[impl]),
+                    "stdout": (stdout_last[impl] if len(stdout_last[impl]) <= 80
+                               else stdout_last[impl][:80] + "..."),
+                }
+                if sig[impl]:
+                    entry["sig"] = sig[impl]
+                res[impl][name] = entry
+                print("  cli %-6s %-14s median %8.2f ms  ci95 %s  rss %7d kB" % (
+                    impl, name, entry["wall_median_ms"], entry["wall_median_ci95_ms"],
+                    entry["rss_max_kb"]), flush=True)
+    return res, orders
 
 
 # ---------------------------------------------------------------------------
@@ -443,120 +628,234 @@ def slow_probe(port, nslow=4, timeout=1.5):
                 pass
 
 
-def bench_server(binp, quick=False, stability_sec=0.0):
-    port = free_port()
+def run_loadgen(port, scen, conc, total, warm):
+    r = subprocess.run(
+        [str(LOADGEN), str(port), scen, str(conc), str(total), str(warm)],
+        capture_output=True, text=True, timeout=120,
+    )
+    if not r.stdout.strip():
+        raise RuntimeError("loadgen failed rc=%s stderr=%r" % (
+            r.returncode, r.stderr[:300]))
+    return json.loads(r.stdout.strip())
+
+
+def start_server_once(binp, port):
+    """Start a server on port and return (proc, errf, startup_ms)."""
     errf = tempfile.TemporaryFile()
     t0 = time.perf_counter()
     proc = subprocess.Popen(
         [str(binp), str(port)], stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL, stderr=errf,
     )
-    res = {"port": port, "profiles": {}}
     try:
+        wait_listen(proc, port)
+    except Exception as e:
+        errf.seek(0)
+        msg = errf.read().decode("utf-8", "replace")[:400]
         try:
-            wait_listen(proc, port)
-        except Exception as e:
-            errf.seek(0)
-            raise RuntimeError("startup failed: %s; stderr=%r" % (e, errf.read().decode("utf-8", "replace")[:400]))
-        res["startup_to_accept_ms"] = round((time.perf_counter() - t0) * 1000.0, 3)
-        time.sleep(0.2)
-        res["idle_rss"] = proc_mem(proc.pid)
+            proc.kill()
+            proc.wait(timeout=2.0)
+        except Exception:
+            pass
+        errf.close()
+        raise RuntimeError("startup failed: %s; stderr=%r" % (e, msg))
+    return proc, errf, (time.perf_counter() - t0) * 1000.0
+
+
+def stop_server(proc, errf=None):
+    try:
+        proc.terminate()
+        proc.wait(timeout=3.0)
+    except Exception:
+        try:
+            proc.kill()
+            proc.wait(timeout=2.0)
+        except Exception:
+            pass
+    if errf is not None:
+        errf.close()
+
+
+def bench_server(binps, impls, quick=False, stability_sec=0.0, rounds=15, seed=20261230):
+    ports = {impl: free_port() for impl in impls}
+    procs, errfs = {}, {}
+    res = {impl: {"port": ports[impl], "profiles": {}} for impl in impls}
+    orders = {}
+    try:
+        # Repeated cold starts, interleaved across implementations.
+        startup_reps = 1 if quick else rounds
+        start_plan = make_order(impls, startup_reps, seed, "apps:server:startup")
+        orders["startup"] = {"seed": start_plan["seed"],
+                             "scheme": start_plan["scheme"],
+                             "orders": start_plan["rounds"]}
+        startup_samples = {impl: [] for impl in impls}
+        for order in start_plan["rounds"]:
+            for impl in order:
+                port = free_port()
+                proc, errf, dt_ms = start_server_once(binps[impl], port)
+                startup_samples[impl].append(dt_ms)
+                stop_server(proc, errf)
+        for impl in impls:
+            xs = startup_samples[impl]
+            st = median_stats(xs, 3)
+            res[impl]["startup_reps"] = startup_reps
+            res[impl]["startup_samples_ms"] = [round(x, 3) for x in xs]
+            res[impl]["startup_to_accept_ms"] = st["median"]
+            res[impl]["startup_median_ci95_ms"] = st["ci95"]
+            res[impl]["startup_median_ci95_coverage"] = st["ci95_coverage"]
+            res[impl]["startup_median_ci95_method"] = st["ci95_method"]
+            res[impl]["startup_min_ms"] = round(min(xs), 3)
+            res[impl]["startup_max_ms"] = round(max(xs), 3)
+
+        # Long-lived processes for the HTTP profiles.
+        boot_plan = make_order(impls, 1, seed, "apps:server:boot")
+        orders["boot"] = {"seed": boot_plan["seed"],
+                          "scheme": boot_plan["scheme"],
+                          "orders": boot_plan["rounds"]}
+        for impl in boot_plan["rounds"][0]:
+            proc, errf, _ = start_server_once(binps[impl], ports[impl])
+            procs[impl] = proc
+            errfs[impl] = errf
+            time.sleep(0.2)
+            res[impl]["idle_rss"] = proc_mem(proc.pid)
 
         profiles = HTTP_PROFILES
         if quick:
-            profiles = [(s, c, max(200, t // 5), w, 1) for s, c, t, w, _ in HTTP_PROFILES[:5]]
+            profiles = [(s, c, max(200, t // 5), w, 1)
+                        for s, c, t, w, _ in HTTP_PROFILES[:5]]
 
-        for scen, conc, total, warm, reps in profiles:
-            runs = []
-            for _ in range(reps):
-                r = subprocess.run(
-                    [str(LOADGEN), str(port), scen, str(conc), str(total), str(warm)],
-                    capture_output=True, text=True, timeout=120,
-                )
-                if not r.stdout.strip():
-                    raise RuntimeError("loadgen failed rc=%s stderr=%r" % (r.returncode, r.stderr[:300]))
-                runs.append(json.loads(r.stdout.strip()))
-            key = "%s_c%d" % (scen, conc)
-            entry = {
-                "scenario": scen, "concurrency": conc, "requests": total, "warmup": warm,
-                "reps": reps,
-                "ok_total": sum(x["ok"] for x in runs),
-                "errors_total": sum(x["errors"] for x in runs),
-                "rps_median": round(median([x["rps"] for x in runs]), 1),
-                "rps_min": round(min(x["rps"] for x in runs), 1),
-                "rps_max": round(max(x["rps"] for x in runs), 1),
-                "p50_ms_median": round(median([x["p50_ms"] for x in runs]), 4),
-                "p95_ms_median": round(median([x["p95_ms"] for x in runs]), 4),
-                "p99_ms_median": round(median([x["p99_ms"] for x in runs]), 4),
-                "max_ms_max": round(max(x["max_ms"] for x in runs), 4),
-                "duration_s_median": round(median([x["duration_s"] for x in runs]), 4),
+        for scen, conc, total, warm, profile_reps in profiles:
+            reps = 1 if quick else rounds
+            plan = make_order(impls, reps, seed, "apps:http:%s:%d" % (scen, conc))
+            orders["%s_c%d" % (scen, conc)] = {
+                "seed": plan["seed"], "scheme": plan["scheme"],
+                "orders": plan["rounds"],
             }
-            res["profiles"][key] = entry
-            print("  http %-16s rps %10.1f  p50 %7.3f ms  p95 %7.3f ms  p99 %7.3f ms  err %d" % (
-                key, entry["rps_median"], entry["p50_ms_median"],
-                entry["p95_ms_median"], entry["p99_ms_median"], entry["errors_total"]), flush=True)
+            runs = {impl: [] for impl in impls}
+            for order in plan["rounds"]:
+                for impl in order:
+                    runs[impl].append(run_loadgen(
+                        ports[impl], scen, conc, total, warm))
+            key = "%s_c%d" % (scen, conc)
+            for impl in impls:
+                xs = runs[impl]
+                rps = [x["rps"] for x in xs]
+                p50 = [x["p50_ms"] for x in xs]
+                p95 = [x["p95_ms"] for x in xs]
+                p99 = [x["p99_ms"] for x in xs]
+                duration = [x["duration_s"] for x in xs]
+                rs = median_stats(rps, 1)
+                s50 = median_stats(p50, 4)
+                s95 = median_stats(p95, 4)
+                s99 = median_stats(p99, 4)
+                sd = median_stats(duration, 4)
+                entry = {
+                    "scenario": scen, "concurrency": conc, "requests": total,
+                    "warmup": warm, "reps": reps,
+                    "ok_total": sum(x["ok"] for x in xs),
+                    "errors_total": sum(x["errors"] for x in xs),
+                    "errors_samples": [x["errors"] for x in xs],
+                    "rps_samples": [round(x, 1) for x in rps],
+                    "rps_median": rs["median"],
+                    "rps_median_ci95": rs["ci95"],
+                    "rps_median_ci95_coverage": rs["ci95_coverage"],
+                    "rps_median_ci95_method": rs["ci95_method"],
+                    "rps_min": round(min(rps), 1),
+                    "rps_max": round(max(rps), 1),
+                    "p50_ms_samples": [round(x, 4) for x in p50],
+                    "p50_ms_median": s50["median"],
+                    "p50_ms_median_ci95": s50["ci95"],
+                    "p50_ms_median_ci95_method": s50["ci95_method"],
+                    "p95_ms_samples": [round(x, 4) for x in p95],
+                    "p95_ms_median": s95["median"],
+                    "p95_ms_median_ci95": s95["ci95"],
+                    "p95_ms_median_ci95_method": s95["ci95_method"],
+                    "p99_ms_samples": [round(x, 4) for x in p99],
+                    "p99_ms_median": s99["median"],
+                    "p99_ms_median_ci95": s99["ci95"],
+                    "p99_ms_median_ci95_method": s99["ci95_method"],
+                    "max_ms_max": round(max(x["max_ms"] for x in xs), 4),
+                    "duration_s_samples": [round(x, 4) for x in duration],
+                    "duration_s_median": sd["median"],
+                    "duration_s_median_ci95": sd["ci95"],
+                    "duration_s_median_ci95_method": sd["ci95_method"],
+                }
+                res[impl]["profiles"][key] = entry
+                print("  http %-6s %-14s rps %10.1f  ci95 %s  p50 %7.3f  p95 %7.3f  p99 %7.3f  err %d" % (
+                    impl, key, rs["median"], rs["ci95"], s50["median"],
+                    s95["median"], s99["median"], entry["errors_total"]), flush=True)
 
         if stability_sec > 0:
-            rps = res["profiles"].get("mixed_c8", {}).get("rps_median", 1000.0)
-            total = max(2000, min(5000000, int(rps * stability_sec)))
-            rss = []
-            stop = threading.Event()
+            plan = make_order(impls, 1, seed, "apps:server:stability")
+            orders["stability"] = {"seed": plan["seed"],
+                                   "scheme": plan["scheme"],
+                                   "orders": plan["rounds"]}
+            for impl in plan["rounds"][0]:
+                rps_est = res[impl]["profiles"].get(
+                    "mixed_c8", {}).get("rps_median", 1000.0)
+                total = max(2000, min(5000000, int(rps_est * stability_sec)))
+                rss = []
+                stop = threading.Event()
+                proc = procs[impl]
 
-            def sample():
-                while not stop.is_set():
-                    m = proc_mem(proc.pid)
-                    if m["vm_rss_kb"] is not None:
-                        rss.append(m["vm_rss_kb"])
-                    stop.wait(0.25)
+                def sample():
+                    while not stop.is_set():
+                        m = proc_mem(proc.pid)
+                        if m["vm_rss_kb"] is not None:
+                            rss.append(m["vm_rss_kb"])
+                        stop.wait(0.25)
 
-            th = threading.Thread(target=sample, daemon=True)
-            th.start()
-            t0 = time.perf_counter()
-            r = subprocess.run(
-                [str(LOADGEN), str(port), "mixed", "8", str(total), "100"],
-                capture_output=True, text=True, timeout=stability_sec * 3 + 120,
-            )
-            wall_s = time.perf_counter() - t0
-            stop.set()
-            th.join(timeout=2)
-            if not r.stdout.strip():
-                raise RuntimeError("stability loadgen failed rc=%s stderr=%r" % (r.returncode, r.stderr[:300]))
-            ld = json.loads(r.stdout.strip())
-            res["stability"] = {
-                "scenario": "mixed", "concurrency": 8, "requests": total,
-                "requested_seconds": stability_sec, "wall_s": round(wall_s, 3),
-                "rps": round(ld["rps"], 1), "errors": ld["errors"],
-                "p50_ms": round(ld["p50_ms"], 4), "p95_ms": round(ld["p95_ms"], 4),
-                "p99_ms": round(ld["p99_ms"], 4),
-                "rss_samples": len(rss),
-                "rss_start_kb": rss[0] if rss else None,
-                "rss_min_kb": min(rss) if rss else None,
-                "rss_max_kb": max(rss) if rss else None,
-                "rss_end_kb": rss[-1] if rss else None,
-                "rss_growth_kb": (rss[-1] - rss[0]) if len(rss) >= 2 else None,
-            }
-            print("  stability mixed c8 %.1fs rps %.1f p99 %.3f ms err %d rss %s->%s kB" % (
-                wall_s, ld["rps"], ld["p99_ms"], ld["errors"],
-                rss[0] if rss else "-", rss[-1] if rss else "-"), flush=True)
+                th = threading.Thread(target=sample, daemon=True)
+                th.start()
+                t0 = time.perf_counter()
+                try:
+                    r = subprocess.run(
+                        [str(LOADGEN), str(ports[impl]), "mixed", "8",
+                         str(total), "100"],
+                        capture_output=True, text=True,
+                        timeout=stability_sec * 3 + 120,
+                    )
+                    wall_s = time.perf_counter() - t0
+                finally:
+                    stop.set()
+                    th.join(timeout=2)
+                if not r.stdout.strip():
+                    raise RuntimeError("stability loadgen failed for %s rc=%s stderr=%r" % (
+                        impl, r.returncode, r.stderr[:300]))
+                ld = json.loads(r.stdout.strip())
+                res[impl]["stability"] = {
+                    "scenario": "mixed", "concurrency": 8, "requests": total,
+                    "requested_seconds": stability_sec, "wall_s": round(wall_s, 3),
+                    "rps": round(ld["rps"], 1), "errors": ld["errors"],
+                    "p50_ms": round(ld["p50_ms"], 4),
+                    "p95_ms": round(ld["p95_ms"], 4),
+                    "p99_ms": round(ld["p99_ms"], 4),
+                    "rss_samples": len(rss),
+                    "rss_start_kb": rss[0] if rss else None,
+                    "rss_min_kb": min(rss) if rss else None,
+                    "rss_max_kb": max(rss) if rss else None,
+                    "rss_end_kb": rss[-1] if rss else None,
+                    "rss_growth_kb": (rss[-1] - rss[0]) if len(rss) >= 2 else None,
+                }
+                print("  stability %-6s mixed c8 %.1fs rps %.1f p99 %.3f err %d rss %s->%s kB" % (
+                    impl, wall_s, ld["rps"], ld["p99_ms"], ld["errors"],
+                    rss[0] if rss else "-", rss[-1] if rss else "-"), flush=True)
 
-        res["rss_after_load"] = proc_mem(proc.pid)
-        try:
-            res["slow_client_probe"] = slow_probe(port)
-        except Exception as e:
-            res["slow_client_probe"] = {"error": repr(e)}
-        res["alive_after_bench"] = proc.poll() is None
-    finally:
-        try:
-            proc.terminate()
-            proc.wait(timeout=3.0)
-        except Exception:
+        probe_plan = make_order(impls, 1, seed, "apps:server:probe")
+        orders["probe"] = {"seed": probe_plan["seed"],
+                           "scheme": probe_plan["scheme"],
+                           "orders": probe_plan["rounds"]}
+        for impl in probe_plan["rounds"][0]:
+            res[impl]["rss_after_load"] = proc_mem(procs[impl].pid)
             try:
-                proc.kill()
-                proc.wait(timeout=2.0)
-            except Exception:
-                pass
-        errf.close()
-    return res
+                res[impl]["slow_client_probe"] = slow_probe(ports[impl])
+            except Exception as e:
+                res[impl]["slow_client_probe"] = {"error": repr(e)}
+            res[impl]["alive_after_bench"] = procs[impl].poll() is None
+    finally:
+        for impl, proc in procs.items():
+            stop_server(proc, errfs.get(impl))
+    return res, orders
 
 
 # ---------------------------------------------------------------------------
@@ -637,11 +936,28 @@ def print_summary(results, equivalence):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--impls", nargs="+", default=["quill", "c", "rust", "go"], choices=list(IMPLS.keys()))
-    ap.add_argument("--quick", action="store_true", help="fewer HTTP requests and 1 rep per profile")
+    ap.add_argument("--quick", action="store_true", help="fewer HTTP requests and 1 rep per profile/startup/compile")
+    ap.add_argument("--rounds", type=int, default=15,
+                    help="interleaved rounds per app measurement (default 15; >=6 gives an exact 95%% median CI)")
+    ap.add_argument("--compile-reps", type=int, default=None,
+                    help="build rounds per implementation/app (default: --rounds)")
+    ap.add_argument("--seed", type=int, default=20261230)
+    ap.add_argument("--max-loadavg", type=float, default=1.0,
+                    help="wait until 1-min loadavg is <= this before timing (0 disables)")
+    ap.add_argument("--load-timeout", type=float, default=900.0,
+                    help="maximum seconds to wait for the load gate")
+    ap.add_argument("--monitor-interval", type=float, default=1.0,
+                    help="seconds between loadavg/frequency/temperature samples during the run")
     ap.add_argument("--stability-sec", type=float, default=20.0,
                     help="sustained mixed HTTP load per server (0 disables; --quick forces 0)")
     ap.add_argument("--out", default=None)
     args = ap.parse_args()
+    if args.rounds < 1:
+        ap.error("--rounds must be >= 1")
+    timing_rounds = 1 if args.quick else args.rounds
+    compile_reps = 1 if args.quick else (args.compile_reps if args.compile_reps is not None else args.rounds)
+    if compile_reps < 1:
+        ap.error("--compile-reps must be >= 1")
 
     if not LOADGEN.exists():
         subprocess.run(["gcc", "-O2", "-pthread", str(BENCH / "loadgen.c"), "-o", str(LOADGEN)], check=True)
@@ -654,7 +970,8 @@ def main():
         subprocess.run([sys.executable, str(DATA.parent / "gen_data.py")], check=True)
 
     RESULTS.mkdir(parents=True, exist_ok=True)
-    for impl in args.impls:
+    impls = list(args.impls)
+    for impl in impls:
         for name, p in IMPLS[impl].items():
             if not p.exists():
                 print("missing binary for %s %s: %s" % (impl, name, p))
@@ -663,23 +980,38 @@ def main():
     env = dict(os.environ)
     env["LC_ALL"] = "C.UTF-8"
 
-    results = {}
-    with tempfile.TemporaryDirectory(prefix="qbench_out_") as td:
-        outdir = Path(td)
-        for impl in args.impls:
-            print("[%s]" % impl, flush=True)
-            entry = {}
-            print(" processor", flush=True)
-            entry["processor"] = bench_processor(IMPLS[impl]["processor"], outdir)
-            print(" cli", flush=True)
-            entry["cli"] = bench_cli(IMPLS[impl]["cli"], outdir)
-            print(" server", flush=True)
-            entry["server"] = bench_server(
-                IMPLS[impl]["server"], quick=args.quick,
-                stability_sec=0.0 if args.quick else args.stability_sec)
-            print(" compile", flush=True)
-            entry["compile"] = bench_compile(impl)
-            results[impl] = entry
+    gate = wait_for_load(args.max_loadavg, args.load_timeout)
+    monitor = EnvMonitor(args.monitor_interval)
+    monitor.start()
+    results = {impl: {} for impl in impls}
+    orders = {}
+    try:
+        envmeta = env_info()
+        with tempfile.TemporaryDirectory(prefix="qbench_out_") as td:
+            outdir = Path(td)
+            print(" processor (interleaved %d rounds)" % timing_rounds, flush=True)
+            proc_res, orders["processor"] = bench_processor(
+                {impl: IMPLS[impl]["processor"] for impl in impls},
+                outdir, impls, timing_rounds, args.seed)
+            print(" cli (interleaved %d rounds)" % timing_rounds, flush=True)
+            cli_res, orders["cli"] = bench_cli(
+                {impl: IMPLS[impl]["cli"] for impl in impls},
+                impls, timing_rounds, args.seed)
+            print(" server (interleaved %d rounds)" % timing_rounds, flush=True)
+            srv_res, orders["server"] = bench_server(
+                {impl: IMPLS[impl]["server"] for impl in impls},
+                impls, quick=args.quick,
+                stability_sec=0.0 if args.quick else args.stability_sec,
+                rounds=timing_rounds, seed=args.seed)
+            print(" compile (interleaved %d rounds, randomized balanced order)" % compile_reps, flush=True)
+            comp_res, orders["compile"] = bench_compile(impls, compile_reps, args.seed)
+            for impl in impls:
+                results[impl]["processor"] = proc_res[impl]
+                results[impl]["cli"] = cli_res[impl]
+                results[impl]["server"] = srv_res[impl]
+                results[impl]["compile"] = comp_res[impl]
+    finally:
+        monitor_summary = monitor.stop()
 
     # Cross-implementation equivalence of observable outputs.
     equivalence = {}
@@ -697,32 +1029,54 @@ def main():
         vals = {i: results[i]["server"]["profiles"][k]["errors_total"] for i in impls}
         equivalence["http_%s_zero_errors" % k] = all(v == 0 for v in vals.values())
 
+    ci = suite_run.median_ci(list(range(timing_rounds)))
     report = {
         "meta": {
             "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "source": suite_run.source_state(),
-            "env": env_info(),
+            "env": envmeta,
+            "load_gate": gate,
+            "load_monitor": monitor_summary,
             "loadavg_end": loadavg(),
             "quick": args.quick,
+            "rounds": timing_rounds,
+            "compile_reps": compile_reps,
+            "seed": args.seed,
             "impls": impls,
+            "statistics": {
+                "primary": "median",
+                "ci95": "exact distribution-free order-statistic interval for the median",
+                "rounds_ci95_coverage": round(ci["coverage"], 6) if ci else None,
+                "rounds_ci95_rank": [ci["rank_low"], ci["rank_high"]] if ci else None,
+                "note": "with fewer than 6 samples no exact distribution-free 95% interval for the median exists; ci fields are null",
+            },
             "compiler_flags": COMPILER_FLAGS,
             "execution_order": {
-                "impl_order": impls,
-                "per_impl": ["processor", "cli", "server", "compile"],
-                "interleaved": False,
-                "method": "one implementation at a time, in --impls order; HTTP profiles and CLI operations in fixed listed order",
+                "seeded": True,
+                "seed": args.seed,
+                "interleaved": True,
+                "method": (
+                    "every measured phase runs all implementations in a counterbalanced randomized order "
+                    "on each round; processor sizes, CLI operations, HTTP profiles and compile tasks are "
+                    "interleaved round-robin across implementations; compile task order is reshuffled "
+                    "per round; startup/stability/probe orders are randomized too"
+                ),
             },
+            "execution_order_plans": orders,
             "method": {
-                "http": "loadgen.c, one TCP connection per request (servers answer Connection: close), warmup before timing, median of repetitions",
+                "http": "loadgen.c, one TCP connection per request (servers answer Connection: close), warmup before timing; implementations interleaved per round, median of rounds",
                 "wall": "CLOCK_MONOTONIC around fork/exec/wait in bench/measure.c",
                 "rss": "wait4 ru_maxrss (kB), upper bound: includes the statically linked measure launcher (~0.9 MB baseline); small runs have a ~1.5 MB floor",
                 "server_rss": "/proc/<pid>/status VmRSS (idle) and VmHWM (peak, read after load)",
-                "compile": "fresh temp output per rep, documented toolchain; compiler/registry caches allowed, Rust target dir clean per rep",
+                "startup": "fresh process + listening socket per repetition, interleaved across implementations; median with exact 95% order-statistic CI",
+                "compile": "fresh temp output per rep, documented toolchain; compiler/registry caches allowed, Rust target dir clean per rep; randomized balanced order across implementation/app tasks",
                 "stability": "mixed HTTP load at concurrency 8 for roughly --stability-sec, /proc VmRSS sampled every 0.25 s",
+                "load_control": "start gated on 1-min loadavg; loadavg, CPU frequency and package temperature sampled continuously while timing",
             },
             "notes": [
                 "The Go apps are benchmark comparison ports. They use encoding/json, which accepts invalid UTF-8 and lone surrogate escapes, so they are not part of apps/tests/test_security_apps.py and do not claim parity with the strict JSON policy of the Quill/C/Rust examples.",
                 "C and Rust servers use four blocking workers and can delay a fast request behind slow connections; Quill and Go do not in the slow-client probe. See apps/http_server/README.md.",
+                "The load gate reduces interference but is not full CPU isolation: without root, the host governor and other scheduling activity cannot be pinned or disabled.",
             ],
         },
         "equivalence": equivalence,

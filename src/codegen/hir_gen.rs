@@ -138,6 +138,94 @@ fn const_int_expr(body: &HirBody, eid: ExprId) -> Option<i64> {
 /// Sound interval for a pure arithmetic expression over `loop_local` and
 /// literals. Every intermediate result must fit in i64 so plain C operators
 /// (without overflow/division checks) cannot invoke undefined behaviour.
+fn wrapping_op_binop(op: &MethodOp) -> Option<BinOp> {
+    match op {
+        MethodOp::IntWrappingAdd => Some(BinOp::Add),
+        MethodOp::IntWrappingSub => Some(BinOp::Sub),
+        MethodOp::IntWrappingMul => Some(BinOp::Mul),
+        _ => None,
+    }
+}
+
+fn int_interval_binop(
+    op: &BinOp,
+    (a, b): (i128, i128),
+    (c, d): (i128, i128),
+) -> Option<(i128, i128)> {
+    let (lo, hi) = match op {
+        BinOp::Add => (a.checked_add(c)?, b.checked_add(d)?),
+        BinOp::Sub => (a.checked_sub(d)?, b.checked_sub(c)?),
+        BinOp::Mul => {
+            let p = [
+                a.checked_mul(c)?,
+                a.checked_mul(d)?,
+                b.checked_mul(c)?,
+                b.checked_mul(d)?,
+            ];
+            (*p.iter().min()?, *p.iter().max()?)
+        }
+        BinOp::Div => {
+            // Divisor must exclude zero (and keep a single sign side).
+            if c <= 0 && d >= 0 {
+                return None;
+            }
+            if a <= I64_MIN_I128 && b >= I64_MIN_I128 && c <= -1 && d >= -1 {
+                return None; // INT64_MIN / -1
+            }
+            let q = [a / c, a / d, b / c, b / d];
+            (*q.iter().min()?, *q.iter().max()?)
+        }
+        BinOp::Rem => {
+            if c != d || c == 0 {
+                return None; // constant divisor only, never zero
+            }
+            if c == -1 && a <= I64_MIN_I128 && b >= I64_MIN_I128 {
+                return None; // INT64_MIN % -1
+            }
+            let m = c.abs() - 1;
+            (
+                if a < 0 { -m } else { 0 },
+                if b > 0 { m } else { 0 },
+            )
+        }
+        _ => return None,
+    };
+    (lo >= I64_MIN_I128 && hi <= I64_MAX_I128).then_some((lo, hi))
+}
+
+fn u32_interval_binop(
+    op: &BinOp,
+    (a, b): (i128, i128),
+    (c, d): (i128, i128),
+) -> Option<(i128, i128)> {
+    match op {
+        BinOp::Add => Some((a.checked_add(c)?, b.checked_add(d)?)),
+        BinOp::Sub => Some((a.checked_sub(d)?, b.checked_sub(c)?)),
+        BinOp::Mul => {
+            let p = [
+                a.checked_mul(c)?,
+                a.checked_mul(d)?,
+                b.checked_mul(c)?,
+                b.checked_mul(d)?,
+            ];
+            Some((*p.iter().min()?, *p.iter().max()?))
+        }
+        BinOp::Div => {
+            if c != d || c <= 0 {
+                return None;
+            }
+            Some((a / c, b / c))
+        }
+        BinOp::Rem => {
+            if c != d || c <= 0 {
+                return None;
+            }
+            Some((0, b.min(c - 1)))
+        }
+        _ => None,
+    }
+}
+
 fn int_interval(
     body: &HirBody,
     eid: ExprId,
@@ -161,49 +249,13 @@ fn int_interval(
         HirExprKind::Binary { op, lhs, rhs, .. } => {
             let (a, b) = int_interval(body, *lhs, loop_local, ilo, ihi)?;
             let (c, d) = int_interval(body, *rhs, loop_local, ilo, ihi)?;
-            let (lo, hi) = match op {
-                BinOp::Add => (a.checked_add(c)?, b.checked_add(d)?),
-                BinOp::Sub => (a.checked_sub(d)?, b.checked_sub(c)?),
-                BinOp::Mul => {
-                    let p = [
-                        a.checked_mul(c)?,
-                        a.checked_mul(d)?,
-                        b.checked_mul(c)?,
-                        b.checked_mul(d)?,
-                    ];
-                    (*p.iter().min()?, *p.iter().max()?)
-                }
-                BinOp::Div => {
-                    // Divisor must exclude zero (and keep a single sign side).
-                    if c <= 0 && d >= 0 {
-                        return None;
-                    }
-                    if a <= I64_MIN_I128
-                        && b >= I64_MIN_I128
-                        && c <= -1
-                        && d >= -1
-                    {
-                        return None; // INT64_MIN / -1
-                    }
-                    let q = [a / c, a / d, b / c, b / d];
-                    (*q.iter().min()?, *q.iter().max()?)
-                }
-                BinOp::Rem => {
-                    if c != d || c == 0 {
-                        return None; // constant divisor only, never zero
-                    }
-                    if c == -1 && a <= I64_MIN_I128 && b >= I64_MIN_I128 {
-                        return None; // INT64_MIN % -1
-                    }
-                    let m = c.abs() - 1;
-                    (
-                        if a < 0 { -m } else { 0 },
-                        if b > 0 { m } else { 0 },
-                    )
-                }
-                _ => return None,
-            };
-            (lo >= I64_MIN_I128 && hi <= I64_MAX_I128).then_some((lo, hi))
+            int_interval_binop(op, (a, b), (c, d))
+        }
+        HirExprKind::MethodCall { recv, op, args, .. } if args.len() == 1 => {
+            let bin = wrapping_op_binop(op)?;
+            let (a, b) = int_interval(body, *recv, loop_local, ilo, ihi)?;
+            let (c, d) = int_interval(body, args[0], loop_local, ilo, ihi)?;
+            int_interval_binop(&bin, (a, b), (c, d))
         }
         _ => None,
     }
@@ -230,32 +282,13 @@ fn u32_interval(
         HirExprKind::Binary { op, lhs, rhs, .. } => {
             let (a, b) = u32_interval(body, *lhs, loop_local, ilo, ihi)?;
             let (c, d) = u32_interval(body, *rhs, loop_local, ilo, ihi)?;
-            match op {
-                BinOp::Add => (a.checked_add(c)?, b.checked_add(d)?),
-                BinOp::Sub => (a.checked_sub(d)?, b.checked_sub(c)?),
-                BinOp::Mul => {
-                    let p = [
-                        a.checked_mul(c)?,
-                        a.checked_mul(d)?,
-                        b.checked_mul(c)?,
-                        b.checked_mul(d)?,
-                    ];
-                    (*p.iter().min()?, *p.iter().max()?)
-                }
-                BinOp::Div => {
-                    if c != d || c <= 0 {
-                        return None;
-                    }
-                    (a / c, b / c)
-                }
-                BinOp::Rem => {
-                    if c != d || c <= 0 {
-                        return None;
-                    }
-                    (0, b.min(c - 1))
-                }
-                _ => return None,
-            }
+            u32_interval_binop(op, (a, b), (c, d))?
+        }
+        HirExprKind::MethodCall { recv, op, args, .. } if args.len() == 1 => {
+            let bin = wrapping_op_binop(op)?;
+            let (a, b) = u32_interval(body, *recv, loop_local, ilo, ihi)?;
+            let (c, d) = u32_interval(body, args[0], loop_local, ilo, ihi)?;
+            u32_interval_binop(&bin, (a, b), (c, d))?
         }
         _ => return None,
     };
@@ -270,6 +303,9 @@ struct ReductionProof {
     guard_lo: i64,
     guard_hi: i64,
     panic_line: u32,
+    /// The source used explicit `wrapping_add`; the guard-failure fallback
+    /// must wrap instead of panicking.
+    wrapping_accum: bool,
     /// Additional guard `(lo, hi)` for a `uint32_t` loop when the loop
     /// bounds, every term and the accumulator stay in `[0, u32::MAX]`.
     u32_guard: Option<(i64, i64)>,
@@ -300,22 +336,45 @@ fn prove_unchecked_reduction(
         return None; // zero iterations: no benefit, keep the normal path
     }
     let st = &body.stmts[fbody[0]];
-    let HirStmtKind::Assign { target, op: Some(BinOp::Add), value, op_span } = &st.kind else {
-        return None;
+    let (target, rhs, wrapping_accum, op_span) = match &st.kind {
+        HirStmtKind::Assign { target, op: Some(BinOp::Add), value, op_span } => {
+            (*target, *value, false, *op_span)
+        }
+        HirStmtKind::Assign { target, op: None, value, op_span } => {
+            let HirExprKind::MethodCall {
+                recv, op: MethodOp::IntWrappingAdd, args, ..
+            } = &body.exprs[*value].kind else {
+                return None;
+            };
+            if args.len() != 1 {
+                return None;
+            }
+            let HirExprKind::Local(recv_lid) = body.exprs[*recv].kind else {
+                return None;
+            };
+            let HirExprKind::Local(target_lid) = body.exprs[*target].kind else {
+                return None;
+            };
+            if recv_lid != target_lid {
+                return None;
+            }
+            (*target, args[0], true, *op_span)
+        }
+        _ => return None,
     };
-    let HirExprKind::Local(tlid) = body.exprs[*target].kind else {
+    let HirExprKind::Local(tlid) = body.exprs[target].kind else {
         return None;
     };
     if tlid == loop_local
-        || body.exprs[*target].ty != int_ty
-        || body.exprs[*value].ty != int_ty
+        || body.exprs[target].ty != int_ty
+        || body.exprs[rhs].ty != int_ty
         || body.locals[loop_local].ty != int_ty
     {
         return None;
     }
     let ilo = f as i128;
     let ihi = (t as i128) - 1;
-    let (rlo, rhi) = int_interval(body, *value, loop_local, ilo, ihi)?;
+    let (rlo, rhi) = int_interval(body, rhs, loop_local, ilo, ihi)?;
     let n = (t as i128) - (f as i128);
     let min_prefix = if rlo < 0 { rlo.checked_mul(n)? } else { 0 };
     let max_prefix = if rhi > 0 { rhi.checked_mul(n)? } else { 0 };
@@ -325,7 +384,7 @@ fn prove_unchecked_reduction(
         return None;
     }
     let u32_guard = if f >= 0 && i128::from(t) <= u32::MAX as i128 {
-        u32_interval(body, *value, loop_local, ilo, ihi).and_then(|(_, term_hi)| {
+        u32_interval(body, rhs, loop_local, ilo, ihi).and_then(|(_, term_hi)| {
             let umax = u32::MAX as i128;
             let max_inc = term_hi.checked_mul(n)?;
             if max_inc > umax {
@@ -340,12 +399,13 @@ fn prove_unchecked_reduction(
     };
     Some(ReductionProof {
         target: tlid,
-        rhs: *value,
+        rhs,
         from: f,
         to: t,
         guard_lo: lo as i64,
         guard_hi: hi as i64,
         panic_line: op_span.line,
+        wrapping_accum,
         u32_guard,
     })
 }
@@ -395,6 +455,30 @@ fn reduction_rhs_c(
                 format!("(({}) {} ({}))", l, sym, r)
             }
         }
+        HirExprKind::MethodCall { recv, op, args, .. } if args.len() == 1 => {
+            let Some(bin) = wrapping_op_binop(op) else {
+                return "0LL".to_string();
+            };
+            let l = reduction_rhs_c(body, *recv, loop_local, i_name, checked);
+            let r = reduction_rhs_c(body, args[0], loop_local, i_name, checked);
+            if checked {
+                let fun = match bin {
+                    BinOp::Add => "q_wrapping_add_i",
+                    BinOp::Sub => "q_wrapping_sub_i",
+                    BinOp::Mul => "q_wrapping_mul_i",
+                    _ => return "0LL".to_string(),
+                };
+                format!("{}({}, {})", fun, l, r)
+            } else {
+                let sym = match bin {
+                    BinOp::Add => "+",
+                    BinOp::Sub => "-",
+                    BinOp::Mul => "*",
+                    _ => return "0LL".to_string(),
+                };
+                format!("(({}) {} ({}))", l, sym, r)
+            }
+        }
         _ => "0LL".to_string(),
     }
 }
@@ -419,6 +503,20 @@ fn reduction_rhs_u32_c(
                 BinOp::Mul => "*",
                 BinOp::Div => "/",
                 BinOp::Rem => "%",
+                _ => return "0U".to_string(),
+            };
+            format!("(({}) {} ({}))", l, sym, r)
+        }
+        HirExprKind::MethodCall { recv, op, args, .. } if args.len() == 1 => {
+            let Some(bin) = wrapping_op_binop(op) else {
+                return "0U".to_string();
+            };
+            let l = reduction_rhs_u32_c(body, *recv, loop_local, i_name);
+            let r = reduction_rhs_u32_c(body, args[0], loop_local, i_name);
+            let sym = match bin {
+                BinOp::Add => "+",
+                BinOp::Sub => "-",
+                BinOp::Mul => "*",
                 _ => return "0U".to_string(),
             };
             format!("(({}) {} ({}))", l, sym, r)
@@ -2215,10 +2313,17 @@ static bool q_eq_elem_false(const void *a, const void *b) { (void)a; (void)b; re
                     self.line(&format!("while ({} < {}) {{", i_var, c_i64_lit(p.to)));
                     self.indent += 1;
                     let rhs_chk = reduction_rhs_c(body, p.rhs, *local, &i_var, true);
-                    self.line(&format!(
-                        "{} = q_add_i({}, {}, {});",
-                        s_var, s_var, rhs_chk, p.panic_line
-                    ));
+                    if p.wrapping_accum {
+                        self.line(&format!(
+                            "{} = q_wrapping_add_i({}, {});",
+                            s_var, s_var, rhs_chk
+                        ));
+                    } else {
+                        self.line(&format!(
+                            "{} = q_add_i({}, {}, {});",
+                            s_var, s_var, rhs_chk, p.panic_line
+                        ));
+                    }
                     self.line(&format!("{} += 1;", i_var));
                     self.indent -= 1;
                     self.line("}");

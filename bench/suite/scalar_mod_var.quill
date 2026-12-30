@@ -1,12 +1,12 @@
 fn next_div(d: int) -> int {
-    return (d * 5 + 3) % 97 + 2;
+    return (d.wrapping_mul(5).wrapping_add(3) % 97).wrapping_add(2);
 }
 
 fn main() {
     var s = 0;
     var d = 3;
     for i in 0..20000000 {
-        s += i % d;
+        s = s.wrapping_add(i % d);
         d = next_div(d);
     }
     println(s);
