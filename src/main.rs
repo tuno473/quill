@@ -80,7 +80,7 @@ USAGE:
 OPTIONS:
     --json                  machine-readable diagnostics
     --full                  complete AST with `quill ast`
-    --release               optimize harder (-O3 -flto)
+    --release               optimize harder (-O3, runtime-only LTO)
     --native                tune generated code for this CPU (-march=native; not portable)
     --debug                 emit DWARF debug info (-g) with #line mapping to .quill
     --deny-warnings         make `quill verify` exit 1 when lints are reported
