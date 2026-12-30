@@ -126,6 +126,40 @@ fn test_counted_reduction_fast_path() {
     var f = lo + 3;
     for i in 0..3 { f += -1; }
     assert(f == lo);
+
+    // uint32 narrowing must stay exact at its boundaries and fall back when
+    // the accumulator or any intermediate leaves [0, 4294967295].
+    var g = 0;
+    for i in 1..10 { g += i - 1; }
+    assert(g == 36);
+
+    var h = 4294967295;
+    for i in 0..2 { h += i; }
+    assert(h == 4294967296);
+
+    var k = -10;
+    for i in 0..10 { k += i; }
+    assert(k == 35);
+
+    var m = 0;
+    for i in 4294967294..4294967295 { m += i; }
+    assert(m == 4294967294);
+
+    var n = 0;
+    for i in 0..3 { n += (i * 2000000000) / 2000000000; }
+    assert(n == 3);
+
+    var o = 0;
+    for i in 0..3 { o += (i * 1000000000) / 1000000000; }
+    assert(o == 3);
+
+    var p = 0;
+    for i in 0..3 { p += 10 / (i + 1); }
+    assert(p == 18);
+
+    var q = 0;
+    for i in 0..1 { q += 4294967295; }
+    assert(q == 4294967295);
 }
 
 fn test_inclusive_range_at_max() {

@@ -37,6 +37,9 @@ typedef SOCKET q_sock_t;
 #include <fcntl.h>
 #include <netdb.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
 #include <netinet/in.h>
 #include <arpa/inet.h>
 typedef int q_sock_t;
@@ -248,6 +251,23 @@ static int64_t q_mul_checked(int64_t a, int64_t b) {
 #endif
 }
 
+/* shortcut: best-effort hint only for large Linux blocks that are fully
+   written right after allocation; revisit if another platform dominates. */
+static inline void q_prefault_write(void *p, int64_t bytes) {
+#if defined(__linux__) && defined(MADV_POPULATE_WRITE)
+    if (!p || bytes < 65536) return;
+    long ps = sysconf(_SC_PAGESIZE);
+    size_t page = ps > 0 ? (size_t)ps : 4096;
+    uintptr_t lo = (uintptr_t)p;
+    uintptr_t hi = lo + (uintptr_t)bytes;
+    lo &= ~(uintptr_t)(page - 1);
+    hi &= ~(uintptr_t)(page - 1);
+    if (hi > lo) (void)madvise((void *)lo, (size_t)(hi - lo), MADV_POPULATE_WRITE);
+#else
+    (void)p; (void)bytes;
+#endif
+}
+
 /* ---------- iterative container release worklist ---------- */
 /* q_arr_release and q_map_release share this per-thread worklist. A release
    whose refcount reaches zero submits the container to the worklist; only the
@@ -445,6 +465,7 @@ static char *q_str_slab_alloc(int64_t count, int64_t stride) {
     int64_t bytes = q_add_checked(Q_STR_SLAB_HDR_SIZE, q_mul_checked(count, stride));
     char *base = (char *)malloc((size_t)bytes);
     if (!base) oom();
+    q_prefault_write(base, bytes);
     q_rc_store(&((QStrSlabHdr *)base)->remaining, count);
     return base;
 }
@@ -511,7 +532,10 @@ static QStr q_str_alloc(int64_t len) {
 QUILL_EXPORT QStr q_str_new(const char *data, int64_t len) {
     if (len <= 0) return q_empty_str;
     QStr s = q_str_alloc(len);
-    if (data) q_copy_nc(s->data, data, len);
+    if (data) {
+        q_prefault_write(s->data, len);
+        q_copy_nc(s->data, data, len);
+    }
     s->data[len] = 0;
     return s;
 }
@@ -532,15 +556,6 @@ QUILL_EXPORT QStr q_str_retain(QStr s) {
 __attribute__((noinline))
 #endif
 static void q_str_release_slow(QStr s) {
-    if (s->cap < 0) {
-        uint64_t packed = 0u - (uint64_t)s->cap - 1u;
-        int64_t stride = Q_STR_SLAB_STRIDE_MIN + (int64_t)((packed & 3u) * Q_STR_SLAB_STRIDE_STEP);
-        int64_t idx = (int64_t)(packed >> 2);
-        char *base = (char *)s - Q_STR_SLAB_HDR_SIZE - idx * stride;
-        QStrSlabHdr *hdr = (QStrSlabHdr *)base;
-        if (q_rc_dec(&hdr->remaining) == 0) free(base);
-        return;
-    }
     int64_t bytes = q_add_checked(s->cap, (int64_t)sizeof(struct QStrHdr) + 1);
     int cls = q_str_pool_class(bytes);
     if (cls >= 0) {
@@ -556,10 +571,22 @@ static void q_str_release_slow(QStr s) {
     free(s);
 }
 
+Q_ALWAYS_INLINE void q_str_release_zero(QStr s) {
+    if (s->cap < 0) {
+        uint64_t packed = 0u - (uint64_t)s->cap - 1u;
+        int64_t stride = Q_STR_SLAB_STRIDE_MIN + (int64_t)((packed & 3u) * Q_STR_SLAB_STRIDE_STEP);
+        int64_t idx = (int64_t)(packed >> 2);
+        char *base = (char *)s - Q_STR_SLAB_HDR_SIZE - idx * stride;
+        if (q_rc_dec(&((QStrSlabHdr *)base)->remaining) == 0) free(base);
+        return;
+    }
+    q_str_release_slow(s);
+}
+
 QUILL_EXPORT void q_str_release(QStr s) {
     if (!s || q_rc_load(&s->rc) == Q_RC_IMMORTAL) return;
     if (q_rc_dec(&s->rc) > 0) return;
-    q_str_release_slow(s);
+    q_str_release_zero(s);
 }
 
 static QStr q_str_concat_n(QStr a, QStr b) {
@@ -2022,6 +2049,7 @@ QUILL_EXPORT QStr q_str_replace(QStr s, QStr from, QStr to) {
     if (n == 0) return q_empty_str;
     QStr r = q_str_alloc_raw(n);
     r->len = n; r->data[n] = 0;
+    q_prefault_write(r->data, n);
     const char *src = base;
     char *dst = r->data;
     p = base;
@@ -2205,6 +2233,7 @@ QUILL_EXPORT QStr q_str_join(QStr sep, void **items, int64_t n) {
     QStr out = q_str_alloc_raw(total);
     out->len = total;
     char *dst = out->data;
+    q_prefault_write(dst, total);
     if (sep->len == 1) {
         char sc = sep->data[0];
         for (int64_t i = 0; i < n; i++) {
@@ -2305,7 +2334,14 @@ static void q_arr_recycle(QPoolTLS *t, QArr *a) {
 }
 
 static void q_arr_free_zero(QArr *a) {
-    if (a->kind != QK_PLAIN || a->drop) {
+    if (a->kind == QK_STR && !a->drop) {
+        char *p = (char *)a->data;
+        for (int64_t i = 0; i < a->len; i++, p += a->esz) {
+            QStr s = *(QStr *)p;
+            if (s && q_rc_load(&s->rc) != Q_RC_IMMORTAL && q_rc_dec(&s->rc) == 0)
+                q_str_release_zero(s);
+        }
+    } else if (a->kind != QK_PLAIN || a->drop) {
         char *p = (char *)a->data;
         for (int64_t i = 0; i < a->len; i++, p += a->esz) q_elem_release(a->kind, p, a->drop);
     }
@@ -3515,6 +3551,7 @@ QUILL_EXPORT QArr *q_str_split(QStr s, QStr sep) {
     if (sep->len == 0) {
         q_arr_reserve(a, s->len);
         QStr *dst = (QStr *)a->data;
+        q_prefault_write(dst, q_mul_checked(s->len, (int64_t)sizeof(QStr)));
         if (s->len > 0) {
             int64_t stride = q_str_slab_stride_for(1);
             char *slab = q_str_slab_alloc(s->len, stride);
@@ -3532,6 +3569,7 @@ QUILL_EXPORT QArr *q_str_split(QStr s, QStr sep) {
         q_byte_stats(base, end, c, &count, &nonempty, &maxlen);
         q_arr_reserve(a, count);
         QStr *dst = (QStr *)a->data;
+        q_prefault_write(dst, q_mul_checked(count, (int64_t)sizeof(QStr)));
         int64_t stride = maxlen <= Q_STR_SLAB_MAX_PART ? q_str_slab_stride_for(maxlen) : 0;
         char *slab = (stride != 0 && nonempty > 0)
                          ? q_str_slab_alloc(nonempty, stride)

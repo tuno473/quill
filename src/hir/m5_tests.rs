@@ -1095,3 +1095,33 @@ fn m5_diagnostics_never_receiver_and_ok_or_expected_mismatch() {
         assert!(d.is_empty(), "valid ok_or rejected for `{}`: {:?}", src, d);
     }
 }
+
+#[test]
+fn hir_gen_emits_uint32_reduction_fast_path() {
+    let src = r#"
+fn main() {
+    var s = 0;
+    for i in 0..1000 {
+        s += i % 7;
+    }
+    assert(s == 2997);
+    var high = 4294967295;
+    for i in 0..2 {
+        high += i;
+    }
+    assert(high == 4294967296);
+}
+"#;
+    let (prog, diags) = parse_and_lower(src);
+    assert!(diags.is_empty(), "{:?}", diags);
+    verify_hir_post_m4(&prog).unwrap_or_else(|e| panic!("verify_hir_post_m4 failed: {:?}", e));
+    let (c_src, cerrs) = crate::codegen::hir_gen::generate_c(&prog);
+    assert!(cerrs.is_empty(), "{:?}", cerrs);
+    assert!(
+        c_src.contains("uint32_t _qi_") && c_src.contains("_Pragma(\"GCC unroll 8\")"),
+        "expected uint32 reduction loop in generated C:\n{}",
+        c_src
+    );
+    let (code, stdout, stderr) = compile_and_run_c(&c_src, "m5_u32_reduction");
+    assert_eq!(code, 0, "stdout={} stderr={}", stdout, stderr);
+}

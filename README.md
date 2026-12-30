@@ -48,6 +48,61 @@ verified evidence and accepted limitations.
 > **Experimental release.** Quill 0.1.0 is a young language implementation;
 > expect rough edges and avoid assuming production readiness.
 
+## Update 2026-12-30 — scalar and string runtime follow-up
+
+Follow-up optimization pass on top of the 2026-12-29 snapshot. Main changes:
+
+- **Scalar codegen:** counted integer reductions whose range proof keeps every
+  term and the accumulator in `[0, u32::MAX]` now emit a guarded `uint32_t`
+  loop with `_Pragma("GCC unroll 8")`, with the signed `i64` and checked
+  fallbacks preserved (including panic lines).
+- **String runtime:** inline slab-part release during array cleanup and a
+  best-effort Linux `MADV_POPULATE_WRITE` hint for large blocks that are
+  written whole (split slab/array, join and replace output). Ownership and
+  peak RSS are unchanged.
+
+### Benchmarks on the development host (2026-12-30)
+
+Measured on **Intel Core i5-11400H, 16 GiB RAM, CachyOS Linux x86_64, glibc
+2.44, gcc 16.2.1, Rust 1.99.1, Blood 0.0.26 with clang 22.1.8**, 9 rounds
+after 3 warmups, CPU 2 pinned, stdout matched on every run. Quill uses its
+default portable target (`--release`, no `--native`); Blood uses its default
+`x86-64-v3` target with LTO off and overflow checks on. Both languages run
+interleaved in the same suite.
+
+| Workload | Quill ms | Blood ms | Blood/Quill | RSS Q / B (KiB) |
+|---|---:|---:|---:|---:|
+| startup | 0.291 | 0.309 | 1.06× | 1816 / 1816 |
+| scalar | 62.353 | 77.835 | 1.25× | 1944 / 1944 |
+| mem_rc | 4.697 | 16.439 | 3.50× | 1944 / 2164 |
+| containers | 14.120 | 21.556 | 1.53× | 2072 / 2272 |
+| str_ops | 0.999 | 1.059 | 1.06× | 4120 / 3320 |
+| json_rt | 4.488 | 5.118 | 1.14× | 1944 / 2156 |
+
+Quill's median beat Blood on all six workloads in this run, while using less
+or equal peak RSS on five of six (`str_ops` still uses more because split
+parts live in a slab; 4120 vs 3320 KiB). In the companion multilingual suite
+(`bench/suite/results/phase11.json`), Quill's median also beat Rust 1.99.1 on
+all six microbenchmarks (`startup` 0.297 vs 0.409 ms, `scalar` 62.401 vs
+173.677 ms, `mem_rc` 4.840 vs 5.782 ms, `containers` 13.969 vs 38.808 ms,
+`str_ops` 1.137 vs 1.327 ms, `json_rt` 4.556 vs 8.536 ms); C still wins
+`containers` (8.126 ms) and Go wins `scalar`/`mem_rc` (161.449/2.478 ms).
+These are six small microbenchmarks on **this specific hardware/system**; they
+do not prove overall superiority for serious projects, and results will vary
+elsewhere. The `startup` and `str_ops` margins vs Blood are single-digit and
+sensitive to run noise. See
+[docs/PERFORMANCE_REPORT.md](docs/PERFORMANCE_REPORT.md) §11 for full tables
+(including C, C++ and Go), method, compiler flags and caveats.
+(including C, C++ and Go), method, compiler flags and caveats.
+
+**Outside this hardware/system, Quill is experimental.** The primary validated
+environment is Arch Linux / Arch-based x86_64 on the host above; other Linux
+distributions, macOS and Windows have not received equivalent native validation,
+and performance and compatibility elsewhere are not guaranteed. There is no
+formal safety proof, reference cycles still leak by design, and no claim is
+made that Quill is safer than Rust. See
+[docs/PLATFORM_SUPPORT.md](docs/PLATFORM_SUPPORT.md).
+
 ## Update 2026-12-29 — optimization snapshot and cleanup
 
 This update publishes the hardened Quill tree after a focused optimization and
@@ -256,16 +311,17 @@ Full details: [docs/LANGUAGE_REFERENCE.md](docs/LANGUAGE_REFERENCE.md).
   `match` fail with a clear panic instead of corrupting memory.
 - Benchmarks live in `bench/` (`bench/run.sh`, `bench/suite/run.py`,
   `bench/blood/run.py`, `bench/suite/rc_overhead.py`). On the development host
-  (Intel Core i5-11400H, CachyOS Linux x86_64, glibc 2.44; 2026-12-29, 7 rounds,
+  (Intel Core i5-11400H, CachyOS Linux x86_64, glibc 2.44; 2026-12-30, 9 rounds,
   CPU pinned) Quill's median beat Rust 1.99.1 in the six microbenchmarks
-  (`startup` 0.29 vs 0.40 ms, `scalar` 162 vs 173 ms, `mem_rc` 3.9 vs 5.5 ms,
-  `containers` 14.0 vs 37.9 ms, `str_ops` 1.10 vs 1.16 ms, `json_rt` 4.25 vs
-  7.95 ms). Against Blood 0.0.26 it won `mem_rc` (4.09×), `containers` (1.55×)
-  and `json_rt` (1.17×), tied `startup` (0.98×), stayed close on `str_ops`
-  (0.90×) and lost `scalar` (0.48×). These are microbenchmarks measured on one
-  specific hardware/system, not a general superiority claim; outside it Quill
-  is experimental. See [docs/PERFORMANCE_REPORT.md](docs/PERFORMANCE_REPORT.md)
-  for method, full tables and caveats.
+  (`startup` 0.30 vs 0.41 ms, `scalar` 62.4 vs 173.7 ms, `mem_rc` 4.8 vs 5.8 ms,
+  `containers` 14.0 vs 38.8 ms, `str_ops` 1.14 vs 1.33 ms, `json_rt` 4.56 vs
+  8.54 ms). Against Blood 0.0.26 it won all six workloads (`startup` 1.06×,
+  `scalar` 1.25×, `mem_rc` 3.50×, `containers` 1.53×, `str_ops` 1.06×,
+  `json_rt` 1.14×), with equal or lower peak RSS on five of six. These are
+  microbenchmarks measured on one specific hardware/system, not a general
+  superiority claim; outside it Quill is experimental. See
+  [docs/PERFORMANCE_REPORT.md](docs/PERFORMANCE_REPORT.md) for method, full
+  tables and caveats.
 
 ### Known limitations (v0.1)
 

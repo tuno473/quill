@@ -1,10 +1,10 @@
 # Quill Performance Report — v0.1.0 (Experimental Release)
 
-Date: 2026-12-27 (sections 1–7), updated 2026-12-29 (section 4 update and
-section 10). Branch `exp/concurrency-runtime`, base commit `de87c2c`.
+Date: 2026-12-27 (sections 1–7), updated 2026-12-30 (section 4 update,
+sections 10 and 11). Branch `exp/concurrency-runtime`, base commit `de87c2c`.
 Sections 1–7 are kept as the historical 2026-12-27 report measured at
-`e4d83d3`; section 10 is the current 2026-12-29 snapshot with uncommitted
-optimization work in this tree.
+`e4d83d3`; sections 10–11 record the 2026-12-29 snapshot and its 2026-12-30
+follow-up with uncommitted optimization work in this tree.
 
 ## 1. Environment
 
@@ -319,7 +319,7 @@ distributions, macOS or Windows. Changes since the 2026-12-27 report:
 mkdir -p /tmp/quill
 TMPDIR=/tmp/quill BLOOD_CC=/usr/lib/llvm22/bin/clang \
 BLOOD_CACHE_DIR=/tmp/quill/blood-cache22 python3 bench/blood/run.py \
-  --blood /tmp/quill/blood-home/bin/blood \
+  --blood /tmp/orlon/blood-home/toolchains/v0.0.26/blood \
   --rounds 7 --warmup 2 --taskset 2 \
   --output bench/blood/results/phase10.json
 ```
@@ -407,3 +407,123 @@ PASS; exits 77 because `--fast` skips fuzzing and mutation), `scripts/fuzz.sh`
 `scripts/mutation_check.sh` (17/17 injected defects detected). Not verified:
 Windows/macOS runtime execution, cross-architecture behavior, or exhaustive
 fuzzing.
+
+## 11. Update 2026-12-30 — scalar and string runtime follow-up
+
+Follow-up to the 2026-12-29 snapshot on the same development host (Intel Core
+i5-11400H, 16 GiB RAM, CachyOS Linux x86_64, kernel 7.3.10-1-ai-hw, glibc
+2.44, gcc 16.2.1, clang 23.1.5, Rust 1.99.1, Blood 0.0.26 with clang 22.1.8).
+**Outside this hardware/system Quill is experimental**: compatibility,
+performance and validation results are not guaranteed on other CPUs, Linux
+distributions, macOS or Windows. Changes since section 10:
+
+- **Scalar codegen:** a sound interval proof now emits a guarded `uint32_t`
+  reduction loop with `_Pragma("GCC unroll 8")` when every term and the
+  accumulator stay in `[0, u32::MAX]`; otherwise the signed `i64` fast path or
+  the checked loop (`q_add_i`/`q_rem_i`, panic lines preserved) is used.
+- **String runtime:** inline slab-part release in `q_str_release_zero` and the
+  specialized `QK_STR` loop of `q_arr_free_zero`; best-effort Linux
+  `MADV_POPULATE_WRITE` hint (`q_prefault_write`, blocks ≥ 64 KiB, page-aligned
+  range, ignored if unsupported) for blocks written whole: split slab/array,
+  join output, replace output and large `q_str_new`. No representation,
+  ownership or peak-RSS change.
+
+### 11.1 Quill vs Blood 0.0.26
+
+```bash
+mkdir -p /tmp/quill/blood-cache22
+TMPDIR=/tmp/quill BLOOD_CC=/usr/lib/llvm22/bin/clang \
+BLOOD_CACHE_DIR=/tmp/quill/blood-cache22 python3 bench/blood/run.py \
+  --blood /tmp/orlon/blood-home/toolchains/v0.0.26/blood \
+  --rounds 9 --warmup 3 --taskset 2 --cool-below 75 --cool-timeout 120 \
+  --output bench/blood/results/phase11.json
+```
+
+Same fairness settings as §10.1: default portable Quill (`--release`, gcc
+16.2.1, `-O3 -DNDEBUG -flto`, **no** `--native`); Blood default release with
+clang 22.1.8 (LTO off, overflow checks on, `x86-64-v3` target). Rounds are
+preceded by a cooling wait to 75 °C between workloads; frequency and package
+temperature are sampled around each run, and CPU 2 reported governor
+`powersave` with EPP `performance` (the governor cannot be changed without
+root).
+
+| Workload | Quill ms | Blood ms | Blood/Quill | RSS Q / B (KiB) | Result |
+|---|---:|---:|---:|---:|---|
+| startup | 0.291 | 0.309 | 1.06× | 1816 / 1816 | Quill 1.06× faster |
+| scalar | 62.353 | 77.835 | 1.25× | 1944 / 1944 | Quill 1.25× faster |
+| mem_rc | 4.697 | 16.439 | 3.50× | 1944 / 2164 | Quill 3.50× faster |
+| containers | 14.120 | 21.556 | 1.53× | 2072 / 2272 | Quill 1.53× faster |
+| str_ops | 0.999 | 1.059 | 1.06× | 4120 / 3320 | Quill 1.06× faster |
+| json_rt | 4.488 | 5.118 | 1.14× | 1944 / 2156 | Quill 1.14× faster |
+
+Quill wins all six workloads in this run. The `scalar` win comes from the
+sound `uint32_t` range-proof fast path (about 62 vs 78 ms); `str_ops` improved
+with the inline slab release and prefault hint while keeping the same 4120 KiB
+peak RSS. Peak RSS is equal or lower on five of six workloads; `str_ops`
+remains higher (4120 vs 3320 KiB) because split parts live in a 48-byte-stride
+refcounted slab with a NUL terminator (`QStrHdr` is fixed by generated
+literals), whereas Blood keeps slice-style parts. The `startup` and `str_ops`
+margins are single-digit and sensitive to run noise; repeated passes on the
+same tree reproduced wins on all six workloads. Raw evidence:
+`bench/blood/results/phase11.json`; the previous baseline remains in
+`bench/blood/results/phase10.json`.
+
+### 11.2 Quill vs Rust 1.99.1 (and C/C++/Go references)
+
+```bash
+mkdir -p /tmp/quill
+TMPDIR=/tmp/quill taskset -c 2 python3 bench/suite/run.py \
+  --rounds 9 --warmup 3 --taskset 2 --cool-below 75 --cool-timeout 120 \
+  --output bench/suite/results/phase11.json
+```
+
+Medians (ms), 9 rounds, 3 warmups, CPU 2, all stdout values matched:
+
+| Workload | Quill | C | C++ | Rust | Go |
+|---|---:|---:|---:|---:|---:|
+| startup | 0.297 | 0.343 | 0.792 | 0.409 | 0.586 |
+| scalar | 62.401 | 168.530 | 169.365 | 173.677 | 161.449 |
+| mem_rc | 4.840 | 12.983 | 8.295 | 5.782 | 2.478 |
+| containers | 13.969 | 8.126 | 10.288 | 38.808 | 38.281 |
+| str_ops | 1.137 | 1.695 | 2.891 | 1.327 | 2.545 |
+| json_rt | 4.556 | 7.627 | 6.825 | 8.536 | 56.312 |
+
+Quill IQRs: startup 0.016, scalar 0.194, mem_rc 0.106, containers 0.542,
+str_ops 0.167, json_rt 0.438 ms. Quill peak RSS is 1816–4120 KiB (Rust
+2444–2596 KiB, except `str_ops` 3820 KiB); Quill binaries are 16–60 KB vs Rust
+4.5 MB. Quill beat Rust's median on all six microbenchmarks in this run:
+`startup` 1.38×, `scalar` 2.78×, `mem_rc` 1.19×, `containers` 2.78×, `str_ops`
+1.17× and `json_rt` 1.87×. C still wins `containers` (8.126 vs 13.969 ms), and
+Go wins `scalar`/`mem_rc` (161.449/2.478 ms). Warm compile times were about
+0.33–0.92 s for Quill and binary sizes 16–60 KB; C/C++/Rust/Go references are
+given in the JSON. The `git_commit` field in `phase11.json` records the local
+development HEAD (`de87c2c`) at measurement time; the measured working tree
+(the runtime and codegen changes in this report) is the tree published here.
+Caveats from §10.2 still apply: these are six small
+microbenchmarks on one host; Rust uses `rustc -O` with wrapping release
+arithmetic while Quill keeps checked arithmetic; Go uses a GC; C `mem_rc` is
+not ownership-equivalent. This does **not** establish overall superiority over
+Rust for serious projects.
+
+### 11.3 Validation of this follow-up
+
+- `cargo build --release`: pass.
+- `cargo test --release`: 158 passed, 0 failed.
+- `./target/release/quill test tests/`: 34 passed, 0 failed, 3 skipped.
+- `scripts/check_memory.sh`: pass with GCC and with `CC=clang`
+  (ASan+UBSan+LSan), including slab split/join/replace cases.
+- `scripts/check_concurrency.sh`: pass (TSan, no races).
+- `scripts/test_arith_panics.sh`: pass (overflow/division panics and reduction
+  fallbacks at `-O0` and `-O3 -DNDEBUG`).
+- `scripts/test_security_runtime.sh`: pass.
+- `scripts/fuzz.sh 100000 12345`: frontend 20,000 cases (498 parsed, 496
+  accepted) and runtime 100,000 iterations pass.
+- `scripts/mutation_check.sh`: 17/17 injected defects detected.
+- `scripts/validate.sh --fast`: all executed steps PASS (build, tests,
+  sanitizers, security, apps/SSG, overflow fallbacks, Windows cross-compile,
+  M5/probe, tooling, features, meta-tests, benchmarks); exits 77 because
+  `--fast` skips fuzzing and mutation, which were run separately above.
+- Not verified: Windows/macOS execution, cross-architecture behavior or
+  exhaustive fuzzing. The CPU governor could not be changed (`powersave`
+  without root; EPP `performance`), so measurements record frequency and
+  package temperature instead.

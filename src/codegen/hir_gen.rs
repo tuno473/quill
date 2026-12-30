@@ -209,6 +209,59 @@ fn int_interval(
     }
 }
 
+/// Sound interval in `u32` for a pure arithmetic expression over
+/// `loop_local` and literals. Every intermediate result must stay in
+/// `[0, u32::MAX]`, so the same expression is UB-free in `uint32_t`.
+fn u32_interval(
+    body: &HirBody,
+    eid: ExprId,
+    loop_local: LocalId,
+    ilo: i128,
+    ihi: i128,
+) -> Option<(i128, i128)> {
+    const UMAX: i128 = u32::MAX as i128;
+    let e = &body.exprs[eid];
+    let (lo, hi) = match &e.kind {
+        HirExprKind::Int(n) => {
+            let v = *n as i128;
+            (v, v)
+        }
+        HirExprKind::Local(lid) if *lid == loop_local => (ilo, ihi),
+        HirExprKind::Binary { op, lhs, rhs, .. } => {
+            let (a, b) = u32_interval(body, *lhs, loop_local, ilo, ihi)?;
+            let (c, d) = u32_interval(body, *rhs, loop_local, ilo, ihi)?;
+            match op {
+                BinOp::Add => (a.checked_add(c)?, b.checked_add(d)?),
+                BinOp::Sub => (a.checked_sub(d)?, b.checked_sub(c)?),
+                BinOp::Mul => {
+                    let p = [
+                        a.checked_mul(c)?,
+                        a.checked_mul(d)?,
+                        b.checked_mul(c)?,
+                        b.checked_mul(d)?,
+                    ];
+                    (*p.iter().min()?, *p.iter().max()?)
+                }
+                BinOp::Div => {
+                    if c != d || c <= 0 {
+                        return None;
+                    }
+                    (a / c, b / c)
+                }
+                BinOp::Rem => {
+                    if c != d || c <= 0 {
+                        return None;
+                    }
+                    (0, b.min(c - 1))
+                }
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    (lo >= 0 && lo <= hi && hi <= UMAX).then_some((lo, hi))
+}
+
 struct ReductionProof {
     target: LocalId,
     rhs: ExprId,
@@ -217,6 +270,9 @@ struct ReductionProof {
     guard_lo: i64,
     guard_hi: i64,
     panic_line: u32,
+    /// Additional guard `(lo, hi)` for a `uint32_t` loop when the loop
+    /// bounds, every term and the accumulator stay in `[0, u32::MAX]`.
+    u32_guard: Option<(i64, i64)>,
 }
 
 /// Prove that `s += f(i)` over `for i in from..to` (exclusive, constant bounds)
@@ -268,6 +324,20 @@ fn prove_unchecked_reduction(
     if lo > I64_MAX_I128 || hi < I64_MIN_I128 || lo > hi {
         return None;
     }
+    let u32_guard = if f >= 0 && i128::from(t) <= u32::MAX as i128 {
+        u32_interval(body, *value, loop_local, ilo, ihi).and_then(|(_, term_hi)| {
+            let umax = u32::MAX as i128;
+            let max_inc = term_hi.checked_mul(n)?;
+            if max_inc > umax {
+                return None;
+            }
+            let nlo = lo.max(0);
+            let nhi = hi.min(umax - max_inc);
+            (nlo <= nhi).then_some((nlo as i64, nhi as i64))
+        })
+    } else {
+        None
+    };
     Some(ReductionProof {
         target: tlid,
         rhs: *value,
@@ -276,6 +346,7 @@ fn prove_unchecked_reduction(
         guard_lo: lo as i64,
         guard_hi: hi as i64,
         panic_line: op_span.line,
+        u32_guard,
     })
 }
 
@@ -325,6 +396,34 @@ fn reduction_rhs_c(
             }
         }
         _ => "0LL".to_string(),
+    }
+}
+
+/// Render a reduction RHS proven to stay in `uint32_t` as unsigned C.
+fn reduction_rhs_u32_c(
+    body: &HirBody,
+    eid: ExprId,
+    loop_local: LocalId,
+    i_name: &str,
+) -> String {
+    let e = &body.exprs[eid];
+    match &e.kind {
+        HirExprKind::Int(n) => format!("{}U", *n),
+        HirExprKind::Local(lid) if *lid == loop_local => i_name.to_string(),
+        HirExprKind::Binary { op, lhs, rhs, .. } => {
+            let l = reduction_rhs_u32_c(body, *lhs, loop_local, i_name);
+            let r = reduction_rhs_u32_c(body, *rhs, loop_local, i_name);
+            let sym = match op {
+                BinOp::Add => "+",
+                BinOp::Sub => "-",
+                BinOp::Mul => "*",
+                BinOp::Div => "/",
+                BinOp::Rem => "%",
+                _ => return "0U".to_string(),
+            };
+            format!("(({}) {} ({}))", l, sym, r)
+        }
+        _ => "0U".to_string(),
     }
 }
 
@@ -2072,6 +2171,33 @@ static bool q_eq_elem_false(const void *a, const void *b) { (void)a; (void)b; re
                         c_i64_lit(p.guard_hi)
                     ));
                     self.indent += 1;
+                    if let Some((nlo, nhi)) = p.u32_guard {
+                        let qi = self.fresh("qi");
+                        let qs = self.fresh("qs");
+                        self.line(&format!(
+                            "if ({} >= {} && {} <= {}) {{",
+                            s_var,
+                            c_i64_lit(nlo),
+                            s_var,
+                            c_i64_lit(nhi)
+                        ));
+                        self.indent += 1;
+                        self.line(&format!("uint32_t {} = {}U;", qi, p.from));
+                        self.line(&format!("uint32_t {} = (uint32_t){};", qs, s_var));
+                        self.line("_Pragma(\"GCC unroll 8\")");
+                        self.line(&format!("while ({} < {}U) {{", qi, p.to));
+                        self.indent += 1;
+                        let rhs = reduction_rhs_u32_c(body, p.rhs, *local, &qi);
+                        self.line(&format!("{} = {} + {};", qs, qs, rhs));
+                        self.line(&format!("{} += 1U;", qi));
+                        self.indent -= 1;
+                        self.line("}");
+                        self.line(&format!("{} = (int64_t){};", s_var, qs));
+                        self.line(&format!("{} = {};", i_var, c_i64_lit(p.to)));
+                        self.indent -= 1;
+                        self.line("} else {");
+                        self.indent += 1;
+                    }
                     self.line(&format!("while ({} < {}) {{", i_var, c_i64_lit(p.to)));
                     self.indent += 1;
                     let rhs = reduction_rhs_c(body, p.rhs, *local, &i_var, false);
@@ -2079,6 +2205,10 @@ static bool q_eq_elem_false(const void *a, const void *b) { (void)a; (void)b; re
                     self.line(&format!("{} += 1;", i_var));
                     self.indent -= 1;
                     self.line("}");
+                    if p.u32_guard.is_some() {
+                        self.indent -= 1;
+                        self.line("}");
+                    }
                     self.indent -= 1;
                     self.line("} else {");
                     self.indent += 1;

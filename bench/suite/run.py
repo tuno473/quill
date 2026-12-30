@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Reproducible cross-language benchmark runner for Quill (Phase 9)."""
 import argparse
+import glob
 import json
 import os
 import platform
@@ -107,8 +108,9 @@ def build_rss_helper(work_dir):
     return bin_path
 
 
-def run_with_rss(helper, binary):
-    p = subprocess.run([helper, binary], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+def run_with_rss(helper, binary, taskset=""):
+    cmd = ["taskset", "-c", taskset, helper, binary] if taskset else [helper, binary]
+    p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if p.returncode != 0:
         raise RuntimeError(f"run failed ({binary}): rc={p.returncode} stderr={p.stderr}")
     dt_ms = 0.0
@@ -126,6 +128,80 @@ def iqr(xs):
         return 0.0
     q = statistics.quantiles(xs, n=4)
     return round(q[2] - q[0], 3)
+
+
+def read_package_temp_c():
+    for hwmon in glob.glob("/sys/class/hwmon/hwmon*"):
+        try:
+            with open(os.path.join(hwmon, "name")) as f:
+                if f.read().strip() != "coretemp":
+                    continue
+            with open(os.path.join(hwmon, "temp1_input")) as f:
+                return round(int(f.read().strip()) / 1000.0, 1)
+        except (OSError, ValueError):
+            pass
+    for zone in glob.glob("/sys/class/thermal/thermal_zone*"):
+        try:
+            with open(os.path.join(zone, "type")) as f:
+                if f.read().strip() != "x86_pkg_temp":
+                    continue
+            with open(os.path.join(zone, "temp")) as f:
+                return round(int(f.read().strip()) / 1000.0, 1)
+        except (OSError, ValueError):
+            pass
+    return None
+
+
+def read_cpu_freq_khz(cpu):
+    cpu = (cpu or "0").split(",")[0].split("-")[0]
+    try:
+        with open(f"/sys/devices/system/cpu/cpu{cpu}/cpufreq/scaling_cur_freq") as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def read_cpu_text(cpu, name):
+    cpu = (cpu or "0").split(",")[0].split("-")[0]
+    try:
+        with open(f"/sys/devices/system/cpu/cpu{cpu}/cpufreq/{name}") as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def wait_for_cool(max_temp_c, timeout_s):
+    deadline = time.monotonic() + timeout_s
+    while True:
+        temp = read_package_temp_c()
+        if temp is None or temp <= max_temp_c or time.monotonic() >= deadline:
+            return temp
+        time.sleep(0.5)
+
+
+def new_telemetry():
+    return {"freq_khz": [], "package_temp_c": []}
+
+
+def sample_telemetry(telemetry, cpu):
+    freq = read_cpu_freq_khz(cpu)
+    temp = read_package_temp_c()
+    if freq is not None:
+        telemetry["freq_khz"].append(freq)
+    if temp is not None:
+        telemetry["package_temp_c"].append(temp)
+
+
+def finish_telemetry(telemetry):
+    out = {}
+    for key, xs in telemetry.items():
+        if xs:
+            out[key] = {
+                "min": min(xs),
+                "median": round(statistics.median(xs), 3),
+                "max": max(xs),
+            }
+    return out
 
 
 def make_workloads():
@@ -215,6 +291,9 @@ def main():
     )
     parser.add_argument("--rounds", type=int, default=int(os.environ.get("BENCH_ROUNDS", "7")))
     parser.add_argument("--warmup", type=int, default=int(os.environ.get("BENCH_WARMUP", "2")))
+    parser.add_argument("--taskset", default="", help="optional CPU list, passed to taskset -c")
+    parser.add_argument("--cool-below", type=float, default=None, help="wait until package temp <= C between workloads")
+    parser.add_argument("--cool-timeout", type=float, default=120.0, help="max seconds to wait for cooling")
     args = parser.parse_args()
 
     out_path = os.path.abspath(args.output)
@@ -233,6 +312,12 @@ def main():
         "hardware": get_hardware(),
         "rounds": args.rounds,
         "warmup": args.warmup,
+        "taskset": args.taskset or None,
+        "cool_below_c": args.cool_below,
+        "cpu_control": {
+            "governor": read_cpu_text(args.taskset, "scaling_governor"),
+            "energy_performance_preference": read_cpu_text(args.taskset, "energy_performance_preference"),
+        },
         "compiler_flags": COMPILER_FLAGS,
         "compilers": {
             "quill": get_version([QUILL, "--version"]),
@@ -247,9 +332,13 @@ def main():
     with tempfile.TemporaryDirectory(prefix="quill_bench_") as work_dir:
         helper = build_rss_helper(work_dir)
         for wname, entries in make_workloads():
+            cooled_c = wait_for_cool(args.cool_below, args.cool_timeout) if args.cool_below is not None else None
             print(f"\n== {wname}")
+            if args.cool_below is not None:
+                print(f"  cool_before={cooled_c} C (target <= {args.cool_below} C)")
             bins = {}
             wdata = {}
+            telemetry = new_telemetry()
             for lang, (_, src) in entries.items():
                 bin_path, cold_ms, warm_ms, size_b = compile_entry(lang, src, work_dir)
                 bins[lang] = bin_path
@@ -263,11 +352,13 @@ def main():
                 }
             for _ in range(args.warmup):
                 for lang, bin_path in bins.items():
-                    run_with_rss(helper, bin_path)
+                    run_with_rss(helper, bin_path, args.taskset)
             langs = list(bins.keys())
             for _ in range(args.rounds):
                 for lang in langs:
-                    dt_ms, rss, out = run_with_rss(helper, bins[lang])
+                    sample_telemetry(telemetry, args.taskset)
+                    dt_ms, rss, out = run_with_rss(helper, bins[lang], args.taskset)
+                    sample_telemetry(telemetry, args.taskset)
                     wdata[lang]["samples_ms"].append(round(dt_ms, 3))
                     wdata[lang]["rss_kib"].append(rss)
                     if wdata[lang]["stdout"] is None:
@@ -298,6 +389,7 @@ def main():
                     f"build={wdata[lang]['compile_warm_ms']:>7.1f} ms"
                 )
             report["workloads"][wname] = wdata
+            report["workloads"][wname]["telemetry"] = finish_telemetry(telemetry)
 
     if baseline and "workloads" in baseline:
         comp = {}

@@ -51,6 +51,8 @@ def main():
     parser.add_argument("--warmup", type=int, default=2)
     parser.add_argument("--output", default=os.path.join(HERE, "results", "latest.json"))
     parser.add_argument("--taskset", default="", help="optional CPU list, passed to taskset -c")
+    parser.add_argument("--cool-below", type=float, default=None, help="wait until package temp <= C between workloads")
+    parser.add_argument("--cool-timeout", type=float, default=120.0, help="max seconds to wait for cooling")
     args = parser.parse_args()
     if not args.blood:
         raise SystemExit("blood not found: pass --blood PATH or set BLOOD")
@@ -63,6 +65,11 @@ def main():
             "rounds": args.rounds,
             "warmup": args.warmup,
             "taskset": args.taskset or None,
+            "cool_below_c": args.cool_below,
+            "cpu_control": {
+                "governor": suite.read_cpu_text(args.taskset, "scaling_governor"),
+                "energy_performance_preference": suite.read_cpu_text(args.taskset, "energy_performance_preference"),
+            },
             "quill_flags": "--release (cc -std=c11 -O3 -DNDEBUG -flto; no --native)",
             "quill_target": "default portable x86-64 (no --native)",
             "quill_cc": suite.get_version(["cc", "--version"]),
@@ -82,28 +89,18 @@ def main():
     with tempfile.TemporaryDirectory(prefix="quill_blood_bench_") as work_dir:
         helper = suite.build_rss_helper(work_dir)
         for name, qsrc in QUILL_SRC.items():
+            cooled_c = suite.wait_for_cool(args.cool_below, args.cool_timeout) if args.cool_below is not None else None
+            print(f"\n== {name} cool_before={cooled_c} C")
             qbin, _, qwarm, qsize = suite.compile_entry("quill", qsrc, work_dir)
             bbin, bbuild, bsize = build_blood(args.blood, work_dir, name)
             bins = {"quill": qbin, "blood": bbin}
+            telemetry = suite.new_telemetry()
 
             def run_one(lang):
-                binary = bins[lang]
-                if args.taskset:
-                    p = subprocess.run(
-                        ["taskset", "-c", args.taskset, helper, binary],
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.PIPE,
-                        text=True,
-                    )
-                    if p.returncode != 0:
-                        raise RuntimeError(f"run failed ({binary}): {p.stderr}")
-                    ms = rss = 0.0
-                    for line in p.stderr.splitlines():
-                        if line.startswith("MEASURE "):
-                            _, ms_s, rss_s = line.split()
-                            ms, rss = float(ms_s), int(rss_s)
-                    return ms, rss, p.stdout.strip()
-                return suite.run_with_rss(helper, binary)
+                suite.sample_telemetry(telemetry, args.taskset)
+                result = suite.run_with_rss(helper, bins[lang], args.taskset)
+                suite.sample_telemetry(telemetry, args.taskset)
+                return result
 
             data = {
                 lang: {
@@ -134,12 +131,14 @@ def main():
                     min_ms=round(min(xs), 3),
                     max_ms=round(max(xs), 3),
                     iqr_ms=suite.iqr(xs),
+                    stdev_ms=round(statistics.stdev(xs), 3) if len(xs) >= 2 else 0.0,
                     peak_rss_kib=max(d["rss_kib"]),
                     stdout=outs[lang][0],
                 )
             q = data["quill"]["median_ms"]
             b = data["blood"]["median_ms"]
             report["workloads"][name] = data
+            report["workloads"][name]["telemetry"] = suite.finish_telemetry(telemetry)
             print(
                 f"{name:11s} quill={q:8.3f} ms blood={b:8.3f} ms "
                 f"speedup={b / q:5.2f}x rss_q={data['quill']['peak_rss_kib']} "
