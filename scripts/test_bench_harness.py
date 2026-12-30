@@ -151,4 +151,17 @@ try:
 finally:
     suite_run.read_package_temp_c = original_temp
 
+# Published reports must not carry local host identifiers or absolute repo
+# paths; in-tree binaries are recorded relative to the repository root.
+assert apps_bench.public_path(apps_bench.QUILL) == "target/release/quill"
+assert apps_bench.public_path("/") == "/"
+env = apps_bench.env_info(["quill"])
+for local_key in ("hostname", "boot_id", "uptime_s"):
+    assert local_key not in env, local_key
+assert env["toolchains"]["quill"]["path"] == "target/release/quill", env["toolchains"]["quill"]
+assert not any(
+    str(apps_bench.ROOT) in str(e.get("path", ""))
+    for e in env["toolchains"].values()
+), env["toolchains"]
+
 print("PASS benchmark harness self-check")

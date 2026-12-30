@@ -23,7 +23,7 @@ Validation was performed on:
 | Component | Verified value |
 |---|---|
 | Distribution | CachyOS Linux x86_64 (`ID=cachyos`, `ID_LIKE=arch`, rolling) |
-| Kernel | 7.3.10-2-ai-hw (phase-13 runs and validation) |
+| Kernel | 7.3.10-2-ai-hw (phase-13 and phase-15 runs and validation) |
 | Rust | rustc/cargo 1.99.1 (edition 2024) |
 | C compilers | gcc 16.2.1, clang 23.1.5 |
 | Python | 3.14.10 |

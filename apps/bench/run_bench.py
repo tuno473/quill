@@ -499,6 +499,15 @@ def git_details():
     }
 
 
+def public_path(path):
+    """Repo-relative for in-tree binaries, absolute for system tools."""
+    p = Path(path).resolve()
+    try:
+        return str(p.relative_to(ROOT))
+    except ValueError:
+        return str(p)
+
+
 def toolchain_info():
     out = {}
     for name, cmd, path in [
@@ -514,7 +523,7 @@ def toolchain_info():
         entry = {"version": _cmd_first_line(cmd)}
         if path:
             p = Path(path).resolve()
-            entry["path"] = str(p)
+            entry["path"] = public_path(p)
             if p.is_file():
                 entry["sha256"] = sha_file(p)
         out[name] = entry
@@ -530,7 +539,6 @@ def env_info(impls):
         "cpu_count": os.cpu_count(),
         "python": platform.python_version(),
         "python_implementation": platform.python_implementation(),
-        "hostname": socket.gethostname(),
         "loadavg_start": loadavg(),
         "environment": {
             k: os.environ.get(k) for k in
@@ -542,14 +550,10 @@ def env_info(impls):
         ("cpu_governor", "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"),
         ("energy_performance_preference", "/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference"),
         ("cpu_max_freq_khz", "/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq"),
-        ("boot_id", "/proc/sys/kernel/random/boot_id"),
-        ("uptime_s", "/proc/uptime"),
     ]:
         try:
             raw = Path(path).read_text().strip()
-            info[key] = raw.split()[0] if key == "uptime_s" else raw
-            if key == "cpu_max_freq_khz":
-                info[key] = int(raw)
+            info[key] = int(raw) if key == "cpu_max_freq_khz" else raw
         except (OSError, ValueError):
             pass
     try:

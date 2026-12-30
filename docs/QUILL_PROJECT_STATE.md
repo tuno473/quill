@@ -8,7 +8,7 @@
 
 Historical phase logs remain in [`AUDIT.md`](AUDIT.md), [`MEMORY_MODEL.md`](MEMORY_MODEL.md), [`COMPILER_ARCH.md`](COMPILER_ARCH.md), [`STDLIB.md`](STDLIB.md), and [`ROADMAP.md`](ROADMAP.md). This document consolidates the **current verified state** recovered directly from source inspection and empirical probes.
 
-> **Nota de vigencia (2026-12-30):** este documento es un registro histórico de la recuperación `mission01-maturation` (base `6ae6de9`). El estado actual está en `main` (fases 13–16): backend typed-HIR por defecto, caché de compilación incremental, LSP, guard opt-in de ciclos indirectos en `QArr`/`QMap` y pool HTTP de 64 workers. Ver [`PERFORMANCE_REPORT.md`](PERFORMANCE_REPORT.md), [`PLATFORM_SUPPORT.md`](PLATFORM_SUPPORT.md) y el [`README`](../README.md); las secciones históricas no se reescriben.
+> **Nota de vigencia (2026-12-30):** este documento es un registro histórico de la recuperación `mission01-maturation` (base `6ae6de9`). El estado actual está en `main` (fases 13–15, con evidencia final en [`PERFORMANCE_REPORT.md`](PERFORMANCE_REPORT.md) §16): backend typed-HIR por defecto, caché de compilación incremental, LSP, guard opt-in de ciclos indirectos en `QArr`/`QMap` y pool HTTP de 64 workers. Ver [`PERFORMANCE_REPORT.md`](PERFORMANCE_REPORT.md), [`PLATFORM_SUPPORT.md`](PLATFORM_SUPPORT.md) y el [`README`](../README.md); las secciones históricas no se reescriben.
 
 ---
 
