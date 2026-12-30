@@ -180,7 +180,7 @@ def bench_compile(impl, reps=2):
                     cmd = ["gcc", "-O3", "-DNDEBUG", str(src), "-o", str(binp)]
                     if app == "server":
                         cmd.insert(3, "-pthread")
-                    if app == "processor":
+                    if app in ("processor", "cli"):
                         cmd += ["-ljson-c"]
                     r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
                 elif impl == "rust":
