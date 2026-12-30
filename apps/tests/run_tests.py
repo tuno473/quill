@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Shared functional tests for the three Quill/C/Rust applications.
+"""Shared functional tests for the Quill/C/Rust/Go applications.
 
-Each test runs the same input against all three implementations and compares
+Each test runs the same input against all implementations and compares
 observable behavior (exit codes, stdout, JSON semantics, HTTP responses).
-Usage: python3 apps/tests/run_tests.py [impl ...]   (impl: quill, c, rust)
+Usage: python3 apps/tests/run_tests.py [impl ...]   (impl: quill, c, rust, go)
 """
 import concurrent.futures
 import json
@@ -33,6 +33,11 @@ BINS = {
         "cli": ROOT / "notes_cli/tasks_rs",
         "processor": ROOT / "json_processor/processor_rs",
         "server": ROOT / "http_server/server_rs",
+    },
+    "go": {
+        "cli": ROOT / "notes_cli/tasks_go",
+        "processor": ROOT / "json_processor/processor_go",
+        "server": ROOT / "http_server/server_go",
     },
 }
 

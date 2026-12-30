@@ -75,11 +75,14 @@ Estado: confirmado (auto-ciclo de `Json`: 32.8 MB filtrados en 100k iteraciones)
 
 Decisiones:
 
-1. **Prevención de auto-inserción** (implementado, siempre): `a.push(a)`,
-   `m.set(k, m)`, `j.set(k, j)`, `j.push(j)` → panic controlado.
-2. **Detección de ciclos indirectos de `Json`** en builds sin `NDEBUG`
-   (implementado): DFS del subárbol insertado antes de insertar. Coste O(subárbol)
-   solo en debug. Verificado: `a.set("b", b); b.set("a", a)` → panic.
+1. **Prevención de auto-inserción directa** (implementado): `a.push(a)`,
+   `j.set(k, j)`, `j.push(j)` y, en el runtime, `q_map_set_raw` cuando el valor
+   es `QK_MAP` y apunta al propio mapa → panic controlado. Los ciclos que pasan
+   por `Map` o structs/enums de usuario no se detectan.
+2. **Detección de ciclos indirectos de `Json`** (implementado, siempre activa
+   también con `NDEBUG`): DFS del subárbol insertado antes de insertar. Coste
+   O(subárbol) en cada inserción. Verificado: `a.set("b", b); b.set("a", a)` →
+   panic en debug y release.
 3. **Solución general** (diseñada, no implementada): `Weak[T]` en el lenguaje para
    ciclos intencionados, y colector de trial-deletion opcional para contenedores
    puramente built-in (se puede garantizar que nunca libera un objeto vivo porque
@@ -87,9 +90,10 @@ Decisiones:
    colector es que los hooks expongan el grafo de hijos de cada tipo, que hoy no
    lo hacen.
 
-Garantía actual: un ciclo sin pasar por tipos de usuario se detecta en debug al
-insertarse; en release, los ciclos son responsabilidad del programador (documentado)
-hasta que exista `Weak[T]`.
+Garantía actual: la auto-inserción directa en `Array`/`Json`/`Map` runtime y los
+ciclos `Json` directos o indirectos se rechazan con panic; los ciclos que pasan
+por `Map` o tipos de usuario son responsabilidad del programador y filtran
+memoria hasta que exista `Weak[T]`.
 
 ### B. Préstamos de elementos de contenedores
 
@@ -188,7 +192,9 @@ arena/regiones (no general).
   `return/break/continue` se liberan exactamente los ámbitos que se abandonan.
 - **Destrucción**: `q_drop_<T>` campo a campo; enums por tag; contenedores por hooks.
 - **Seguridad**: sin doble liberación (RC), sin UAF en el subconjunto seguro
-  (retención de préstamos consumidos), sin carreras hasta que existan hilos.
+  (retención de préstamos consumidos); RC atómico y pools TLS, con lectura
+  compartida de `Json` y transferencia entre hilos soportadas, pero sin
+  `Send`/`Sync` checker ni soporte para mutar un grafo compartido (ver §8).
 - **Errores**: `panic` aborta el proceso sin unwinding: no se ejecutan destructores;
   el SO reclama la memoria. No hay corrupción porque el aborto es el fin del proceso.
 
@@ -248,17 +254,20 @@ contenedor vacío válido (p. ej. `xs.first()`) produce un pánico limpio de pos
 
 ## 8. Concurrencia
 
-El RC actual **no es atómico**: compartir un valor RC entre hilos sería una carrera.
-Regla futura: los valores son thread-local; cruzar hilos transfiere ownership
-(move); compartir requiere un handle atómico explícito (`Shared[T]`) o canales.
-Los tipos `Send`-like se validarán cuando exista `spawn`. Las estructuras inmutables
-compartidas (value semantics) serán seguras por construcción. No se implementan
-hilos en esta fase.
+El RC es atómico (`q_rc_*`; en builds de un solo hilo hay un fast path no atómico)
+y los pools de `QStr/QArr/QMap/QJson/QSB` son TLS con destructor. `thread.spawn`
+transfiere ownership mediante handles consumibles y `join`; la lectura concurrente
+de un grafo `Json` compartido es segura. Mutar concurrentemente un objeto
+compartido no está soportado, no hay canales ni checker `Send`/`Sync`, y
+`thread.spawn` no captura variables (`E267`) ni acepta closures anidadas
+(`E269`). Evidencia y riesgos: `docs/CONCURRENCY_AUDIT_REPORT.md` y
+`docs/ECOSYSTEM_MATURITY_REPORT.md`.
 
 ## 9. Verificación
 
-- `quill test tests/`: 30/30 (2026-12-23, post-M6 P0–P2 remediation; 22 previos + 8 nuevos).
-- `scripts/check_memory.sh`: ASan+UBSan+LSan limpio (18/18 con GCC y 18/18 con Clang).
+- `quill test tests/` y las pruebas de auditoría (`tests/scalar_u32_audit_test.quill`).
+- `scripts/check_memory.sh`: ASan+UBSan+LSan limpio (20/20 con GCC y 20/20 con Clang en la auditoría de 2026-12-30).
+- `scripts/check_concurrency.sh`: TSan sin carreras en los casos soportados.
 - `scripts/fuzz.sh`: fuzz determinista del frontend (20k) y del runtime (100k operaciones) limpio.
 - `scripts/mutation_check.sh`: la suite falla con defectos inyectados (17/17 detectados) → la suite verde es evidencia real.
 - `bench/run.sh`: sin regresión en el bench escalar; bench de RC añadido
@@ -267,8 +276,11 @@ hilos en esta fase.
 
 ## 10. Límites conocidos y riesgos
 
-- Ciclos en release: no se recolectan (documentado).
+- Ciclos que pasan por `Map` o tipos de usuario: no se recolectan ni detectan
+  (fuga documentada; auto-inserción directa en `Array`/`Json` y ciclos `Json`
+  sí se rechazan).
 - Mutación y préstamo en la misma expresión: contrato, no checker.
 - `upper/lower` y grapheme clusters: solo ASCII (UTF-8 plano correcto).
-- RC no atómico: compartir entre hilos está prohibido hasta implementar `Shared`.
+- Mutación concurrente de objetos compartidos, ausencia de `Send`/`Sync` checker
+  y de canales: ver §8.
 - El bench de RC muestra overhead frente a `Rc`; optimizarlo requiere IR propio.

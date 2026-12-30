@@ -1,0 +1,1 @@
+Package { name: "scalar_neg_div", src: ".", entry: "scalar_neg_div.main" }

@@ -6,10 +6,13 @@ __pycache__/
 # Apps de ejemplo: binarios y datos generados
 apps/http_server/server
 apps/http_server/server_rs
+apps/http_server/server_go
 apps/json_processor/processor
 apps/json_processor/processor_rs
+apps/json_processor/processor_go
 apps/notes_cli/tasks
 apps/notes_cli/tasks_rs
+apps/notes_cli/tasks_go
 apps/bench/loadgen
 apps/bench/measure
 apps/bench/data/

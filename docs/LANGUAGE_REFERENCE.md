@@ -385,10 +385,11 @@ those; `float` is rejected); otherwise `E103`.
 - Reference counts are atomic (`q_rc_*`), so values can be retained/released
   across threads and a `Json` graph can be read concurrently. Mutating a shared
   graph concurrently is not supported.
-- Reference **cycles are not collected**. Direct self-insertion (`a.push(a)`,
-  `j.set(k, j)`) panics; indirect `Json` cycles are detected in debug builds
-  only. Release builds leave cycle avoidance to the program until `Weak[T]` /
-  cycle collection exists.
+- Reference **cycles are not collected**. Direct array self-insertion
+  (`a.push(a)`) and direct or indirect `Json` cycles are rejected with a panic
+  by the runtime mutators (`q_arr_push_raw`, `q_json_obj_set`,
+  `q_json_arr_push`). `Map` and struct cycles are not detected and leak until
+  `Weak[T]` / cycle collection exists.
 - Bindings are released at scope exit; temporaries at statement end, including
   `return`, `break` and `continue`. Structs/enums own their refcounted fields
   through generated retain/drop hooks.

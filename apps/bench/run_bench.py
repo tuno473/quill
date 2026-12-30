@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Reproducible benchmark harness for the Quill/C/Rust applications.
+"""Reproducible benchmark harness for the Quill/C/Rust/Go applications.
 
 Measures, under the same machine conditions:
   * JSON processor: wall time (median of reps) and peak RSS for 1k/10k/100k records
   * notes CLI: wall time and peak RSS for list/json/stats/validate/export/done/add
   * HTTP server: startup time, idle/peak RSS and loadgen throughput/latency (p50/p95/p99)
 
-Run: python3 apps/bench/run_bench.py [--impls quill c rust] [--quick]
+Run: python3 apps/bench/run_bench.py [--impls quill c rust go] [--quick]
 Results: apps/bench/results/bench_<timestamp>.json and bench_latest.json
 """
 import argparse
@@ -20,6 +20,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -29,6 +30,8 @@ DATA = BENCH / "data"
 LOADGEN = BENCH / "loadgen"
 MEASURE = BENCH / "measure"
 RESULTS = BENCH / "results"
+ROOT = APPS.parent
+QUILL = ROOT / "target/release/quill"
 
 IMPLS = {
     "quill": {
@@ -45,6 +48,11 @@ IMPLS = {
         "cli": APPS / "notes_cli/tasks_rs",
         "processor": APPS / "json_processor/processor_rs",
         "server": APPS / "http_server/server_rs",
+    },
+    "go": {
+        "cli": APPS / "notes_cli/tasks_go",
+        "processor": APPS / "json_processor/processor_go",
+        "server": APPS / "http_server/server_go",
     },
 }
 
@@ -131,6 +139,85 @@ def proc_mem(pid):
         pass
     return out
 
+def bench_compile(impl, reps=2):
+    """Build each app from its own source with the documented toolchain."""
+    apps = {
+        "processor": {
+            "quill": APPS / "json_processor/processor.quill",
+            "c": APPS / "json_processor/processor.c",
+            "rust": APPS / "json_processor/rust",
+            "go": APPS / "json_processor/go/main.go",
+        },
+        "cli": {
+            "quill": APPS / "notes_cli/cli.quill",
+            "c": APPS / "notes_cli/cli.c",
+            "rust": APPS / "notes_cli/rust",
+            "go": APPS / "notes_cli/go/main.go",
+        },
+        "server": {
+            "quill": APPS / "http_server/server.quill",
+            "c": APPS / "http_server/server.c",
+            "rust": APPS / "http_server/rust_server.rs",
+            "go": APPS / "http_server/go/main.go",
+        },
+    }
+    out = {}
+    for app, sources in apps.items():
+        src = sources[impl]
+        times, sizes = [], []
+        for _ in range(reps):
+            with tempfile.TemporaryDirectory(prefix="qbench_build_") as td:
+                d = Path(td)
+                t0 = time.perf_counter()
+                if impl == "quill":
+                    local = d / src.name
+                    shutil.copyfile(src, local)
+                    r = subprocess.run([str(QUILL), "build", src.name, "--release"],
+                                       cwd=d, capture_output=True, text=True, timeout=180)
+                    binp = d / ".quill" / src.stem
+                elif impl == "c":
+                    binp = d / app
+                    cmd = ["gcc", "-O3", "-DNDEBUG", str(src), "-o", str(binp)]
+                    if app == "server":
+                        cmd.insert(3, "-pthread")
+                    if app == "processor":
+                        cmd += ["-ljson-c"]
+                    r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+                elif impl == "rust":
+                    if src.is_dir():
+                        crate = d / "crate"
+                        shutil.copytree(src, crate, ignore=shutil.ignore_patterns("target"))
+                        target = d / "target"
+                        env = dict(os.environ, CARGO_TARGET_DIR=str(target))
+                        r = subprocess.run(["cargo", "build", "--release", "--offline"],
+                                           cwd=crate, env=env, capture_output=True, text=True, timeout=300)
+                        name = "processor_rs" if app == "processor" else "tasks_rs"
+                        binp = target / "release" / name
+                    else:
+                        binp = d / "server_rs"
+                        r = subprocess.run(["rustc", "-O", "--edition", "2021", str(src), "-o", str(binp)],
+                                           capture_output=True, text=True, timeout=180)
+                else:
+                    binp = d / app
+                    r = subprocess.run(["go", "build", "-o", str(binp), str(src)],
+                                       capture_output=True, text=True, timeout=180)
+                dt = (time.perf_counter() - t0) * 1000.0
+                if r.returncode != 0 or not binp.exists():
+                    raise RuntimeError("compile %s/%s failed rc=%s: %s" % (
+                        impl, app, r.returncode, (r.stderr or r.stdout)[:400]))
+                times.append(dt)
+                sizes.append(binp.stat().st_size)
+        out[app] = {
+            "reps": reps,
+            "build_median_ms": round(median(times), 1),
+            "build_min_ms": round(min(times), 1),
+            "build_max_ms": round(max(times), 1),
+            "binary_bytes": sizes[-1],
+        }
+        print("  compile %-9s median %8.1f ms  bin %8d B" % (
+            app, out[app]["build_median_ms"], out[app]["binary_bytes"]), flush=True)
+    return out
+
 
 def env_info():
     info = {
@@ -147,7 +234,7 @@ def env_info():
                     break
     except OSError:
         pass
-    for name, cmd in [("gcc", ["gcc", "--version"]), ("rustc", ["rustc", "--version"])]:
+    for name, cmd in [("gcc", ["gcc", "--version"]), ("clang", ["clang", "--version"]), ("rustc", ["rustc", "--version"]), ("go", ["go", "version"])]:
         try:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
             info[name] = r.stdout.splitlines()[0]
@@ -329,7 +416,7 @@ def slow_probe(port, nslow=4, timeout=1.5):
                 pass
 
 
-def bench_server(binp, quick=False):
+def bench_server(binp, quick=False, stability_sec=0.0):
     port = free_port()
     errf = tempfile.TemporaryFile()
     t0 = time.perf_counter()
@@ -382,6 +469,49 @@ def bench_server(binp, quick=False):
                 key, entry["rps_median"], entry["p50_ms_median"],
                 entry["p95_ms_median"], entry["p99_ms_median"], entry["errors_total"]), flush=True)
 
+        if stability_sec > 0:
+            rps = res["profiles"].get("mixed_c8", {}).get("rps_median", 1000.0)
+            total = max(2000, min(5000000, int(rps * stability_sec)))
+            rss = []
+            stop = threading.Event()
+
+            def sample():
+                while not stop.is_set():
+                    m = proc_mem(proc.pid)
+                    if m["vm_rss_kb"] is not None:
+                        rss.append(m["vm_rss_kb"])
+                    stop.wait(0.25)
+
+            th = threading.Thread(target=sample, daemon=True)
+            th.start()
+            t0 = time.perf_counter()
+            r = subprocess.run(
+                [str(LOADGEN), str(port), "mixed", "8", str(total), "100"],
+                capture_output=True, text=True, timeout=stability_sec * 3 + 120,
+            )
+            wall_s = time.perf_counter() - t0
+            stop.set()
+            th.join(timeout=2)
+            if not r.stdout.strip():
+                raise RuntimeError("stability loadgen failed rc=%s stderr=%r" % (r.returncode, r.stderr[:300]))
+            ld = json.loads(r.stdout.strip())
+            res["stability"] = {
+                "scenario": "mixed", "concurrency": 8, "requests": total,
+                "requested_seconds": stability_sec, "wall_s": round(wall_s, 3),
+                "rps": round(ld["rps"], 1), "errors": ld["errors"],
+                "p50_ms": round(ld["p50_ms"], 4), "p95_ms": round(ld["p95_ms"], 4),
+                "p99_ms": round(ld["p99_ms"], 4),
+                "rss_samples": len(rss),
+                "rss_start_kb": rss[0] if rss else None,
+                "rss_min_kb": min(rss) if rss else None,
+                "rss_max_kb": max(rss) if rss else None,
+                "rss_end_kb": rss[-1] if rss else None,
+                "rss_growth_kb": (rss[-1] - rss[0]) if len(rss) >= 2 else None,
+            }
+            print("  stability mixed c8 %.1fs rps %.1f p99 %.3f ms err %d rss %s->%s kB" % (
+                wall_s, ld["rps"], ld["p99_ms"], ld["errors"],
+                rss[0] if rss else "-", rss[-1] if rss else "-"), flush=True)
+
         res["rss_after_load"] = proc_mem(proc.pid)
         try:
             res["slow_client_probe"] = slow_probe(port)
@@ -407,6 +537,15 @@ def bench_server(binp, quick=False):
 # ---------------------------------------------------------------------------
 
 def print_summary(results, equivalence):
+    print("\n=== Compilation from source (median ms / binary bytes) ===")
+    for app in ["processor", "cli", "server"]:
+        row = []
+        for impl in results:
+            e = results[impl].get("compile", {}).get(app)
+            if e:
+                row.append("%s: %.1f ms / %d B" % (impl, e["build_median_ms"], e["binary_bytes"]))
+        print("  %-9s %s" % (app, " | ".join(row)))
+
     print("\n=== Processor (median wall ms / max RSS kB) ===")
     for n in ["1000", "10000", "100000"]:
         row = []
@@ -457,6 +596,11 @@ def print_summary(results, equivalence):
         print("  %-5s start=%.3f ms idle_rss=%s kB hwm=%s kB after_rss=%s kB slow_fast_ok=%s" % (
             impl, s.get("startup_to_accept_ms", -1), idle.get("vm_rss_kb"),
             after.get("vm_hwm_kb"), after.get("vm_rss_kb"), sp.get("fast_ok")))
+        st = s.get("stability")
+        if st:
+            print("        stability %.1fs rps=%.1f p95=%.3f p99=%.3f err=%d rss=%s->%s kB max=%s" % (
+                st["wall_s"], st["rps"], st["p95_ms"], st["p99_ms"], st["errors"],
+                st["rss_start_kb"], st["rss_end_kb"], st["rss_max_kb"]))
 
     print("\n=== Output equivalence ===")
     for k, v in equivalence.items():
@@ -465,8 +609,10 @@ def print_summary(results, equivalence):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--impls", nargs="+", default=["quill", "c", "rust"], choices=list(IMPLS.keys()))
+    ap.add_argument("--impls", nargs="+", default=["quill", "c", "rust", "go"], choices=list(IMPLS.keys()))
     ap.add_argument("--quick", action="store_true", help="fewer HTTP requests and 1 rep per profile")
+    ap.add_argument("--stability-sec", type=float, default=20.0,
+                    help="sustained mixed HTTP load per server (0 disables; --quick forces 0)")
     ap.add_argument("--out", default=None)
     args = ap.parse_args()
 
@@ -501,7 +647,11 @@ def main():
             print(" cli", flush=True)
             entry["cli"] = bench_cli(IMPLS[impl]["cli"], outdir)
             print(" server", flush=True)
-            entry["server"] = bench_server(IMPLS[impl]["server"], quick=args.quick)
+            entry["server"] = bench_server(
+                IMPLS[impl]["server"], quick=args.quick,
+                stability_sec=0.0 if args.quick else args.stability_sec)
+            print(" compile", flush=True)
+            entry["compile"] = bench_compile(impl)
             results[impl] = entry
 
     # Cross-implementation equivalence of observable outputs.
@@ -531,7 +681,13 @@ def main():
                 "wall": "CLOCK_MONOTONIC around fork/exec/wait in bench/measure.c",
                 "rss": "wait4 ru_maxrss (kB), upper bound: includes the statically linked measure launcher (~0.9 MB baseline); small runs have a ~1.5 MB floor",
                 "server_rss": "/proc/<pid>/status VmRSS (idle) and VmHWM (peak, read after load)",
+                "compile": "fresh temp output per rep, documented toolchain; compiler/registry caches allowed, Rust target dir clean per rep",
+                "stability": "mixed HTTP load at concurrency 8 for roughly --stability-sec, /proc VmRSS sampled every 0.25 s",
             },
+            "notes": [
+                "The Go apps are benchmark comparison ports. They use encoding/json, which accepts invalid UTF-8 and lone surrogate escapes, so they are not part of apps/tests/test_security_apps.py and do not claim parity with the strict JSON policy of the Quill/C/Rust examples.",
+                "C and Rust servers use four blocking workers and can delay a fast request behind slow connections; Quill and Go do not in the slow-client probe. See apps/http_server/README.md.",
+            ],
         },
         "equivalence": equivalence,
         "results": results,

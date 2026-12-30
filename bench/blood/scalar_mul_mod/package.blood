@@ -1,0 +1,1 @@
+Package { name: "scalar_mul_mod", src: ".", entry: "scalar_mul_mod.main" }

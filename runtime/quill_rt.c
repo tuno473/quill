@@ -2923,6 +2923,8 @@ QUILL_EXPORT bool q_map_has_raw(QMap *m, const void *key) {
 /* retain_new=true implements q_map_set_raw (caller keeps its references).
    retain_new=false transfers fresh key/value ownership into the map. */
 static void q_map_set_impl(QMap *m, const void *key, const void *val, bool retain_new) {
+    if (m->vkind == QK_MAP && val != NULL && *(QMap *const *)val == m)
+        q_panic_c("cycle: map contains itself", 0);
     q_map_maybe_grow(m);
     uint64_t h = q_key_hash(m, key);
     int64_t tomb = -1, empty_at = -1;

@@ -1,0 +1,17 @@
+namespace scalar_mod_var
+
+fn next_div(d: i64) -> i64 {
+    (d * 5i64 + 3i64) % 97i64 + 2i64
+}
+
+pub fn main() fails { std.sys.IoError } {
+    let s: i64 = 0i64
+    let d: i64 = 3i64
+    for i in 0..20000000u64 {
+        s += i.to_i64() % d
+        d = next_div(d)
+    }
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("$s\n")?
+    }
+}

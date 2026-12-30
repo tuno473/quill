@@ -1,0 +1,262 @@
+// Regression coverage for the counted-reduction proof and the uint32_t fast
+// path emitted by src/codegen/hir_gen.rs. The panic side lives in
+// scripts/test_arith_panics.sh.
+
+fn double_it(x: int) -> int {
+    return x * 2;
+}
+
+fn test_u32_guard_and_terms() {
+    // 5 * 858993459 == UINT32_MAX: exact unsigned-accumulator boundary.
+    var a = 0;
+    for i in 0..5 { a += 858993459; }
+    assert(a == 4294967295);
+
+    // One past UINT32_MAX: must fall back to i64.
+    var b = 0;
+    for i in 0..5 { b += 858993460; }
+    assert(b == 4294967300);
+
+    // Guard uses term_hi * n: for 0..5, term_hi is 4, so the bound is
+    // UINT32_MAX - 20. One below stays in u32; one above takes the safe i64
+    // fallback even though the exact sum still fits.
+    var c = 4294967275;
+    for i in 0..5 { c += i; }
+    assert(c == 4294967285);
+
+    var c2 = 4294967276;
+    for i in 0..5 { c2 += i; }
+    assert(c2 == 4294967286);
+
+    var d = 4294967286;
+    for i in 0..5 { d += i; }
+    assert(d == 4294967296);
+
+    // Negative accumulator cannot enter the unsigned path.
+    var e = -5;
+    for i in 0..5 { e += i; }
+    assert(e == 5);
+
+    // t == UINT32_MAX with accumulator exactly at the guard boundary.
+    var f = 4294967290;
+    for i in 4294967290..4294967295 { f += 1; }
+    assert(f == 4294967295);
+
+    var g = 4294967291;
+    for i in 4294967290..4294967295 { g += 1; }
+    assert(g == 4294967296);
+
+    // Ranges touching or crossing 2^32 fall back and stay exact.
+    var h = 0;
+    for i in 4294967295..4294967296 { h += 1; }
+    assert(h == 1);
+
+    var j = 0;
+    for i in 4294967290..4294967295 { j += i; }
+    assert(j == 21474836460);
+
+    var k = 0;
+    for i in 4294967294..4294967296 { k += i; }
+    assert(k == 8589934589);
+
+    // High but in-range u32 loop, including a negative intermediate constant.
+    var m = 0;
+    for i in 3000000000..3000000010 { m += i % 5; }
+    assert(m == 20);
+
+    var n = 0;
+    for i in 3000000000..3000000010 { n += (i - 3000000000) % 5; }
+    assert(n == 20);
+}
+
+fn test_u32_intermediates_and_mul_mod() {
+    // Multiplication intermediate leaves [0, UINT32_MAX]: i64 fallback.
+    var a = 0;
+    for i in 0..2 { a += (i * 5000000000) / 5000000000; }
+    assert(a == 1);
+
+    // Negative intermediate with zero net effect.
+    var b = 0;
+    for i in 0..3 { b += (i - 1) + 1; }
+    assert(b == 3);
+
+    // Conservative product bound: 1600 stays in u32, 1700 and 3000 fall back.
+    var c = 0;
+    for i in 0..1600 { c += i * i; }
+    assert(c == 1364053600);
+
+    var d = 0;
+    for i in 0..1700 { d += i * i; }
+    assert(d == 1636221950);
+
+    var e = 0;
+    for i in 0..3000 { e += i * i; }
+    assert(e == 8995500500);
+
+    // Constant multipliers whose terms or sum leave u32.
+    var f = 0;
+    for i in 0..10 { f += i * 100000000; }
+    assert(f == 4500000000);
+
+    var g = 0;
+    for i in 0..3 { g += i * 2000000000; }
+    assert(g == 6000000000);
+
+    var h = 0;
+    for i in 0..20 { h += i * 3; }
+    assert(h == 570);
+
+    // Division and remainder by positive constants in the u32 path.
+    var k = 0;
+    for i in 0..1000 { k += (i / 10) % 97; }
+    assert(k == 46590);
+
+    var m = 0;
+    for i in 0..1000 { m += (i % 97) / 10; }
+    assert(m == 4260);
+}
+
+fn test_i64_reduction_edges() {
+    var a = 0;
+    for i in -5..0 { a += i; }
+    assert(a == -15);
+
+    var b = 0;
+    for i in -20..20 { b += i / 7 + i % 7; }
+    assert(b == -8);
+
+    var c = 0;
+    for i in -5..5 { c += i / -1; }
+    assert(c == 5);
+
+    var d = 0;
+    for i in -5..5 { d += i % -1; }
+    assert(d == 0);
+
+    // Constant i64::MIN divisor: |i| < |i64::MIN|, so the quotient is 0 and
+    // the remainder is the dividend itself.
+    var e = 0;
+    for i in -5..5 { e += i / (-9223372036854775808); }
+    assert(e == 0);
+
+    var f = 0;
+    for i in -5..5 { f += i % (-9223372036854775808); }
+    assert(f == -5);
+
+    var g = 0;
+    for i in -20..20 { g += i % -7; }
+    assert(g == -6);
+
+    var h = 0;
+    for i in -20..20 { h += i / -7; }
+    assert(h == 2);
+
+    // Variable divisor [1,1] excludes 0 and -1, so i64::MIN / i is safe.
+    var j = 0;
+    for i in 1..2 { j += -9223372036854775808 / i; }
+    assert(j == -9223372036854775808);
+
+    // Variable remainder divisor is rejected by the proof; generic path.
+    var k = 0;
+    for i in 1..3 { k += -9223372036854775808 % (i + 1); }
+    assert(k == -2);
+
+    let lo = -9223372036854775808;
+    let hi = 9223372036854775807;
+
+    var m = lo + 3;
+    for i in 0..3 { m += -1; }
+    assert(m == lo);
+
+    var n = hi - 6;
+    for i in 0..3 { n += i % 7; }
+    assert(n == hi - 3);
+
+    // Unary negation RHS: rejected by the u32 proof, handled by the i64 path.
+    var o = 0;
+    for i in 0..10 { o += -i; }
+    assert(o == -45);
+
+    var p = 0;
+    for i in -5..5 { p += -i; }
+    assert(p == 5);
+
+    // Variable positive/negative divisors: division is safe, remainder is
+    // only unproven when the divisor is not constant.
+    var q = 0;
+    for i in 0..10 { q += 10 / (i + 1); }
+    assert(q == 27);
+
+    var r = 0;
+    for i in -5..0 { r += 100 / i; }
+    assert(r == -228);
+
+    var s = 0;
+    for i in -5..0 { s += 100 % i; }
+    assert(s == 1);
+}
+
+fn test_reduction_not_applied_semantics() {
+    let n = 10;
+    var a = 0;
+    for i in 0..n { a += i; }
+    assert(a == 45);
+
+    let k = 3;
+    var b = 0;
+    for i in 0..4 { b += k + i; }
+    assert(b == 18);
+
+    var c = 0;
+    for i in 0..10 { c = c + i; }
+    assert(c == 45);
+
+    var d = 0;
+    for i in 0..=10 { d += i; }
+    assert(d == 55);
+
+    var e = 0;
+    for i in 5..5 { e += i; }
+    assert(e == 0);
+
+    var f = 0;
+    for i in 5..3 { f += i; }
+    assert(f == 0);
+
+    var g = 0;
+    var count = 0;
+    for i in 0..5 {
+        g += i;
+        count += 1;
+    }
+    assert(g == 10);
+    assert(count == 5);
+
+    let arr = [1, 2, 3, 4, 5];
+    var h = 0;
+    for i in 0..5 { h += arr[i]; }
+    assert(h == 15);
+
+    var j = 0;
+    for i in 0..10 {
+        if i % 2 == 0 {
+            j += i;
+        }
+    }
+    assert(j == 20);
+
+    var m = 0;
+    for i in 0..10 { m += double_it(i); }
+    assert(m == 90);
+
+    var q = 0;
+    for i in 0..10 { q += 10 % (i + 1); }
+    assert(q == 13);
+}
+
+fn main() {
+    test_u32_guard_and_terms();
+    test_u32_intermediates_and_mul_mod();
+    test_i64_reduction_edges();
+    test_reduction_not_applied_semantics();
+}

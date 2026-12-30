@@ -233,6 +233,15 @@ run_panic_case reduction_overflow_guard_fails 'fn main() { var x = 9223372036854
 run_panic_case reduction_overflow_multiline $'fn main() {\n    var x = 9223372036854775807;\n    for i in 0..3 {\n        x += i % 7;\n    }\n    println(x);\n}' 'integer overflow' 4
 run_panic_case reduction_overflow_negative $'fn main() {\n    var x = -9223372036854775808;\n    for i in 0..3 {\n        x += -1;\n    }\n    println(x);\n}' 'integer overflow' 4
 
+# Counted-reduction RHS expressions that are rejected by the proof must still
+# panic through the checked generic loop at the operator line.
+run_panic_case reduction_rhs_mul_overflow 'fn main() { var s = 0; for i in 0..3 { s += i * 4611686018427387904; } println(s); }' 'integer overflow' 1
+run_panic_case reduction_rhs_div_zero 'fn main() { var s = 0; for i in 0..3 { s += 10 / i; } println(s); }' 'division by zero' 1
+run_panic_case reduction_rhs_rem_zero 'fn main() { var s = 0; for i in 0..3 { s += 10 % i; } println(s); }' 'division by zero' 1
+run_panic_case reduction_rhs_min_div_neg1 'fn main() { var s = 0; for i in -1..0 { s += (-9223372036854775808) / i; } println(s); }' 'integer overflow' 1
+run_panic_case reduction_rhs_min_rem_neg1 'fn main() { var s = 0; for i in -1..0 { s += (-9223372036854775808) % i; } println(s); }' 'integer overflow' 1
+run_panic_case reduction_rhs_neg_min 'fn main() { var s = 0; for i in -9223372036854775808..-9223372036854775807 { s += -i; } println(s); }' 'integer overflow' 1
+
 # Multiline operator spans: panics must point at the operator line, not the left operand.
 run_panic_case div_zero_multiline $'fn main() {\n    var a = 1;\n    var b = 0;\n    println(a\n        / b);\n}' 'division by zero' 5
 run_panic_case rem_zero_multiline $'fn main() {\n    var a = 1;\n    var b = 0;\n    println(a\n        % b);\n}' 'division by zero' 5

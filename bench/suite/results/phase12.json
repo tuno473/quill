@@ -1,0 +1,3372 @@
+{
+  "meta": {
+    "timestamp": "2026-12-30T04:02:13Z",
+    "git_commit": "9ef810ce3cc9f170eab5d110fa7ef814ce368093",
+    "source": {
+      "git_commit": "9ef810ce3cc9f170eab5d110fa7ef814ce368093",
+      "git_tree": "b2bb74adf42957965b854b840a05c262b863b3cf",
+      "worktree_sha256": "9442875bd85ae22069325c5e63978ba5d990530506abdd019b8a84fa611b3161",
+      "worktree_dirty": true,
+      "dirty_paths": 49
+    },
+    "platform": "Linux-7.3.10-1-ai-hw-x86_64-with-glibc2.44",
+    "machine": "x86_64",
+    "os_release": {
+      "ID": "cachyos",
+      "PRETTY_NAME": "CachyOS"
+    },
+    "libc": "glibc 2.44",
+    "kernel": "7.3.10-1-ai-hw",
+    "hardware": {
+      "cpu_model": "11th Gen Intel(R) Core(TM) i5-11400H @ 2.70GHz",
+      "cpu_count": 12,
+      "mem_total_kib": 16099828,
+      "kernel": "7.3.10-1-ai-hw"
+    },
+    "loadavg_start": [
+      0.91,
+      1.08,
+      1.27
+    ],
+    "cpu_control": {
+      "governor": "powersave",
+      "energy_performance_preference": "performance",
+      "scaling_driver": "intel_pstate",
+      "cpu_max_freq_khz": 4500000
+    },
+    "rounds": 9,
+    "warmup": 3,
+    "taskset": "2",
+    "cool_below_c": 75.0,
+    "cool_timeout_s": 120.0,
+    "order": {
+      "seed": 20261230,
+      "algorithm": "ABBA/BAAB randomized pairs (2 languages); randomized balanced Latin-block rotations (more languages)",
+      "workload_order": [
+        "startup",
+        "scalar",
+        "mem_rc",
+        "containers",
+        "str_ops",
+        "json_rt",
+        "scalar_mod_var",
+        "scalar_mul_mod",
+        "scalar_neg_div",
+        "scalar_branch"
+      ]
+    },
+    "compiler_flags": {
+      "quill": "--release (cc -std=c11 -O3 -DNDEBUG -flto)",
+      "c": "gcc -std=c11 -D_POSIX_C_SOURCE=200809L -O3 -lm",
+      "cpp": "g++ -std=c++20 -O3",
+      "rust": "rustc -O",
+      "go": "go build"
+    },
+    "compilers": {
+      "quill": "quill 0.1.0",
+      "cc": "cc (GCC) 16.2.1 20260810",
+      "gcc": "gcc (GCC) 16.2.1 20260810",
+      "g++": "g++ (GCC) 16.2.1 20260810",
+      "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+      "go": "go version go1.27.4-X:nodwarf5 linux/amd64"
+    },
+    "binaries": {
+      "quill_compiler": {
+        "path": "target/release/quill",
+        "sha256": "82ef7aca0fb593098032dad801083d4bc96d0d1d5fe7807f50dd8fef4d9c8ad3"
+      }
+    }
+  },
+  "workloads": {
+    "startup": {
+      "quill": {
+        "compile_cold_ms": 408.81,
+        "compile_warm_ms": 414.38,
+        "binary_bytes": 16352,
+        "binary_sha256": "d5704b1eddf52030c0edc1dc801bca9e89d7999d9961ade80440a80b3b67112a",
+        "samples_ms": [
+          0.396,
+          0.361,
+          0.344,
+          0.353,
+          0.364,
+          0.356,
+          0.341,
+          0.353,
+          0.387
+        ],
+        "rss_kib": [
+          1816,
+          1816,
+          1816,
+          1816,
+          1816,
+          1816,
+          1816,
+          1812,
+          1816
+        ],
+        "stdout": "ok",
+        "median_ms": 0.356,
+        "mean_ms": 0.362,
+        "min_ms": 0.341,
+        "max_ms": 0.396,
+        "iqr_ms": 0.027,
+        "stdev_ms": 0.019,
+        "ci95_ms": [
+          0.347,
+          0.376
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1816
+      },
+      "c": {
+        "compile_cold_ms": 33.99,
+        "compile_warm_ms": 34.87,
+        "binary_bytes": 15968,
+        "binary_sha256": "863ea349a08ba7c7c2c2d3d61b7e8e9b24a157eddce7739541b4658140f7c9e2",
+        "samples_ms": [
+          0.54,
+          0.409,
+          0.45,
+          0.432,
+          0.434,
+          0.452,
+          0.403,
+          0.387,
+          0.435
+        ],
+        "rss_kib": [
+          1996,
+          2036,
+          1928,
+          1972,
+          2004,
+          2012,
+          2004,
+          2036,
+          1972
+        ],
+        "stdout": "ok",
+        "median_ms": 0.434,
+        "mean_ms": 0.438,
+        "min_ms": 0.387,
+        "max_ms": 0.54,
+        "iqr_ms": 0.045,
+        "stdev_ms": 0.044,
+        "ci95_ms": [
+          0.404,
+          0.472
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2036
+      },
+      "cpp": {
+        "compile_cold_ms": 327.41,
+        "compile_warm_ms": 304.84,
+        "binary_bytes": 16160,
+        "binary_sha256": "aae895a92a0db51f30477aab40c1cef9c59f0fe7e14c5c1d28ef65f320d64e05",
+        "samples_ms": [
+          1.018,
+          0.978,
+          0.943,
+          0.98,
+          1.054,
+          0.965,
+          0.95,
+          1.036,
+          1.073
+        ],
+        "rss_kib": [
+          4084,
+          4128,
+          4052,
+          4080,
+          4056,
+          4084,
+          4068,
+          4084,
+          3952
+        ],
+        "stdout": "ok",
+        "median_ms": 0.98,
+        "mean_ms": 1.0,
+        "min_ms": 0.943,
+        "max_ms": 1.073,
+        "iqr_ms": 0.087,
+        "stdev_ms": 0.047,
+        "ci95_ms": [
+          0.963,
+          1.036
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 4128
+      },
+      "rust": {
+        "compile_cold_ms": 55.87,
+        "compile_warm_ms": 55.09,
+        "binary_bytes": 4536928,
+        "binary_sha256": "32a060c9ab871db095236caf053472dd762dbebb4d6bfb050b7505cd5ff3fc65",
+        "samples_ms": [
+          0.567,
+          0.481,
+          0.586,
+          0.48,
+          0.535,
+          0.488,
+          0.476,
+          0.517,
+          0.529
+        ],
+        "rss_kib": [
+          2536,
+          2444,
+          2448,
+          2456,
+          2412,
+          2456,
+          2416,
+          2528,
+          2400
+        ],
+        "stdout": "ok",
+        "median_ms": 0.517,
+        "mean_ms": 0.518,
+        "min_ms": 0.476,
+        "max_ms": 0.586,
+        "iqr_ms": 0.07,
+        "stdev_ms": 0.04,
+        "ci95_ms": [
+          0.487,
+          0.549
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2536
+      },
+      "go": {
+        "compile_cold_ms": 298.57,
+        "compile_warm_ms": 43.52,
+        "binary_bytes": 2407326,
+        "binary_sha256": "c46be87632bcc246697ce1958b706c959701d6e1850cc8dccd8d32cf38b729d9",
+        "samples_ms": [
+          0.797,
+          0.744,
+          0.671,
+          0.763,
+          0.784,
+          0.769,
+          0.813,
+          0.657,
+          0.688
+        ],
+        "rss_kib": [
+          1784,
+          1784,
+          1784,
+          1784,
+          1784,
+          1784,
+          1784,
+          1784,
+          1784
+        ],
+        "stdout": "ok",
+        "median_ms": 0.763,
+        "mean_ms": 0.743,
+        "min_ms": 0.657,
+        "max_ms": 0.813,
+        "iqr_ms": 0.111,
+        "stdev_ms": 0.057,
+        "ci95_ms": [
+          0.699,
+          0.787
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1784
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 3599961,
+          "median": 3699960.0,
+          "max": 3700041
+        },
+        "package_temp_c": {
+          "min": 94.0,
+          "median": 94.0,
+          "max": 94.0
+        }
+      },
+      "execution_order": {
+        "scheme": "balanced Latin-block rotations randomized",
+        "seed": 12713977923960689597,
+        "warmup": [
+          [
+            "quill",
+            "go",
+            "c",
+            "cpp",
+            "rust"
+          ],
+          [
+            "rust",
+            "quill",
+            "go",
+            "c",
+            "cpp"
+          ],
+          [
+            "cpp",
+            "rust",
+            "quill",
+            "go",
+            "c"
+          ]
+        ],
+        "rounds": [
+          [
+            "quill",
+            "cpp",
+            "rust",
+            "c",
+            "go"
+          ],
+          [
+            "go",
+            "quill",
+            "cpp",
+            "rust",
+            "c"
+          ],
+          [
+            "c",
+            "go",
+            "quill",
+            "cpp",
+            "rust"
+          ],
+          [
+            "rust",
+            "c",
+            "go",
+            "quill",
+            "cpp"
+          ],
+          [
+            "cpp",
+            "rust",
+            "c",
+            "go",
+            "quill"
+          ],
+          [
+            "cpp",
+            "quill",
+            "rust",
+            "go",
+            "c"
+          ],
+          [
+            "c",
+            "cpp",
+            "quill",
+            "rust",
+            "go"
+          ],
+          [
+            "go",
+            "c",
+            "cpp",
+            "quill",
+            "rust"
+          ],
+          [
+            "rust",
+            "go",
+            "c",
+            "cpp",
+            "quill"
+          ]
+        ]
+      },
+      "cool_before_c": 94.0
+    },
+    "scalar": {
+      "quill": {
+        "compile_cold_ms": 409.41,
+        "compile_warm_ms": 421.52,
+        "binary_bytes": 16488,
+        "binary_sha256": "eea2660ae0d5578cd90b0372f0c5bee5ddd0c791ae2cb70e8b394d2b9689eaf8",
+        "samples_ms": [
+          73.121,
+          72.383,
+          72.452,
+          71.928,
+          72.191,
+          72.656,
+          72.559,
+          72.831,
+          72.331
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944
+        ],
+        "stdout": "599999994 5702887",
+        "median_ms": 72.452,
+        "mean_ms": 72.495,
+        "min_ms": 71.928,
+        "max_ms": 73.121,
+        "iqr_ms": 0.483,
+        "stdev_ms": 0.352,
+        "ci95_ms": [
+          72.224,
+          72.765
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944
+      },
+      "c": {
+        "compile_cold_ms": 69.02,
+        "compile_warm_ms": 69.08,
+        "binary_bytes": 16000,
+        "binary_sha256": "66e6cff00596595b159ab1f16391a870e423b6d17c5c1e1092404a793b900881",
+        "samples_ms": [
+          193.381,
+          193.642,
+          193.608,
+          194.156,
+          194.356,
+          194.477,
+          192.954,
+          194.518,
+          194.337
+        ],
+        "rss_kib": [
+          2132,
+          2156,
+          2148,
+          2056,
+          2140,
+          2132,
+          2100,
+          2064,
+          2016
+        ],
+        "stdout": "599999994 5702887",
+        "median_ms": 194.156,
+        "mean_ms": 193.937,
+        "min_ms": 192.954,
+        "max_ms": 194.518,
+        "iqr_ms": 0.922,
+        "stdev_ms": 0.557,
+        "ci95_ms": [
+          193.508,
+          194.365
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2156
+      },
+      "cpp": {
+        "compile_cold_ms": 324.09,
+        "compile_warm_ms": 323.69,
+        "binary_bytes": 16264,
+        "binary_sha256": "8620a548b7c859cf9437eba0aaf31a71b0f89247c9e44976cccf593fb8926743",
+        "samples_ms": [
+          196.176,
+          196.15,
+          195.216,
+          194.948,
+          194.717,
+          194.479,
+          194.787,
+          193.942,
+          196.782
+        ],
+        "rss_kib": [
+          4104,
+          4112,
+          4052,
+          4084,
+          4116,
+          4132,
+          4052,
+          4132,
+          4052
+        ],
+        "stdout": "599999994 5702887",
+        "median_ms": 194.948,
+        "mean_ms": 195.244,
+        "min_ms": 193.942,
+        "max_ms": 196.782,
+        "iqr_ms": 1.565,
+        "stdev_ms": 0.929,
+        "ci95_ms": [
+          194.53,
+          195.959
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 4132
+      },
+      "rust": {
+        "compile_cold_ms": 61.99,
+        "compile_warm_ms": 61.64,
+        "binary_bytes": 4538224,
+        "binary_sha256": "0ae1a968237d73c96959154da6b9e7cd6832740fda6a2559d539b3f754001f5b",
+        "samples_ms": [
+          203.153,
+          203.685,
+          204.069,
+          202.647,
+          204.061,
+          203.964,
+          203.102,
+          206.208,
+          204.531
+        ],
+        "rss_kib": [
+          2584,
+          2464,
+          2572,
+          2452,
+          2544,
+          2468,
+          2536,
+          2568,
+          2368
+        ],
+        "stdout": "599999994 5702887",
+        "median_ms": 203.964,
+        "mean_ms": 203.936,
+        "min_ms": 202.647,
+        "max_ms": 206.208,
+        "iqr_ms": 1.173,
+        "stdev_ms": 1.036,
+        "ci95_ms": [
+          203.139,
+          204.732
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2584
+      },
+      "go": {
+        "compile_cold_ms": 136.1,
+        "compile_warm_ms": 40.17,
+        "binary_bytes": 2425356,
+        "binary_sha256": "b076146a6f8ad6044ac06157df2b591dda45bc5e05285aa11939ccbeed7f7b02",
+        "samples_ms": [
+          187.842,
+          188.635,
+          189.459,
+          188.244,
+          188.952,
+          188.39,
+          189.636,
+          188.349,
+          189.732
+        ],
+        "rss_kib": [
+          1860,
+          1860,
+          1860,
+          1860,
+          1860,
+          1860,
+          1860,
+          1860,
+          1860
+        ],
+        "stdout": "599999994 5702887",
+        "median_ms": 188.635,
+        "mean_ms": 188.804,
+        "min_ms": 187.842,
+        "max_ms": 189.732,
+        "iqr_ms": 1.251,
+        "stdev_ms": 0.675,
+        "ci95_ms": [
+          188.285,
+          189.324
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1860
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 3500035,
+          "median": 3799961.0,
+          "max": 3900039
+        },
+        "package_temp_c": {
+          "min": 95.0,
+          "median": 95.0,
+          "max": 98.0
+        }
+      },
+      "execution_order": {
+        "scheme": "balanced Latin-block rotations randomized",
+        "seed": 6769611778864273566,
+        "warmup": [
+          [
+            "rust",
+            "cpp",
+            "c",
+            "quill",
+            "go"
+          ],
+          [
+            "cpp",
+            "c",
+            "quill",
+            "go",
+            "rust"
+          ],
+          [
+            "c",
+            "quill",
+            "go",
+            "rust",
+            "cpp"
+          ]
+        ],
+        "rounds": [
+          [
+            "cpp",
+            "quill",
+            "rust",
+            "c",
+            "go"
+          ],
+          [
+            "go",
+            "cpp",
+            "quill",
+            "rust",
+            "c"
+          ],
+          [
+            "c",
+            "go",
+            "cpp",
+            "quill",
+            "rust"
+          ],
+          [
+            "rust",
+            "c",
+            "go",
+            "cpp",
+            "quill"
+          ],
+          [
+            "quill",
+            "rust",
+            "c",
+            "go",
+            "cpp"
+          ],
+          [
+            "quill",
+            "c",
+            "rust",
+            "cpp",
+            "go"
+          ],
+          [
+            "go",
+            "quill",
+            "c",
+            "rust",
+            "cpp"
+          ],
+          [
+            "cpp",
+            "go",
+            "quill",
+            "c",
+            "rust"
+          ],
+          [
+            "rust",
+            "cpp",
+            "go",
+            "quill",
+            "c"
+          ]
+        ]
+      },
+      "cool_before_c": 91.0
+    },
+    "mem_rc": {
+      "quill": {
+        "compile_cold_ms": 494.44,
+        "compile_warm_ms": 502.85,
+        "binary_bytes": 25920,
+        "binary_sha256": "9ab27825bc4913dbe2779dd6ddc1d91ec09f1471ce102562b97df0ee6dfdd22d",
+        "samples_ms": [
+          5.019,
+          5.031,
+          5.236,
+          4.793,
+          4.908,
+          5.575,
+          5.575,
+          5.286,
+          5.426
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1940
+        ],
+        "stdout": "8",
+        "median_ms": 5.236,
+        "mean_ms": 5.205,
+        "min_ms": 4.793,
+        "max_ms": 5.575,
+        "iqr_ms": 0.537,
+        "stdev_ms": 0.286,
+        "ci95_ms": [
+          4.986,
+          5.425
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944
+      },
+      "c": {
+        "compile_cold_ms": 34.84,
+        "compile_warm_ms": 34.82,
+        "binary_bytes": 16128,
+        "binary_sha256": "bdf052782dc8bb9da8ee0d80454b050035c774f1293212191b754cbdd412adb9",
+        "samples_ms": [
+          13.76,
+          13.68,
+          14.092,
+          13.825,
+          13.787,
+          13.775,
+          14.301,
+          13.449,
+          13.57
+        ],
+        "rss_kib": [
+          2132,
+          2016,
+          2164,
+          2156,
+          2156,
+          2028,
+          2072,
+          2064,
+          2148
+        ],
+        "stdout": "8",
+        "median_ms": 13.775,
+        "mean_ms": 13.804,
+        "min_ms": 13.449,
+        "max_ms": 14.301,
+        "iqr_ms": 0.334,
+        "stdev_ms": 0.257,
+        "ci95_ms": [
+          13.607,
+          14.002
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2164
+      },
+      "cpp": {
+        "compile_cold_ms": 443.6,
+        "compile_warm_ms": 429.28,
+        "binary_bytes": 19592,
+        "binary_sha256": "e0dc0b653731f5649898eb254340ac7daa5781e01286c77dc6b0dcdc602ce73f",
+        "samples_ms": [
+          8.838,
+          9.029,
+          8.895,
+          8.339,
+          8.829,
+          9.009,
+          8.686,
+          8.465,
+          8.673
+        ],
+        "rss_kib": [
+          4112,
+          4080,
+          4108,
+          4112,
+          4068,
+          4068,
+          4076,
+          4076,
+          4052
+        ],
+        "stdout": "8",
+        "median_ms": 8.829,
+        "mean_ms": 8.751,
+        "min_ms": 8.339,
+        "max_ms": 9.029,
+        "iqr_ms": 0.383,
+        "stdev_ms": 0.235,
+        "ci95_ms": [
+          8.571,
+          8.932
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 4112
+      },
+      "rust": {
+        "compile_cold_ms": 78.25,
+        "compile_warm_ms": 79.53,
+        "binary_bytes": 4538816,
+        "binary_sha256": "6721aa400de239eab7567fad1ec4195e85257bcfad7fbe1d31f9799d3f817713",
+        "samples_ms": [
+          6.015,
+          5.957,
+          6.21,
+          5.92,
+          6.043,
+          6.343,
+          6.468,
+          6.007,
+          6.016
+        ],
+        "rss_kib": [
+          2408,
+          2456,
+          2400,
+          2432,
+          2420,
+          2440,
+          2428,
+          2420,
+          2412
+        ],
+        "stdout": "8",
+        "median_ms": 6.016,
+        "mean_ms": 6.109,
+        "min_ms": 5.92,
+        "max_ms": 6.468,
+        "iqr_ms": 0.295,
+        "stdev_ms": 0.189,
+        "ci95_ms": [
+          5.964,
+          6.254
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2456
+      },
+      "go": {
+        "compile_cold_ms": 126.6,
+        "compile_warm_ms": 36.26,
+        "binary_bytes": 2419833,
+        "binary_sha256": "b5c6b60c1fe903e5829fae984b6159efe2c6de65183f3c669ec0c46ce6a5a478",
+        "samples_ms": [
+          2.84,
+          2.845,
+          2.931,
+          2.794,
+          2.751,
+          2.714,
+          2.83,
+          2.634,
+          2.673
+        ],
+        "rss_kib": [
+          1856,
+          1856,
+          1856,
+          1856,
+          1856,
+          1856,
+          1856,
+          1856,
+          1856
+        ],
+        "stdout": "8",
+        "median_ms": 2.794,
+        "mean_ms": 2.779,
+        "min_ms": 2.634,
+        "max_ms": 2.931,
+        "iqr_ms": 0.149,
+        "stdev_ms": 0.094,
+        "ci95_ms": [
+          2.707,
+          2.852
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1856
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 3699962,
+          "median": 3999959.0,
+          "max": 4300043
+        },
+        "package_temp_c": {
+          "min": 89.0,
+          "median": 89.0,
+          "max": 89.0
+        }
+      },
+      "execution_order": {
+        "scheme": "balanced Latin-block rotations randomized",
+        "seed": 17601830280451637894,
+        "warmup": [
+          [
+            "quill",
+            "cpp",
+            "rust",
+            "go",
+            "c"
+          ],
+          [
+            "cpp",
+            "rust",
+            "go",
+            "c",
+            "quill"
+          ],
+          [
+            "rust",
+            "go",
+            "c",
+            "quill",
+            "cpp"
+          ]
+        ],
+        "rounds": [
+          [
+            "c",
+            "go",
+            "cpp",
+            "quill",
+            "rust"
+          ],
+          [
+            "rust",
+            "c",
+            "go",
+            "cpp",
+            "quill"
+          ],
+          [
+            "quill",
+            "rust",
+            "c",
+            "go",
+            "cpp"
+          ],
+          [
+            "cpp",
+            "quill",
+            "rust",
+            "c",
+            "go"
+          ],
+          [
+            "go",
+            "cpp",
+            "quill",
+            "rust",
+            "c"
+          ],
+          [
+            "cpp",
+            "c",
+            "quill",
+            "rust",
+            "go"
+          ],
+          [
+            "c",
+            "quill",
+            "rust",
+            "go",
+            "cpp"
+          ],
+          [
+            "quill",
+            "rust",
+            "go",
+            "cpp",
+            "c"
+          ],
+          [
+            "rust",
+            "go",
+            "cpp",
+            "c",
+            "quill"
+          ]
+        ]
+      },
+      "cool_before_c": 75.0
+    },
+    "containers": {
+      "quill": {
+        "compile_cold_ms": 593.88,
+        "compile_warm_ms": 604.0,
+        "binary_bytes": 30216,
+        "binary_sha256": "8d6b300ee8bba7a4d222076ff2c73913d1f85a893af4bbdca98dd8f72596db12",
+        "samples_ms": [
+          16.21,
+          15.643,
+          16.807,
+          15.549,
+          15.9,
+          15.915,
+          16.154,
+          16.5,
+          15.553
+        ],
+        "rss_kib": [
+          2072,
+          2072,
+          2072,
+          2072,
+          2072,
+          2072,
+          2072,
+          2072,
+          2072
+        ],
+        "stdout": "3999999999879 60 16 1000 2000001",
+        "median_ms": 15.915,
+        "mean_ms": 16.026,
+        "min_ms": 15.549,
+        "max_ms": 16.807,
+        "iqr_ms": 0.757,
+        "stdev_ms": 0.435,
+        "ci95_ms": [
+          15.692,
+          16.36
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2072
+      },
+      "c": {
+        "compile_cold_ms": 62.6,
+        "compile_warm_ms": 62.61,
+        "binary_bytes": 16128,
+        "binary_sha256": "23de75082c7cc7fb1d4302b11f09f7d22c40bd711ece4ea37f9e37ebe36abe5d",
+        "samples_ms": [
+          9.234,
+          8.685,
+          9.264,
+          9.34,
+          9.197,
+          8.612,
+          8.568,
+          8.746,
+          8.854
+        ],
+        "rss_kib": [
+          2260,
+          2252,
+          2276,
+          2252,
+          2200,
+          2140,
+          2260,
+          2092,
+          2184
+        ],
+        "stdout": "3999999999879 60 16 1000 2000001",
+        "median_ms": 8.854,
+        "mean_ms": 8.944,
+        "min_ms": 8.568,
+        "max_ms": 9.34,
+        "iqr_ms": 0.6,
+        "stdev_ms": 0.311,
+        "ci95_ms": [
+          8.705,
+          9.183
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2276
+      },
+      "cpp": {
+        "compile_cold_ms": 422.33,
+        "compile_warm_ms": 413.24,
+        "binary_bytes": 17304,
+        "binary_sha256": "ebf187496a1e2b440ed88064b41addfd2664292c2d2235d5d333317157b2437a",
+        "samples_ms": [
+          11.711,
+          11.705,
+          11.615,
+          11.236,
+          11.556,
+          10.997,
+          11.094,
+          11.163,
+          10.95
+        ],
+        "rss_kib": [
+          4236,
+          4204,
+          4148,
+          4196,
+          4212,
+          4172,
+          4252,
+          4160,
+          4220
+        ],
+        "stdout": "3999999999879 60 16 1000 2000001",
+        "median_ms": 11.236,
+        "mean_ms": 11.336,
+        "min_ms": 10.95,
+        "max_ms": 11.711,
+        "iqr_ms": 0.614,
+        "stdev_ms": 0.309,
+        "ci95_ms": [
+          11.099,
+          11.574
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 4252
+      },
+      "rust": {
+        "compile_cold_ms": 181.53,
+        "compile_warm_ms": 182.55,
+        "binary_bytes": 4562352,
+        "binary_sha256": "28f0b7b4bfa352b3ef98d3eeccf3fb8b9fcb8ae6123ec7f74ec13888016bc07d",
+        "samples_ms": [
+          41.645,
+          41.823,
+          41.652,
+          41.466,
+          42.354,
+          41.719,
+          42.559,
+          42.015,
+          41.934
+        ],
+        "rss_kib": [
+          2584,
+          2552,
+          2580,
+          2548,
+          2560,
+          2552,
+          2536,
+          2592,
+          2556
+        ],
+        "stdout": "3999999999879 60 16 1000 2000001",
+        "median_ms": 41.823,
+        "mean_ms": 41.907,
+        "min_ms": 41.466,
+        "max_ms": 42.559,
+        "iqr_ms": 0.536,
+        "stdev_ms": 0.355,
+        "ci95_ms": [
+          41.635,
+          42.18
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2592
+      },
+      "go": {
+        "compile_cold_ms": 124.46,
+        "compile_warm_ms": 30.79,
+        "binary_bytes": 2428611,
+        "binary_sha256": "bb4063fa075e29f3b71d8161ea86047b254de17ab35fb619f1e1e171b3653c6b",
+        "samples_ms": [
+          45.178,
+          44.204,
+          43.506,
+          43.779,
+          44.638,
+          45.21,
+          45.058,
+          44.82,
+          44.725
+        ],
+        "rss_kib": [
+          6468,
+          6212,
+          6340,
+          6212,
+          6212,
+          6340,
+          6596,
+          6212,
+          6340
+        ],
+        "stdout": "3999999999879 60 16 1000 2000001",
+        "median_ms": 44.725,
+        "mean_ms": 44.569,
+        "min_ms": 43.506,
+        "max_ms": 45.21,
+        "iqr_ms": 1.126,
+        "stdev_ms": 0.612,
+        "ci95_ms": [
+          44.098,
+          45.039
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 6596
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 3700000,
+          "median": 3900000.0,
+          "max": 4100041
+        },
+        "package_temp_c": {
+          "min": 93.0,
+          "median": 93.0,
+          "max": 95.0
+        }
+      },
+      "execution_order": {
+        "scheme": "balanced Latin-block rotations randomized",
+        "seed": 222021810197908227,
+        "warmup": [
+          [
+            "c",
+            "go",
+            "cpp",
+            "rust",
+            "quill"
+          ],
+          [
+            "go",
+            "cpp",
+            "rust",
+            "quill",
+            "c"
+          ],
+          [
+            "cpp",
+            "rust",
+            "quill",
+            "c",
+            "go"
+          ]
+        ],
+        "rounds": [
+          [
+            "go",
+            "c",
+            "quill",
+            "cpp",
+            "rust"
+          ],
+          [
+            "c",
+            "quill",
+            "cpp",
+            "rust",
+            "go"
+          ],
+          [
+            "quill",
+            "cpp",
+            "rust",
+            "go",
+            "c"
+          ],
+          [
+            "cpp",
+            "rust",
+            "go",
+            "c",
+            "quill"
+          ],
+          [
+            "rust",
+            "go",
+            "c",
+            "quill",
+            "cpp"
+          ],
+          [
+            "rust",
+            "c",
+            "cpp",
+            "quill",
+            "go"
+          ],
+          [
+            "go",
+            "rust",
+            "c",
+            "cpp",
+            "quill"
+          ],
+          [
+            "quill",
+            "go",
+            "rust",
+            "c",
+            "cpp"
+          ],
+          [
+            "cpp",
+            "quill",
+            "go",
+            "rust",
+            "c"
+          ]
+        ]
+      },
+      "cool_before_c": 75.0
+    },
+    "str_ops": {
+      "quill": {
+        "compile_cold_ms": 762.89,
+        "compile_warm_ms": 791.34,
+        "binary_bytes": 35064,
+        "binary_sha256": "f384626194088ad10c12cf4707bd7c68c95e5e95713da2770e7ca03c71c569ee",
+        "samples_ms": [
+          1.08,
+          1.122,
+          1.062,
+          0.996,
+          1.003,
+          1.011,
+          0.997,
+          1.099,
+          1.01
+        ],
+        "rss_kib": [
+          4120,
+          4120,
+          4116,
+          4120,
+          4120,
+          4120,
+          4120,
+          4120,
+          4120
+        ],
+        "stdout": "20001 340000 340000",
+        "median_ms": 1.011,
+        "mean_ms": 1.042,
+        "min_ms": 0.996,
+        "max_ms": 1.122,
+        "iqr_ms": 0.09,
+        "stdev_ms": 0.049,
+        "ci95_ms": [
+          1.005,
+          1.08
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 4120
+      },
+      "c": {
+        "compile_cold_ms": 77.49,
+        "compile_warm_ms": 76.98,
+        "binary_bytes": 16312,
+        "binary_sha256": "2a2648c1b69862bb64256140a58c6be75902207831ccd7ff91af7035eb266cfd",
+        "samples_ms": [
+          1.806,
+          1.744,
+          1.577,
+          1.566,
+          1.599,
+          1.694,
+          1.63,
+          1.719,
+          1.653
+        ],
+        "rss_kib": [
+          4064,
+          4008,
+          4008,
+          4060,
+          4028,
+          4032,
+          4060,
+          4104,
+          4008
+        ],
+        "stdout": "20001 340000 340000",
+        "median_ms": 1.653,
+        "mean_ms": 1.665,
+        "min_ms": 1.566,
+        "max_ms": 1.806,
+        "iqr_ms": 0.143,
+        "stdev_ms": 0.082,
+        "ci95_ms": [
+          1.603,
+          1.728
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 4104
+      },
+      "cpp": {
+        "compile_cold_ms": 447.72,
+        "compile_warm_ms": 443.71,
+        "binary_bytes": 21400,
+        "binary_sha256": "72d352a3ee1a78d74eaf2af441d98780fe93892ec1386f33785ea91320df3ce5",
+        "samples_ms": [
+          3.117,
+          3.085,
+          2.669,
+          2.605,
+          2.68,
+          2.623,
+          2.596,
+          2.839,
+          2.713
+        ],
+        "rss_kib": [
+          6556,
+          6560,
+          6552,
+          6556,
+          6556,
+          6548,
+          6556,
+          6556,
+          6556
+        ],
+        "stdout": "20001 340000 340000",
+        "median_ms": 2.68,
+        "mean_ms": 2.77,
+        "min_ms": 2.596,
+        "max_ms": 3.117,
+        "iqr_ms": 0.348,
+        "stdev_ms": 0.202,
+        "ci95_ms": [
+          2.615,
+          2.925
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 6560
+      },
+      "rust": {
+        "compile_cold_ms": 171.5,
+        "compile_warm_ms": 181.19,
+        "binary_bytes": 4542768,
+        "binary_sha256": "a802a24855703b152a3f957c67c6330baf0c3cdaf68525f21d8f93b51abcde3d",
+        "samples_ms": [
+          1.356,
+          1.304,
+          1.252,
+          1.317,
+          1.254,
+          1.271,
+          1.281,
+          1.364,
+          1.28
+        ],
+        "rss_kib": [
+          3816,
+          3784,
+          3784,
+          3824,
+          3820,
+          3792,
+          3820,
+          3800,
+          3788
+        ],
+        "stdout": "20001 340000 340000",
+        "median_ms": 1.281,
+        "mean_ms": 1.298,
+        "min_ms": 1.252,
+        "max_ms": 1.364,
+        "iqr_ms": 0.074,
+        "stdev_ms": 0.041,
+        "ci95_ms": [
+          1.266,
+          1.329
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 3824
+      },
+      "go": {
+        "compile_cold_ms": 121.32,
+        "compile_warm_ms": 30.91,
+        "binary_bytes": 2447735,
+        "binary_sha256": "b3687347ec740c8ba03b5ae3951b06796cf1eecafc6894a64dea066fb760ae4e",
+        "samples_ms": [
+          2.491,
+          2.761,
+          2.341,
+          2.348,
+          2.293,
+          2.323,
+          2.357,
+          2.581,
+          2.338
+        ],
+        "rss_kib": [
+          4432,
+          4432,
+          4432,
+          4432,
+          4432,
+          4432,
+          4432,
+          4432,
+          4432
+        ],
+        "stdout": "20001 340000 340000",
+        "median_ms": 2.348,
+        "mean_ms": 2.426,
+        "min_ms": 2.293,
+        "max_ms": 2.761,
+        "iqr_ms": 0.206,
+        "stdev_ms": 0.156,
+        "ci95_ms": [
+          2.306,
+          2.546
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 4432
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 3829436,
+          "median": 4100000.0,
+          "max": 4138808
+        },
+        "package_temp_c": {
+          "min": 96.0,
+          "median": 96.0,
+          "max": 96.0
+        }
+      },
+      "execution_order": {
+        "scheme": "balanced Latin-block rotations randomized",
+        "seed": 17714701774112760432,
+        "warmup": [
+          [
+            "quill",
+            "go",
+            "c",
+            "rust",
+            "cpp"
+          ],
+          [
+            "go",
+            "c",
+            "rust",
+            "cpp",
+            "quill"
+          ],
+          [
+            "c",
+            "rust",
+            "cpp",
+            "quill",
+            "go"
+          ]
+        ],
+        "rounds": [
+          [
+            "rust",
+            "quill",
+            "go",
+            "cpp",
+            "c"
+          ],
+          [
+            "quill",
+            "go",
+            "cpp",
+            "c",
+            "rust"
+          ],
+          [
+            "go",
+            "cpp",
+            "c",
+            "rust",
+            "quill"
+          ],
+          [
+            "cpp",
+            "c",
+            "rust",
+            "quill",
+            "go"
+          ],
+          [
+            "c",
+            "rust",
+            "quill",
+            "go",
+            "cpp"
+          ],
+          [
+            "quill",
+            "go",
+            "cpp",
+            "rust",
+            "c"
+          ],
+          [
+            "c",
+            "quill",
+            "go",
+            "cpp",
+            "rust"
+          ],
+          [
+            "rust",
+            "c",
+            "quill",
+            "go",
+            "cpp"
+          ],
+          [
+            "cpp",
+            "rust",
+            "c",
+            "quill",
+            "go"
+          ]
+        ]
+      },
+      "cool_before_c": 73.0
+    },
+    "json_rt": {
+      "quill": {
+        "compile_cold_ms": 1090.18,
+        "compile_warm_ms": 1105.01,
+        "binary_bytes": 60520,
+        "binary_sha256": "69d378a02e7ed67219ea125b98e22bc8a14cf352e4c67d773631d277392ba2bc",
+        "samples_ms": [
+          5.214,
+          5.258,
+          5.381,
+          5.263,
+          5.23,
+          5.489,
+          5.357,
+          5.354,
+          5.365
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944
+        ],
+        "stdout": "60000 87",
+        "median_ms": 5.354,
+        "mean_ms": 5.323,
+        "min_ms": 5.214,
+        "max_ms": 5.489,
+        "iqr_ms": 0.129,
+        "stdev_ms": 0.089,
+        "ci95_ms": [
+          5.255,
+          5.392
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944
+      },
+      "c": {
+        "compile_cold_ms": 152.84,
+        "compile_warm_ms": 155.09,
+        "binary_bytes": 20944,
+        "binary_sha256": "f707ffccbbe284702f7a937fc1ba1060c2ef6b3836aec718d1fa05ad4bda95eb",
+        "samples_ms": [
+          8.971,
+          9.01,
+          10.171,
+          8.99,
+          9.013,
+          9.423,
+          10.025,
+          9.253,
+          9.179
+        ],
+        "rss_kib": [
+          2164,
+          2260,
+          2204,
+          2152,
+          2260,
+          2296,
+          2160,
+          2156,
+          2204
+        ],
+        "stdout": "60000 87",
+        "median_ms": 9.179,
+        "mean_ms": 9.337,
+        "min_ms": 8.971,
+        "max_ms": 10.171,
+        "iqr_ms": 0.724,
+        "stdev_ms": 0.458,
+        "ci95_ms": [
+          8.986,
+          9.689
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2296
+      },
+      "cpp": {
+        "compile_cold_ms": 998.97,
+        "compile_warm_ms": 1020.54,
+        "binary_bytes": 44504,
+        "binary_sha256": "f86f1f05e62e949a7c25fa75150740f8e755de16f9c2b284b6166ba596e60fcf",
+        "samples_ms": [
+          8.115,
+          8.202,
+          8.283,
+          8.203,
+          8.179,
+          8.082,
+          8.251,
+          8.059,
+          8.328
+        ],
+        "rss_kib": [
+          4228,
+          4052,
+          4100,
+          4100,
+          4060,
+          4096,
+          4100,
+          4080,
+          4100
+        ],
+        "stdout": "60000 87",
+        "median_ms": 8.202,
+        "mean_ms": 8.189,
+        "min_ms": 8.059,
+        "max_ms": 8.328,
+        "iqr_ms": 0.168,
+        "stdev_ms": 0.091,
+        "ci95_ms": [
+          8.119,
+          8.259
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 4228
+      },
+      "rust": {
+        "compile_cold_ms": 316.79,
+        "compile_warm_ms": 320.19,
+        "binary_bytes": 4582928,
+        "binary_sha256": "20e68165371a04369dbeedd6c329ac368321790eee851812f33b34cd021f6c54",
+        "samples_ms": [
+          10.229,
+          10.101,
+          10.167,
+          10.192,
+          9.946,
+          10.226,
+          10.262,
+          10.099,
+          10.153
+        ],
+        "rss_kib": [
+          2556,
+          2512,
+          2536,
+          2596,
+          2548,
+          2504,
+          2576,
+          2488,
+          2548
+        ],
+        "stdout": "60000 87",
+        "median_ms": 10.167,
+        "mean_ms": 10.153,
+        "min_ms": 9.946,
+        "max_ms": 10.262,
+        "iqr_ms": 0.127,
+        "stdev_ms": 0.096,
+        "ci95_ms": [
+          10.079,
+          10.226
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2596
+      },
+      "go": {
+        "compile_cold_ms": 193.94,
+        "compile_warm_ms": 38.1,
+        "binary_bytes": 4018600,
+        "binary_sha256": "849602d6aa1d4b13ffeec961442d7a5fa71dafe931ea339f9c6254564037ca72",
+        "samples_ms": [
+          69.931,
+          69.323,
+          71.876,
+          70.207,
+          70.022,
+          70.691,
+          70.482,
+          70.297,
+          70.835
+        ],
+        "rss_kib": [
+          7796,
+          7924,
+          8052,
+          8180,
+          7796,
+          7924,
+          8180,
+          8180,
+          7924
+        ],
+        "stdout": "60000 87",
+        "median_ms": 70.297,
+        "mean_ms": 70.407,
+        "min_ms": 69.323,
+        "max_ms": 71.876,
+        "iqr_ms": 0.787,
+        "stdev_ms": 0.71,
+        "ci95_ms": [
+          69.862,
+          70.953
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 8180
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 3400000,
+          "median": 3500000.0,
+          "max": 3600036
+        },
+        "package_temp_c": {
+          "min": 94.0,
+          "median": 94.0,
+          "max": 94.0
+        }
+      },
+      "execution_order": {
+        "scheme": "balanced Latin-block rotations randomized",
+        "seed": 14873148194344860087,
+        "warmup": [
+          [
+            "rust",
+            "quill",
+            "go",
+            "cpp",
+            "c"
+          ],
+          [
+            "quill",
+            "go",
+            "cpp",
+            "c",
+            "rust"
+          ],
+          [
+            "go",
+            "cpp",
+            "c",
+            "rust",
+            "quill"
+          ]
+        ],
+        "rounds": [
+          [
+            "cpp",
+            "go",
+            "quill",
+            "c",
+            "rust"
+          ],
+          [
+            "go",
+            "quill",
+            "c",
+            "rust",
+            "cpp"
+          ],
+          [
+            "quill",
+            "c",
+            "rust",
+            "cpp",
+            "go"
+          ],
+          [
+            "c",
+            "rust",
+            "cpp",
+            "go",
+            "quill"
+          ],
+          [
+            "rust",
+            "cpp",
+            "go",
+            "quill",
+            "c"
+          ],
+          [
+            "cpp",
+            "rust",
+            "quill",
+            "c",
+            "go"
+          ],
+          [
+            "rust",
+            "quill",
+            "c",
+            "go",
+            "cpp"
+          ],
+          [
+            "quill",
+            "c",
+            "go",
+            "cpp",
+            "rust"
+          ],
+          [
+            "c",
+            "go",
+            "cpp",
+            "rust",
+            "quill"
+          ]
+        ]
+      },
+      "cool_before_c": 88.0
+    },
+    "scalar_mod_var": {
+      "quill": {
+        "compile_cold_ms": 442.81,
+        "compile_warm_ms": 427.78,
+        "binary_bytes": 16256,
+        "binary_sha256": "c3381dc8a2e72062e137cbe4bb09e58df12f67bf41e978b06c51911309ca7ccf",
+        "samples_ms": [
+          75.802,
+          74.338,
+          74.321,
+          74.485,
+          74.742,
+          74.386,
+          74.553,
+          74.453,
+          74.294
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944
+        ],
+        "stdout": "479791219",
+        "median_ms": 74.453,
+        "mean_ms": 74.597,
+        "min_ms": 74.294,
+        "max_ms": 75.802,
+        "iqr_ms": 0.318,
+        "stdev_ms": 0.473,
+        "ci95_ms": [
+          74.234,
+          74.96
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944
+      },
+      "c": {
+        "compile_cold_ms": 38.71,
+        "compile_warm_ms": 39.74,
+        "binary_bytes": 15976,
+        "binary_sha256": "81a613b9c24bda70262cb995331afe0c1cbd5f685cc3e9137080c8d0bd5fbe2e",
+        "samples_ms": [
+          74.488,
+          72.516,
+          73.393,
+          73.526,
+          72.883,
+          72.775,
+          73.316,
+          72.949,
+          73.129
+        ],
+        "rss_kib": [
+          2056,
+          2016,
+          2156,
+          2108,
+          2028,
+          2132,
+          2116,
+          2072,
+          2132
+        ],
+        "stdout": "479791219",
+        "median_ms": 73.129,
+        "mean_ms": 73.219,
+        "min_ms": 72.516,
+        "max_ms": 74.488,
+        "iqr_ms": 0.63,
+        "stdev_ms": 0.573,
+        "ci95_ms": [
+          72.779,
+          73.66
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2156
+      },
+      "cpp": {
+        "compile_cold_ms": 319.49,
+        "compile_warm_ms": 312.94,
+        "binary_bytes": 16240,
+        "binary_sha256": "bec5676953efc41dad7fc50e7bc1b8bdf027092e34edf58ccb08a750ca3113b1",
+        "samples_ms": [
+          75.179,
+          73.408,
+          74.263,
+          74.104,
+          74.107,
+          73.302,
+          74.502,
+          72.941,
+          74.071
+        ],
+        "rss_kib": [
+          4088,
+          4052,
+          4064,
+          4116,
+          4076,
+          4092,
+          4108,
+          4108,
+          4044
+        ],
+        "stdout": "479791219",
+        "median_ms": 74.104,
+        "mean_ms": 73.986,
+        "min_ms": 72.941,
+        "max_ms": 75.179,
+        "iqr_ms": 1.027,
+        "stdev_ms": 0.68,
+        "ci95_ms": [
+          73.464,
+          74.509
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 4116
+      },
+      "rust": {
+        "compile_cold_ms": 69.9,
+        "compile_warm_ms": 62.9,
+        "binary_bytes": 4537744,
+        "binary_sha256": "070822a0f0f7c8ace0d04cbd1498cbd8ff0daf788d7f4c22646f3fdeec967fa6",
+        "samples_ms": [
+          75.955,
+          77.457,
+          75.305,
+          75.548,
+          75.961,
+          75.324,
+          74.415,
+          75.132,
+          74.875
+        ],
+        "rss_kib": [
+          2420,
+          2432,
+          2452,
+          2456,
+          2468,
+          2432,
+          2536,
+          2420,
+          2520
+        ],
+        "stdout": "479791219",
+        "median_ms": 75.324,
+        "mean_ms": 75.552,
+        "min_ms": 74.415,
+        "max_ms": 77.457,
+        "iqr_ms": 0.954,
+        "stdev_ms": 0.866,
+        "ci95_ms": [
+          74.887,
+          76.218
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2536
+      },
+      "go": {
+        "compile_cold_ms": 144.73,
+        "compile_warm_ms": 42.36,
+        "binary_bytes": 2427963,
+        "binary_sha256": "f7e9ff2df6e2f8f2d5d1ca2b7519a39625d49f12621df6b87c2d0110dc832340",
+        "samples_ms": [
+          92.772,
+          90.081,
+          90.992,
+          91.048,
+          90.743,
+          91.447,
+          90.092,
+          90.738,
+          91.001
+        ],
+        "rss_kib": [
+          1860,
+          1860,
+          1860,
+          1860,
+          1860,
+          1860,
+          1860,
+          1860,
+          1860
+        ],
+        "stdout": "479791219",
+        "median_ms": 90.992,
+        "mean_ms": 90.99,
+        "min_ms": 90.081,
+        "max_ms": 92.772,
+        "iqr_ms": 0.833,
+        "stdev_ms": 0.802,
+        "ci95_ms": [
+          90.374,
+          91.607
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1860
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 3699962,
+          "median": 3900000.0,
+          "max": 4058294
+        },
+        "package_temp_c": {
+          "min": 93.0,
+          "median": 95.0,
+          "max": 96.0
+        }
+      },
+      "execution_order": {
+        "scheme": "balanced Latin-block rotations randomized",
+        "seed": 4447109480895069478,
+        "warmup": [
+          [
+            "quill",
+            "go",
+            "c",
+            "rust",
+            "cpp"
+          ],
+          [
+            "cpp",
+            "quill",
+            "go",
+            "c",
+            "rust"
+          ],
+          [
+            "rust",
+            "cpp",
+            "quill",
+            "go",
+            "c"
+          ]
+        ],
+        "rounds": [
+          [
+            "c",
+            "cpp",
+            "quill",
+            "go",
+            "rust"
+          ],
+          [
+            "cpp",
+            "quill",
+            "go",
+            "rust",
+            "c"
+          ],
+          [
+            "quill",
+            "go",
+            "rust",
+            "c",
+            "cpp"
+          ],
+          [
+            "go",
+            "rust",
+            "c",
+            "cpp",
+            "quill"
+          ],
+          [
+            "rust",
+            "c",
+            "cpp",
+            "quill",
+            "go"
+          ],
+          [
+            "rust",
+            "quill",
+            "cpp",
+            "c",
+            "go"
+          ],
+          [
+            "quill",
+            "cpp",
+            "c",
+            "go",
+            "rust"
+          ],
+          [
+            "cpp",
+            "c",
+            "go",
+            "rust",
+            "quill"
+          ],
+          [
+            "c",
+            "go",
+            "rust",
+            "quill",
+            "cpp"
+          ]
+        ]
+      },
+      "cool_before_c": 87.0
+    },
+    "scalar_mul_mod": {
+      "quill": {
+        "compile_cold_ms": 348.1,
+        "compile_warm_ms": 358.36,
+        "binary_bytes": 16256,
+        "binary_sha256": "7d7646b7a4c66564f893cd4aca6906e40746da642843a87fb50517d97ff772cb",
+        "samples_ms": [
+          53.974,
+          53.985,
+          53.954,
+          53.987,
+          54.14,
+          54.013,
+          54.106,
+          54.0,
+          54.05
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1940,
+          1944,
+          1944,
+          1944
+        ],
+        "stdout": "803493042",
+        "median_ms": 54.0,
+        "mean_ms": 54.023,
+        "min_ms": 53.954,
+        "max_ms": 54.14,
+        "iqr_ms": 0.099,
+        "stdev_ms": 0.063,
+        "ci95_ms": [
+          53.975,
+          54.072
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944
+      },
+      "c": {
+        "compile_cold_ms": 32.75,
+        "compile_warm_ms": 32.31,
+        "binary_bytes": 15976,
+        "binary_sha256": "0a5fbd068a1ce4fcc5c0b6ecf1ccb81c18fa2da573ea9bf2e74c4899d7b974d9",
+        "samples_ms": [
+          54.138,
+          53.983,
+          54.048,
+          54.178,
+          54.11,
+          54.028,
+          54.042,
+          54.068,
+          54.222
+        ],
+        "rss_kib": [
+          2016,
+          2108,
+          2048,
+          2072,
+          2056,
+          2132,
+          2100,
+          2100,
+          2056
+        ],
+        "stdout": "803493042",
+        "median_ms": 54.068,
+        "mean_ms": 54.091,
+        "min_ms": 53.983,
+        "max_ms": 54.222,
+        "iqr_ms": 0.123,
+        "stdev_ms": 0.077,
+        "ci95_ms": [
+          54.031,
+          54.15
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2132
+      },
+      "cpp": {
+        "compile_cold_ms": 263.29,
+        "compile_warm_ms": 262.1,
+        "binary_bytes": 16240,
+        "binary_sha256": "5b3d70ade5a1655ac6fc4ba85ea55c66dd494fd7867d758f53f7174fdb2fa2d3",
+        "samples_ms": [
+          54.652,
+          54.571,
+          54.499,
+          55.589,
+          54.684,
+          54.504,
+          54.624,
+          54.581,
+          54.687
+        ],
+        "rss_kib": [
+          4020,
+          4112,
+          4112,
+          4060,
+          4052,
+          4088,
+          4056,
+          4052,
+          4108
+        ],
+        "stdout": "803493042",
+        "median_ms": 54.624,
+        "mean_ms": 54.71,
+        "min_ms": 54.499,
+        "max_ms": 55.589,
+        "iqr_ms": 0.148,
+        "stdev_ms": 0.337,
+        "ci95_ms": [
+          54.451,
+          54.969
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 4112
+      },
+      "rust": {
+        "compile_cold_ms": 53.21,
+        "compile_warm_ms": 52.49,
+        "binary_bytes": 4537688,
+        "binary_sha256": "a62326a96b1a69a48722c23b44a6a433cdf105ae4b02743a6a913340ca98cb9b",
+        "samples_ms": [
+          68.029,
+          67.954,
+          67.986,
+          68.069,
+          68.003,
+          67.975,
+          68.039,
+          68.143,
+          68.006
+        ],
+        "rss_kib": [
+          2444,
+          2488,
+          2524,
+          2536,
+          2540,
+          2404,
+          2424,
+          2548,
+          2592
+        ],
+        "stdout": "803493042",
+        "median_ms": 68.006,
+        "mean_ms": 68.023,
+        "min_ms": 67.954,
+        "max_ms": 68.143,
+        "iqr_ms": 0.073,
+        "stdev_ms": 0.057,
+        "ci95_ms": [
+          67.979,
+          68.066
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2592
+      },
+      "go": {
+        "compile_cold_ms": 123.81,
+        "compile_warm_ms": 35.78,
+        "binary_bytes": 2424963,
+        "binary_sha256": "751a257933f3a085f3f47e9bbd49b8a100baa32792ce78ccde4dfee4b96a110e",
+        "samples_ms": [
+          63.652,
+          63.581,
+          63.673,
+          63.626,
+          63.636,
+          63.572,
+          63.587,
+          63.64,
+          63.599
+        ],
+        "rss_kib": [
+          1860,
+          1860,
+          1860,
+          1860,
+          1860,
+          1860,
+          1860,
+          1860,
+          1860
+        ],
+        "stdout": "803493042",
+        "median_ms": 63.626,
+        "mean_ms": 63.618,
+        "min_ms": 63.572,
+        "max_ms": 63.673,
+        "iqr_ms": 0.062,
+        "stdev_ms": 0.035,
+        "ci95_ms": [
+          63.591,
+          63.645
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1860
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 4453575,
+          "median": 4500000.0,
+          "max": 4500045
+        },
+        "package_temp_c": {
+          "min": 87.0,
+          "median": 88.0,
+          "max": 88.0
+        }
+      },
+      "execution_order": {
+        "scheme": "balanced Latin-block rotations randomized",
+        "seed": 2335022989076115582,
+        "warmup": [
+          [
+            "go",
+            "c",
+            "rust",
+            "quill",
+            "cpp"
+          ],
+          [
+            "cpp",
+            "go",
+            "c",
+            "rust",
+            "quill"
+          ],
+          [
+            "quill",
+            "cpp",
+            "go",
+            "c",
+            "rust"
+          ]
+        ],
+        "rounds": [
+          [
+            "quill",
+            "go",
+            "cpp",
+            "rust",
+            "c"
+          ],
+          [
+            "go",
+            "cpp",
+            "rust",
+            "c",
+            "quill"
+          ],
+          [
+            "cpp",
+            "rust",
+            "c",
+            "quill",
+            "go"
+          ],
+          [
+            "rust",
+            "c",
+            "quill",
+            "go",
+            "cpp"
+          ],
+          [
+            "c",
+            "quill",
+            "go",
+            "cpp",
+            "rust"
+          ],
+          [
+            "c",
+            "go",
+            "quill",
+            "cpp",
+            "rust"
+          ],
+          [
+            "go",
+            "quill",
+            "cpp",
+            "rust",
+            "c"
+          ],
+          [
+            "quill",
+            "cpp",
+            "rust",
+            "c",
+            "go"
+          ],
+          [
+            "cpp",
+            "rust",
+            "c",
+            "go",
+            "quill"
+          ]
+        ]
+      },
+      "cool_before_c": 75.0
+    },
+    "scalar_neg_div": {
+      "quill": {
+        "compile_cold_ms": 345.32,
+        "compile_warm_ms": 351.44,
+        "binary_bytes": 16256,
+        "binary_sha256": "08309d2bfd1c242698e666fce8a20f845b7779de86b25040b9f2d8fadfa61738",
+        "samples_ms": [
+          29.552,
+          29.521,
+          29.35,
+          29.431,
+          29.396,
+          29.444,
+          29.425,
+          29.261,
+          29.14
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1924,
+          1944
+        ],
+        "stdout": "-64285789285710",
+        "median_ms": 29.425,
+        "mean_ms": 29.391,
+        "min_ms": 29.14,
+        "max_ms": 29.552,
+        "iqr_ms": 0.177,
+        "stdev_ms": 0.127,
+        "ci95_ms": [
+          29.293,
+          29.489
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944
+      },
+      "c": {
+        "compile_cold_ms": 32.38,
+        "compile_warm_ms": 32.41,
+        "binary_bytes": 15976,
+        "binary_sha256": "17946eec9ca166fb04db0ac4877cc3133c754c86c9512b997db0975cb7a2b533",
+        "samples_ms": [
+          28.084,
+          27.856,
+          28.085,
+          28.062,
+          27.863,
+          27.959,
+          28.089,
+          27.959,
+          27.8
+        ],
+        "rss_kib": [
+          1992,
+          2124,
+          2132,
+          2124,
+          2156,
+          2016,
+          2044,
+          2164,
+          2140
+        ],
+        "stdout": "-64285789285710",
+        "median_ms": 27.959,
+        "mean_ms": 27.973,
+        "min_ms": 27.8,
+        "max_ms": 28.089,
+        "iqr_ms": 0.225,
+        "stdev_ms": 0.113,
+        "ci95_ms": [
+          27.886,
+          28.06
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2164
+      },
+      "cpp": {
+        "compile_cold_ms": 264.48,
+        "compile_warm_ms": 256.7,
+        "binary_bytes": 16240,
+        "binary_sha256": "4e1a249085d7e1ffe10d15eb8dd9fc34f0d598648a5bb929848ce848a61e2ce9",
+        "samples_ms": [
+          28.607,
+          28.507,
+          28.915,
+          28.406,
+          28.504,
+          28.541,
+          28.476,
+          28.395,
+          28.355
+        ],
+        "rss_kib": [
+          4068,
+          4112,
+          4124,
+          4032,
+          4068,
+          4052,
+          4104,
+          4112,
+          4096
+        ],
+        "stdout": "-64285789285710",
+        "median_ms": 28.504,
+        "mean_ms": 28.523,
+        "min_ms": 28.355,
+        "max_ms": 28.915,
+        "iqr_ms": 0.173,
+        "stdev_ms": 0.167,
+        "ci95_ms": [
+          28.395,
+          28.651
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 4124
+      },
+      "rust": {
+        "compile_cold_ms": 54.25,
+        "compile_warm_ms": 54.09,
+        "binary_bytes": 4537880,
+        "binary_sha256": "bbf3c2e7d892ff4f072208e018dcad5be57efe8f364cf26a312069968b0c72e6",
+        "samples_ms": [
+          38.589,
+          38.566,
+          38.451,
+          38.334,
+          38.769,
+          38.472,
+          38.215,
+          38.534,
+          38.436
+        ],
+        "rss_kib": [
+          2392,
+          2428,
+          2404,
+          2440,
+          2588,
+          2396,
+          2460,
+          2508,
+          2548
+        ],
+        "stdout": "-64285789285710",
+        "median_ms": 38.472,
+        "mean_ms": 38.485,
+        "min_ms": 38.215,
+        "max_ms": 38.769,
+        "iqr_ms": 0.192,
+        "stdev_ms": 0.158,
+        "ci95_ms": [
+          38.364,
+          38.607
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2588
+      },
+      "go": {
+        "compile_cold_ms": 121.7,
+        "compile_warm_ms": 35.97,
+        "binary_bytes": 2425195,
+        "binary_sha256": "94096849b30351703b6eda93d8c96087481b2d58a846c0361afd0d735c031cbb",
+        "samples_ms": [
+          31.944,
+          31.802,
+          31.854,
+          32.285,
+          32.133,
+          32.066,
+          31.932,
+          31.646,
+          31.606
+        ],
+        "rss_kib": [
+          1860,
+          1860,
+          1860,
+          1860,
+          1860,
+          1860,
+          1860,
+          1860,
+          1860
+        ],
+        "stdout": "-64285789285710",
+        "median_ms": 31.932,
+        "mean_ms": 31.919,
+        "min_ms": 31.606,
+        "max_ms": 32.285,
+        "iqr_ms": 0.376,
+        "stdev_ms": 0.222,
+        "ci95_ms": [
+          31.748,
+          32.089
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1860
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 4190029,
+          "median": 4314705.0,
+          "max": 4400044
+        },
+        "package_temp_c": {
+          "min": 94.0,
+          "median": 94.0,
+          "max": 94.0
+        }
+      },
+      "execution_order": {
+        "scheme": "balanced Latin-block rotations randomized",
+        "seed": 6270991668918487800,
+        "warmup": [
+          [
+            "rust",
+            "go",
+            "quill",
+            "cpp",
+            "c"
+          ],
+          [
+            "go",
+            "quill",
+            "cpp",
+            "c",
+            "rust"
+          ],
+          [
+            "quill",
+            "cpp",
+            "c",
+            "rust",
+            "go"
+          ]
+        ],
+        "rounds": [
+          [
+            "go",
+            "rust",
+            "cpp",
+            "c",
+            "quill"
+          ],
+          [
+            "quill",
+            "go",
+            "rust",
+            "cpp",
+            "c"
+          ],
+          [
+            "c",
+            "quill",
+            "go",
+            "rust",
+            "cpp"
+          ],
+          [
+            "cpp",
+            "c",
+            "quill",
+            "go",
+            "rust"
+          ],
+          [
+            "rust",
+            "cpp",
+            "c",
+            "quill",
+            "go"
+          ],
+          [
+            "go",
+            "rust",
+            "quill",
+            "c",
+            "cpp"
+          ],
+          [
+            "cpp",
+            "go",
+            "rust",
+            "quill",
+            "c"
+          ],
+          [
+            "c",
+            "cpp",
+            "go",
+            "rust",
+            "quill"
+          ],
+          [
+            "quill",
+            "c",
+            "cpp",
+            "go",
+            "rust"
+          ]
+        ]
+      },
+      "cool_before_c": 73.0
+    },
+    "scalar_branch": {
+      "quill": {
+        "compile_cold_ms": 344.65,
+        "compile_warm_ms": 350.86,
+        "binary_bytes": 16256,
+        "binary_sha256": "4ebdf4af3b387abb9d99c0aefab3287aab35621c7f4a0b0ef63bc2e31ff84ae2",
+        "samples_ms": [
+          433.191,
+          431.712,
+          432.322,
+          430.403,
+          441.298,
+          436.761,
+          441.623,
+          443.43,
+          445.513
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1940,
+          1940,
+          1944,
+          1944,
+          1944,
+          1944
+        ],
+        "stdout": "277182223",
+        "median_ms": 436.761,
+        "mean_ms": 437.361,
+        "min_ms": 430.403,
+        "max_ms": 445.513,
+        "iqr_ms": 10.51,
+        "stdev_ms": 5.705,
+        "ci95_ms": [
+          432.976,
+          441.747
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944
+      },
+      "c": {
+        "compile_cold_ms": 35.97,
+        "compile_warm_ms": 35.86,
+        "binary_bytes": 15976,
+        "binary_sha256": "b2835fa12f27aed6bb61e15ac3cabdbad29810ea001035d74eaa075f92c08d89",
+        "samples_ms": [
+          267.715,
+          267.985,
+          267.556,
+          269.473,
+          267.829,
+          276.829,
+          274.027,
+          268.953,
+          275.334
+        ],
+        "rss_kib": [
+          2148,
+          2140,
+          2064,
+          2124,
+          2100,
+          2012,
+          2064,
+          2056,
+          2148
+        ],
+        "stdout": "277182223",
+        "median_ms": 268.953,
+        "mean_ms": 270.633,
+        "min_ms": 267.556,
+        "max_ms": 276.829,
+        "iqr_ms": 6.909,
+        "stdev_ms": 3.692,
+        "ci95_ms": [
+          267.796,
+          273.471
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2148
+      },
+      "cpp": {
+        "compile_cold_ms": 266.31,
+        "compile_warm_ms": 258.7,
+        "binary_bytes": 16240,
+        "binary_sha256": "5f780d5617ce9c4c42c6b2f30463f0388d2cf107ed9992782cd4b5a8923dab93",
+        "samples_ms": [
+          271.619,
+          271.158,
+          271.371,
+          270.887,
+          278.816,
+          273.775,
+          279.515,
+          277.721,
+          275.072
+        ],
+        "rss_kib": [
+          4064,
+          4112,
+          4104,
+          4132,
+          4092,
+          4096,
+          4116,
+          4120,
+          4032
+        ],
+        "stdout": "277182223",
+        "median_ms": 273.775,
+        "mean_ms": 274.437,
+        "min_ms": 270.887,
+        "max_ms": 279.515,
+        "iqr_ms": 7.004,
+        "stdev_ms": 3.487,
+        "ci95_ms": [
+          271.757,
+          277.118
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 4132
+      },
+      "rust": {
+        "compile_cold_ms": 54.06,
+        "compile_warm_ms": 53.65,
+        "binary_bytes": 4537640,
+        "binary_sha256": "e51ec55083380710f82adc5c373d78110a32e5887ab4e99285aaa0e51b5ff434",
+        "samples_ms": [
+          212.607,
+          211.929,
+          211.636,
+          211.918,
+          236.558,
+          214.356,
+          217.694,
+          216.216,
+          216.95
+        ],
+        "rss_kib": [
+          2464,
+          2460,
+          2452,
+          2372,
+          2384,
+          2452,
+          2436,
+          2468,
+          2388
+        ],
+        "stdout": "277182223",
+        "median_ms": 214.356,
+        "mean_ms": 216.652,
+        "min_ms": 211.636,
+        "max_ms": 236.558,
+        "iqr_ms": 5.399,
+        "stdev_ms": 7.819,
+        "ci95_ms": [
+          210.641,
+          222.662
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2468
+      },
+      "go": {
+        "compile_cold_ms": 121.57,
+        "compile_warm_ms": 35.23,
+        "binary_bytes": 2422547,
+        "binary_sha256": "e0e9bed76622a8175814216902752cd6beb9a4122cb5c3e45a32a7683ff4eb31",
+        "samples_ms": [
+          399.863,
+          400.012,
+          399.942,
+          404.247,
+          416.709,
+          405.177,
+          407.029,
+          407.954,
+          408.489
+        ],
+        "rss_kib": [
+          1860,
+          1860,
+          1860,
+          1860,
+          1860,
+          1860,
+          1860,
+          1860,
+          1860
+        ],
+        "stdout": "277182223",
+        "median_ms": 405.177,
+        "mean_ms": 405.491,
+        "min_ms": 399.863,
+        "max_ms": 416.709,
+        "iqr_ms": 8.245,
+        "stdev_ms": 5.447,
+        "ci95_ms": [
+          401.304,
+          409.679
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1860
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 4100000,
+          "median": 4462626.0,
+          "max": 4500045
+        },
+        "package_temp_c": {
+          "min": 89.0,
+          "median": 93.0,
+          "max": 94.0
+        }
+      },
+      "execution_order": {
+        "scheme": "balanced Latin-block rotations randomized",
+        "seed": 15699205612094996233,
+        "warmup": [
+          [
+            "quill",
+            "go",
+            "c",
+            "cpp",
+            "rust"
+          ],
+          [
+            "rust",
+            "quill",
+            "go",
+            "c",
+            "cpp"
+          ],
+          [
+            "cpp",
+            "rust",
+            "quill",
+            "go",
+            "c"
+          ]
+        ],
+        "rounds": [
+          [
+            "quill",
+            "c",
+            "rust",
+            "go",
+            "cpp"
+          ],
+          [
+            "cpp",
+            "quill",
+            "c",
+            "rust",
+            "go"
+          ],
+          [
+            "go",
+            "cpp",
+            "quill",
+            "c",
+            "rust"
+          ],
+          [
+            "rust",
+            "go",
+            "cpp",
+            "quill",
+            "c"
+          ],
+          [
+            "c",
+            "rust",
+            "go",
+            "cpp",
+            "quill"
+          ],
+          [
+            "go",
+            "quill",
+            "c",
+            "rust",
+            "cpp"
+          ],
+          [
+            "quill",
+            "c",
+            "rust",
+            "cpp",
+            "go"
+          ],
+          [
+            "c",
+            "rust",
+            "cpp",
+            "go",
+            "quill"
+          ],
+          [
+            "rust",
+            "cpp",
+            "go",
+            "quill",
+            "c"
+          ]
+        ]
+      },
+      "cool_before_c": 72.0
+    }
+  },
+  "baseline_comparison": {
+    "startup": {
+      "quill": {
+        "baseline_median_ms": 0.294,
+        "new_median_ms": 0.356,
+        "delta_pct": 21.09,
+        "speedup_x": 0.826
+      },
+      "c": {
+        "baseline_median_ms": 0.278,
+        "new_median_ms": 0.434,
+        "delta_pct": 56.12,
+        "speedup_x": 0.641
+      },
+      "cpp": {
+        "baseline_median_ms": 0.742,
+        "new_median_ms": 0.98,
+        "delta_pct": 32.08,
+        "speedup_x": 0.757
+      },
+      "rust": {
+        "baseline_median_ms": 0.366,
+        "new_median_ms": 0.517,
+        "delta_pct": 41.26,
+        "speedup_x": 0.708
+      },
+      "go": {
+        "baseline_median_ms": 0.675,
+        "new_median_ms": 0.763,
+        "delta_pct": 13.04,
+        "speedup_x": 0.885
+      }
+    },
+    "scalar": {
+      "quill": {
+        "baseline_median_ms": 183.93,
+        "new_median_ms": 72.452,
+        "delta_pct": -60.61,
+        "speedup_x": 2.539
+      },
+      "c": {
+        "baseline_median_ms": 168.678,
+        "new_median_ms": 194.156,
+        "delta_pct": 15.1,
+        "speedup_x": 0.869
+      },
+      "cpp": {
+        "baseline_median_ms": 169.004,
+        "new_median_ms": 194.948,
+        "delta_pct": 15.35,
+        "speedup_x": 0.867
+      },
+      "rust": {
+        "baseline_median_ms": 173.325,
+        "new_median_ms": 203.964,
+        "delta_pct": 17.68,
+        "speedup_x": 0.85
+      },
+      "go": {
+        "baseline_median_ms": 161.637,
+        "new_median_ms": 188.635,
+        "delta_pct": 16.7,
+        "speedup_x": 0.857
+      }
+    },
+    "mem_rc": {
+      "quill": {
+        "baseline_median_ms": 2.455,
+        "new_median_ms": 5.236,
+        "delta_pct": 113.28,
+        "speedup_x": 0.469
+      },
+      "c": {
+        "baseline_median_ms": 13.139,
+        "new_median_ms": 13.775,
+        "delta_pct": 4.84,
+        "speedup_x": 0.954
+      },
+      "cpp": {
+        "baseline_median_ms": 8.404,
+        "new_median_ms": 8.829,
+        "delta_pct": 5.06,
+        "speedup_x": 0.952
+      },
+      "rust": {
+        "baseline_median_ms": 5.86,
+        "new_median_ms": 6.016,
+        "delta_pct": 2.66,
+        "speedup_x": 0.974
+      },
+      "go": {
+        "baseline_median_ms": 2.664,
+        "new_median_ms": 2.794,
+        "delta_pct": 4.88,
+        "speedup_x": 0.953
+      }
+    },
+    "containers": {
+      "quill": {
+        "baseline_median_ms": 49.201,
+        "new_median_ms": 15.915,
+        "delta_pct": -67.65,
+        "speedup_x": 3.091
+      },
+      "c": {
+        "baseline_median_ms": 8.359,
+        "new_median_ms": 8.854,
+        "delta_pct": 5.92,
+        "speedup_x": 0.944
+      },
+      "cpp": {
+        "baseline_median_ms": 10.567,
+        "new_median_ms": 11.236,
+        "delta_pct": 6.33,
+        "speedup_x": 0.94
+      },
+      "rust": {
+        "baseline_median_ms": 39.349,
+        "new_median_ms": 41.823,
+        "delta_pct": 6.29,
+        "speedup_x": 0.941
+      },
+      "go": {
+        "baseline_median_ms": 38.844,
+        "new_median_ms": 44.725,
+        "delta_pct": 15.14,
+        "speedup_x": 0.869
+      }
+    },
+    "str_ops": {
+      "quill": {
+        "baseline_median_ms": 5.281,
+        "new_median_ms": 1.011,
+        "delta_pct": -80.86,
+        "speedup_x": 5.224
+      },
+      "cpp": {
+        "baseline_median_ms": 2.726,
+        "new_median_ms": 2.68,
+        "delta_pct": -1.69,
+        "speedup_x": 1.017
+      },
+      "rust": {
+        "baseline_median_ms": 1.348,
+        "new_median_ms": 1.281,
+        "delta_pct": -4.97,
+        "speedup_x": 1.052
+      },
+      "go": {
+        "baseline_median_ms": 1.934,
+        "new_median_ms": 2.348,
+        "delta_pct": 21.41,
+        "speedup_x": 0.824
+      }
+    },
+    "json_rt": {
+      "quill": {
+        "baseline_median_ms": 14.458,
+        "new_median_ms": 5.354,
+        "delta_pct": -62.97,
+        "speedup_x": 2.7
+      },
+      "go": {
+        "baseline_median_ms": 54.122,
+        "new_median_ms": 70.297,
+        "delta_pct": 29.89,
+        "speedup_x": 0.77
+      }
+    }
+  }
+}

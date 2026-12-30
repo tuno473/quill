@@ -1,0 +1,11 @@
+namespace scalar_mul_mod
+
+pub fn main() fails { std.sys.IoError } {
+    let s: i64 = 1i64
+    for i in 0..20000000u64 {
+        s = (s * 7i64 + i.to_i64()) % 1000000007i64
+    }
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("$s\n")?
+    }
+}

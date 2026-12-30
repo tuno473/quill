@@ -1,16 +1,16 @@
 # Quill Performance Report — v0.1.0 (Experimental Release)
 
-Date: 2026-12-27 (sections 1–7), updated 2026-12-30 (section 4 update,
-sections 10 and 11). Branch `exp/concurrency-runtime`, base commit `de87c2c`.
-Sections 1–7 are kept as the historical 2026-12-27 report measured at
-`e4d83d3`; sections 10–11 record the 2026-12-29 snapshot and its 2026-12-30
-follow-up with uncommitted optimization work in this tree.
+Date: 2026-12-30. Public `main` snapshot: `9ef810c` (sections 10–11 were
+published there; the new scalar apps/benchmark evidence is in the current
+working tree). Sections 1–7 are kept as the historical 2026-12-27 report
+measured at `e4d83d3`; sections 10–11 record the 2026-12-29 snapshot and its
+2026-12-30 follow-up.
 
 ## 1. Environment
 
 | Item | Value |
 |---|---|
-| Host | CachyOS Linux x86_64, kernel 7.3.5 |
+| Host | CachyOS Linux x86_64, kernel 7.3.5 (sections 1–7; newer sections use 7.3.10-1-ai-hw) |
 | CPU | 11th Gen Intel Core i5-11400H @ 2.70 GHz, 12 threads |
 | RAM | 16 GiB |
 | rustc / cargo | 1.99.1 |
@@ -498,7 +498,8 @@ Go wins `scalar`/`mem_rc` (161.449/2.478 ms). Warm compile times were about
 0.33–0.92 s for Quill and binary sizes 16–60 KB; C/C++/Rust/Go references are
 given in the JSON. The `git_commit` field in `phase11.json` records the local
 development HEAD (`de87c2c`) at measurement time; the measured working tree
-(the runtime and codegen changes in this report) is the tree published here.
+(the runtime and codegen changes in this report) corresponds to the public
+snapshot `9ef810c`.
 Caveats from §10.2 still apply: these are six small
 microbenchmarks on one host; Rust uses `rustc -O` with wrapping release
 arithmetic while Quill keeps checked arithmetic; Go uses a GC; C `mem_rc` is

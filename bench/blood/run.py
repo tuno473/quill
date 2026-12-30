@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Quill vs Blood benchmark runner (same six workloads as bench/suite)."""
+"""Quill vs Blood benchmark runner (shared suite workloads)."""
 import argparse
 import json
 import os
 import shutil
-import statistics
 import subprocess
 import sys
 import tempfile
@@ -23,6 +22,10 @@ QUILL_SRC = {
     "containers": os.path.join(ROOT, "bench", "containers.quill"),
     "str_ops": os.path.join(ROOT, "bench", "suite", "str_ops.quill"),
     "json_rt": os.path.join(ROOT, "bench", "suite", "json_rt.quill"),
+    "scalar_mod_var": os.path.join(ROOT, "bench", "suite", "scalar_mod_var.quill"),
+    "scalar_mul_mod": os.path.join(ROOT, "bench", "suite", "scalar_mul_mod.quill"),
+    "scalar_neg_div": os.path.join(ROOT, "bench", "suite", "scalar_neg_div.quill"),
+    "scalar_branch": os.path.join(ROOT, "bench", "suite", "scalar_branch.quill"),
 }
 
 
@@ -53,22 +56,30 @@ def main():
     parser.add_argument("--taskset", default="", help="optional CPU list, passed to taskset -c")
     parser.add_argument("--cool-below", type=float, default=None, help="wait until package temp <= C between workloads")
     parser.add_argument("--cool-timeout", type=float, default=120.0, help="max seconds to wait for cooling")
+    parser.add_argument("--seed", type=int, default=20261230, help="seed for balanced execution-order randomization")
     args = parser.parse_args()
     if not args.blood:
         raise SystemExit("blood not found: pass --blood PATH or set BLOOD")
     if not os.path.exists(QUILL):
         raise SystemExit(f"missing {QUILL}; run `cargo build --release`")
 
+    source = suite.source_state()
+    sysmeta = suite.system_meta(args.taskset)
     report = {
         "meta": {
             "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "git_commit": source["git_commit"],
+            "source": source,
+            **sysmeta,
             "rounds": args.rounds,
             "warmup": args.warmup,
             "taskset": args.taskset or None,
             "cool_below_c": args.cool_below,
-            "cpu_control": {
-                "governor": suite.read_cpu_text(args.taskset, "scaling_governor"),
-                "energy_performance_preference": suite.read_cpu_text(args.taskset, "energy_performance_preference"),
+            "cool_timeout_s": args.cool_timeout,
+            "order": {
+                "seed": args.seed,
+                "algorithm": "ABBA/BAAB randomized pairs",
+                "workload_order": list(QUILL_SRC),
             },
             "quill_flags": "--release (cc -std=c11 -O3 -DNDEBUG -flto; no --native)",
             "quill_target": "default portable x86-64 (no --native)",
@@ -81,8 +92,25 @@ def main():
             "blood_cc_version": suite.get_version(
                 [os.environ.get("BLOOD_CC") or "cc", "--version"]
             ),
-            "blood_cache_dir": os.environ.get("BLOOD_CACHE_DIR"),
-            "hardware": suite.get_hardware(),
+            "blood_cache_dir_configured": bool(os.environ.get("BLOOD_CACHE_DIR")),
+            "compilers": {
+                "quill": suite.get_version([QUILL, "--version"]),
+                "blood": suite.get_version([args.blood, "--version"]),
+                "cc": suite.get_version(["cc", "--version"]),
+                "blood_cc": suite.get_version(
+                    [os.environ.get("BLOOD_CC") or "cc", "--version"]
+                ),
+            },
+            "binaries": {
+                "quill_compiler": {
+                    "path": os.path.relpath(QUILL, suite.ROOT),
+                    "sha256": suite.file_sha256(QUILL) if os.path.isfile(QUILL) else None,
+                },
+                "blood_compiler": {
+                    "name": os.path.basename(args.blood),
+                    "sha256": suite.file_sha256(args.blood) if os.path.isfile(args.blood) else None,
+                },
+            },
         },
         "workloads": {},
     }
@@ -90,7 +118,10 @@ def main():
         helper = suite.build_rss_helper(work_dir)
         for name, qsrc in QUILL_SRC.items():
             cooled_c = suite.wait_for_cool(args.cool_below, args.cool_timeout) if args.cool_below is not None else None
-            print(f"\n== {name} cool_before={cooled_c} C")
+            execution_order = suite.make_execution_order(
+                ["quill", "blood"], args.warmup, args.rounds, args.seed, name
+            )
+            print(f"\n== {name} order_seed={execution_order['seed']} order={execution_order['scheme']} cool_before={cooled_c} C")
             qbin, _, qwarm, qsize = suite.compile_entry("quill", qsrc, work_dir)
             bbin, bbuild, bsize = build_blood(args.blood, work_dir, name)
             bins = {"quill": qbin, "blood": bbin}
@@ -105,18 +136,19 @@ def main():
             data = {
                 lang: {
                     "binary_bytes": os.path.getsize(path),
+                    "binary_sha256": suite.file_sha256(path),
                     "build_ms": qwarm if lang == "quill" else bbuild,
                     "samples_ms": [],
                     "rss_kib": [],
                 }
                 for lang, path in bins.items()
             }
-            for _ in range(args.warmup):
-                for lang in bins:
+            for order in execution_order["warmup"]:
+                for lang in order:
                     run_one(lang)
             outs = {lang: [] for lang in bins}
-            for _ in range(args.rounds):
-                for lang in bins:
+            for order in execution_order["rounds"]:
+                for lang in order:
                     ms, rss, out = run_one(lang)
                     data[lang]["samples_ms"].append(ms)
                     data[lang]["rss_kib"].append(rss)
@@ -125,20 +157,15 @@ def main():
                 raise RuntimeError(f"stdout mismatch on {name}: quill={outs['quill']} blood={outs['blood']}")
             for lang, d in data.items():
                 xs = d["samples_ms"]
-                d.update(
-                    median_ms=round(statistics.median(xs), 3),
-                    mean_ms=round(statistics.mean(xs), 3),
-                    min_ms=round(min(xs), 3),
-                    max_ms=round(max(xs), 3),
-                    iqr_ms=suite.iqr(xs),
-                    stdev_ms=round(statistics.stdev(xs), 3) if len(xs) >= 2 else 0.0,
-                    peak_rss_kib=max(d["rss_kib"]),
-                    stdout=outs[lang][0],
-                )
+                d.update(suite.summarize_samples(xs))
+                d["peak_rss_kib"] = max(d["rss_kib"])
+                d["stdout"] = outs[lang][0]
             q = data["quill"]["median_ms"]
             b = data["blood"]["median_ms"]
             report["workloads"][name] = data
             report["workloads"][name]["telemetry"] = suite.finish_telemetry(telemetry)
+            report["workloads"][name]["execution_order"] = execution_order
+            report["workloads"][name]["cool_before_c"] = cooled_c
             print(
                 f"{name:11s} quill={q:8.3f} ms blood={b:8.3f} ms "
                 f"speedup={b / q:5.2f}x rss_q={data['quill']['peak_rss_kib']} "

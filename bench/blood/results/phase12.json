@@ -1,0 +1,1597 @@
+{
+  "meta": {
+    "timestamp": "2026-12-30T04:01:00Z",
+    "git_commit": "9ef810ce3cc9f170eab5d110fa7ef814ce368093",
+    "source": {
+      "git_commit": "9ef810ce3cc9f170eab5d110fa7ef814ce368093",
+      "git_tree": "b2bb74adf42957965b854b840a05c262b863b3cf",
+      "worktree_sha256": "9442875bd85ae22069325c5e63978ba5d990530506abdd019b8a84fa611b3161",
+      "worktree_dirty": true,
+      "dirty_paths": 48
+    },
+    "platform": "Linux-7.3.10-1-ai-hw-x86_64-with-glibc2.44",
+    "machine": "x86_64",
+    "os_release": {
+      "ID": "cachyos",
+      "PRETTY_NAME": "CachyOS"
+    },
+    "libc": "glibc 2.44",
+    "kernel": "7.3.10-1-ai-hw",
+    "hardware": {
+      "cpu_model": "11th Gen Intel(R) Core(TM) i5-11400H @ 2.70GHz",
+      "cpu_count": 12,
+      "mem_total_kib": 16099828,
+      "kernel": "7.3.10-1-ai-hw"
+    },
+    "loadavg_start": [
+      0.93,
+      1.16,
+      1.31
+    ],
+    "cpu_control": {
+      "governor": "powersave",
+      "energy_performance_preference": "performance",
+      "scaling_driver": "intel_pstate",
+      "cpu_max_freq_khz": 4500000
+    },
+    "rounds": 9,
+    "warmup": 3,
+    "taskset": "2",
+    "cool_below_c": 75.0,
+    "cool_timeout_s": 120.0,
+    "order": {
+      "seed": 20261230,
+      "algorithm": "ABBA/BAAB randomized pairs",
+      "workload_order": [
+        "startup",
+        "scalar",
+        "mem_rc",
+        "containers",
+        "str_ops",
+        "json_rt",
+        "scalar_mod_var",
+        "scalar_mul_mod",
+        "scalar_neg_div",
+        "scalar_branch"
+      ]
+    },
+    "quill_flags": "--release (cc -std=c11 -O3 -DNDEBUG -flto; no --native)",
+    "quill_target": "default portable x86-64 (no --native)",
+    "quill_cc": "cc (GCC) 16.2.1 20260810",
+    "blood_flags": "blood build default release (LTO off, overflow checks on; BLOOD_CC/BLOOD_CPU respected)",
+    "blood_target": "blood default (x86-64-v3 on x86_64)",
+    "quill_version": "quill 0.1.0",
+    "blood_version": "blood 0.0.26 (#9278c48e, store vintage #33f2e756)",
+    "blood_cc": "/usr/lib/llvm22/bin/clang",
+    "blood_cc_version": "clang version 22.1.8",
+    "blood_cache_dir_configured": true,
+    "compilers": {
+      "quill": "quill 0.1.0",
+      "blood": "blood 0.0.26 (#9278c48e, store vintage #33f2e756)",
+      "cc": "cc (GCC) 16.2.1 20260810",
+      "blood_cc": "clang version 22.1.8"
+    },
+    "binaries": {
+      "quill_compiler": {
+        "path": "target/release/quill",
+        "sha256": "82ef7aca0fb593098032dad801083d4bc96d0d1d5fe7807f50dd8fef4d9c8ad3"
+      },
+      "blood_compiler": {
+        "name": "blood",
+        "sha256": "f6f1c44da629d35f7fc79dfb3fe16bbc4ed8aaeaba0877659229b579e2413f40"
+      }
+    }
+  },
+  "workloads": {
+    "startup": {
+      "quill": {
+        "binary_bytes": 16352,
+        "binary_sha256": "d5704b1eddf52030c0edc1dc801bca9e89d7999d9961ade80440a80b3b67112a",
+        "build_ms": 335.44,
+        "samples_ms": [
+          0.283,
+          0.281,
+          0.287,
+          0.308,
+          0.293,
+          0.303,
+          0.278,
+          0.282,
+          0.269
+        ],
+        "rss_kib": [
+          1816,
+          1812,
+          1816,
+          1816,
+          1816,
+          1816,
+          1816,
+          1816,
+          1816
+        ],
+        "median_ms": 0.283,
+        "mean_ms": 0.287,
+        "min_ms": 0.269,
+        "max_ms": 0.308,
+        "iqr_ms": 0.018,
+        "stdev_ms": 0.012,
+        "ci95_ms": [
+          0.278,
+          0.297
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1816,
+        "stdout": "ok"
+      },
+      "blood": {
+        "binary_bytes": 104688,
+        "binary_sha256": "a3fba13ecad0ca37e75cae00536d68894f8a8e5f352bc4759bd1aa412542e3f7",
+        "build_ms": 531.57,
+        "samples_ms": [
+          0.319,
+          0.329,
+          0.291,
+          0.318,
+          0.288,
+          0.309,
+          0.276,
+          0.287,
+          0.278
+        ],
+        "rss_kib": [
+          1816,
+          1816,
+          1816,
+          1816,
+          1812,
+          1816,
+          1816,
+          1816,
+          1816
+        ],
+        "median_ms": 0.291,
+        "mean_ms": 0.299,
+        "min_ms": 0.276,
+        "max_ms": 0.329,
+        "iqr_ms": 0.036,
+        "stdev_ms": 0.02,
+        "ci95_ms": [
+          0.284,
+          0.314
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1816,
+        "stdout": "ok"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 800000,
+          "median": 4069721.0,
+          "max": 4249434
+        },
+        "package_temp_c": {
+          "min": 75.0,
+          "median": 75.0,
+          "max": 75.0
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 12713977923960689597,
+        "warmup": [
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ]
+        ],
+        "rounds": [
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ]
+        ]
+      },
+      "cool_before_c": 75.0
+    },
+    "scalar": {
+      "quill": {
+        "binary_bytes": 16488,
+        "binary_sha256": "eea2660ae0d5578cd90b0372f0c5bee5ddd0c791ae2cb70e8b394d2b9689eaf8",
+        "build_ms": 350.18,
+        "samples_ms": [
+          62.358,
+          62.948,
+          62.563,
+          74.648,
+          62.233,
+          62.431,
+          62.26,
+          62.391,
+          62.196
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944
+        ],
+        "median_ms": 62.391,
+        "mean_ms": 63.781,
+        "min_ms": 62.196,
+        "max_ms": 74.648,
+        "iqr_ms": 0.509,
+        "stdev_ms": 4.082,
+        "ci95_ms": [
+          60.644,
+          66.918
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944,
+        "stdout": "599999994 5702887"
+      },
+      "blood": {
+        "binary_bytes": 128432,
+        "binary_sha256": "f30b33130510b8bea811a144f3c2edc006d22fbda31b7730eb5c5f4daf2b44aa",
+        "build_ms": 249.48,
+        "samples_ms": [
+          78.684,
+          79.02,
+          78.896,
+          96.364,
+          79.129,
+          79.333,
+          78.758,
+          79.237,
+          79.345
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1940,
+          1944
+        ],
+        "median_ms": 79.129,
+        "mean_ms": 80.974,
+        "min_ms": 78.684,
+        "max_ms": 96.364,
+        "iqr_ms": 0.512,
+        "stdev_ms": 5.776,
+        "ci95_ms": [
+          76.534,
+          85.414
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944,
+        "stdout": "599999994 5702887"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 800000,
+          "median": 4339448.0,
+          "max": 4500000
+        },
+        "package_temp_c": {
+          "min": 75.0,
+          "median": 94.0,
+          "max": 94.0
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 6769611778864273566,
+        "warmup": [
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ]
+        ],
+        "rounds": [
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ]
+        ]
+      },
+      "cool_before_c": 75.0
+    },
+    "mem_rc": {
+      "quill": {
+        "binary_bytes": 25920,
+        "binary_sha256": "9ab27825bc4913dbe2779dd6ddc1d91ec09f1471ce102562b97df0ee6dfdd22d",
+        "build_ms": 464.58,
+        "samples_ms": [
+          5.072,
+          4.898,
+          5.101,
+          5.201,
+          5.071,
+          5.065,
+          5.192,
+          5.099,
+          5.862
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944
+        ],
+        "median_ms": 5.099,
+        "mean_ms": 5.173,
+        "min_ms": 4.898,
+        "max_ms": 5.862,
+        "iqr_ms": 0.129,
+        "stdev_ms": 0.273,
+        "ci95_ms": [
+          4.964,
+          5.383
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944,
+        "stdout": "8"
+      },
+      "blood": {
+        "binary_bytes": 164752,
+        "binary_sha256": "d3d275ca5aff2e8a91c285f29e5addc278ac752825319bd6ac6c708c9b6f8d4e",
+        "build_ms": 350.94,
+        "samples_ms": [
+          17.538,
+          17.476,
+          17.463,
+          17.948,
+          17.67,
+          18.045,
+          17.887,
+          19.515,
+          18.05
+        ],
+        "rss_kib": [
+          2136,
+          2144,
+          2152,
+          2140,
+          2164,
+          2164,
+          2152,
+          2144,
+          2164
+        ],
+        "median_ms": 17.887,
+        "mean_ms": 17.955,
+        "min_ms": 17.463,
+        "max_ms": 19.515,
+        "iqr_ms": 0.541,
+        "stdev_ms": 0.631,
+        "ci95_ms": [
+          17.47,
+          18.439
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2164,
+        "stdout": "8"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 1204000,
+          "median": 4100043.0,
+          "max": 4200000
+        },
+        "package_temp_c": {
+          "min": 85.0,
+          "median": 85.0,
+          "max": 85.0
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 17601830280451637894,
+        "warmup": [
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ]
+        ],
+        "rounds": [
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ]
+        ]
+      },
+      "cool_before_c": 69.0
+    },
+    "containers": {
+      "quill": {
+        "binary_bytes": 30216,
+        "binary_sha256": "8d6b300ee8bba7a4d222076ff2c73913d1f85a893af4bbdca98dd8f72596db12",
+        "build_ms": 570.94,
+        "samples_ms": [
+          15.163,
+          15.262,
+          15.707,
+          15.234,
+          15.109,
+          15.653,
+          15.179,
+          15.307,
+          15.857
+        ],
+        "rss_kib": [
+          2072,
+          2072,
+          2068,
+          2072,
+          2072,
+          2072,
+          2072,
+          2072,
+          2072
+        ],
+        "median_ms": 15.262,
+        "mean_ms": 15.386,
+        "min_ms": 15.109,
+        "max_ms": 15.857,
+        "iqr_ms": 0.509,
+        "stdev_ms": 0.276,
+        "ci95_ms": [
+          15.173,
+          15.598
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2072,
+        "stdout": "3999999999879 60 16 1000 2000001"
+      },
+      "blood": {
+        "binary_bytes": 148280,
+        "binary_sha256": "270a5efe25811c72811a5ae02ad558d5c419c17132d3f896c3aaf154a0cebf23",
+        "build_ms": 308.89,
+        "samples_ms": [
+          23.593,
+          23.611,
+          23.438,
+          23.632,
+          23.555,
+          23.782,
+          23.746,
+          23.532,
+          23.607
+        ],
+        "rss_kib": [
+          2264,
+          2268,
+          2272,
+          2268,
+          2264,
+          2272,
+          2272,
+          2272,
+          2272
+        ],
+        "median_ms": 23.607,
+        "mean_ms": 23.611,
+        "min_ms": 23.438,
+        "max_ms": 23.782,
+        "iqr_ms": 0.145,
+        "stdev_ms": 0.105,
+        "ci95_ms": [
+          23.53,
+          23.691
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2272,
+        "stdout": "3999999999879 60 16 1000 2000001"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 2348014,
+          "median": 4000000.0,
+          "max": 4100000
+        },
+        "package_temp_c": {
+          "min": 78.0,
+          "median": 78.0,
+          "max": 78.0
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 222021810197908227,
+        "warmup": [
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ]
+        ],
+        "rounds": [
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ]
+        ]
+      },
+      "cool_before_c": 68.0
+    },
+    "str_ops": {
+      "quill": {
+        "binary_bytes": 35064,
+        "binary_sha256": "f384626194088ad10c12cf4707bd7c68c95e5e95713da2770e7ca03c71c569ee",
+        "build_ms": 730.12,
+        "samples_ms": [
+          0.967,
+          0.984,
+          1.0,
+          1.0,
+          0.949,
+          0.959,
+          1.036,
+          0.997,
+          1.026
+        ],
+        "rss_kib": [
+          4120,
+          4120,
+          4120,
+          4120,
+          4120,
+          4120,
+          4120,
+          4120,
+          4120
+        ],
+        "median_ms": 0.997,
+        "mean_ms": 0.991,
+        "min_ms": 0.949,
+        "max_ms": 1.036,
+        "iqr_ms": 0.05,
+        "stdev_ms": 0.029,
+        "ci95_ms": [
+          0.968,
+          1.013
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 4120,
+        "stdout": "20001 340000 340000"
+      },
+      "blood": {
+        "binary_bytes": 167944,
+        "binary_sha256": "40908ad544e221845a0265c825d2b7c653166d2904f7cdcbe4d1258aa10b628e",
+        "build_ms": 298.42,
+        "samples_ms": [
+          1.082,
+          1.001,
+          1.004,
+          1.021,
+          1.067,
+          1.001,
+          1.034,
+          1.081,
+          1.103
+        ],
+        "rss_kib": [
+          3316,
+          3292,
+          3300,
+          3320,
+          3320,
+          3320,
+          3284,
+          3316,
+          3292
+        ],
+        "median_ms": 1.034,
+        "mean_ms": 1.044,
+        "min_ms": 1.001,
+        "max_ms": 1.103,
+        "iqr_ms": 0.079,
+        "stdev_ms": 0.04,
+        "ci95_ms": [
+          1.013,
+          1.074
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 3320,
+        "stdout": "20001 340000 340000"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 799632,
+          "median": 4092017.0,
+          "max": 4200000
+        },
+        "package_temp_c": {
+          "min": 77.0,
+          "median": 77.0,
+          "max": 77.0
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 17714701774112760432,
+        "warmup": [
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ]
+        ],
+        "rounds": [
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ]
+        ]
+      },
+      "cool_before_c": 68.0
+    },
+    "json_rt": {
+      "quill": {
+        "binary_bytes": 60520,
+        "binary_sha256": "69d378a02e7ed67219ea125b98e22bc8a14cf352e4c67d773631d277392ba2bc",
+        "build_ms": 932.81,
+        "samples_ms": [
+          4.344,
+          4.454,
+          4.342,
+          4.517,
+          4.303,
+          4.377,
+          4.363,
+          4.46,
+          4.357
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1940,
+          1944,
+          1944,
+          1940,
+          1944,
+          1944
+        ],
+        "median_ms": 4.363,
+        "mean_ms": 4.391,
+        "min_ms": 4.303,
+        "max_ms": 4.517,
+        "iqr_ms": 0.114,
+        "stdev_ms": 0.07,
+        "ci95_ms": [
+          4.337,
+          4.445
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944,
+        "stdout": "60000 87"
+      },
+      "blood": {
+        "binary_bytes": 223096,
+        "binary_sha256": "57f26fb7837050d1251868f68df30527bed71a5ccd324f420b6cdea8765cf059",
+        "build_ms": 954.72,
+        "samples_ms": [
+          5.18,
+          5.121,
+          5.045,
+          5.026,
+          5.071,
+          5.01,
+          5.077,
+          5.02,
+          4.976
+        ],
+        "rss_kib": [
+          2124,
+          2156,
+          2132,
+          2152,
+          2152,
+          2156,
+          2148,
+          2156,
+          2156
+        ],
+        "median_ms": 5.045,
+        "mean_ms": 5.058,
+        "min_ms": 4.976,
+        "max_ms": 5.18,
+        "iqr_ms": 0.084,
+        "stdev_ms": 0.062,
+        "ci95_ms": [
+          5.011,
+          5.106
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2156,
+        "stdout": "60000 87"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 800608,
+          "median": 4279530.0,
+          "max": 4391011
+        },
+        "package_temp_c": {
+          "min": 77.0,
+          "median": 77.0,
+          "max": 77.0
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 14873148194344860087,
+        "warmup": [
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ]
+        ],
+        "rounds": [
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ]
+        ]
+      },
+      "cool_before_c": 68.0
+    },
+    "scalar_mod_var": {
+      "quill": {
+        "binary_bytes": 16256,
+        "binary_sha256": "c3381dc8a2e72062e137cbe4bb09e58df12f67bf41e978b06c51911309ca7ccf",
+        "build_ms": 342.36,
+        "samples_ms": [
+          64.1,
+          64.306,
+          63.994,
+          63.97,
+          64.258,
+          64.181,
+          64.367,
+          64.146,
+          64.299
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1936,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944
+        ],
+        "median_ms": 64.181,
+        "mean_ms": 64.18,
+        "min_ms": 63.97,
+        "max_ms": 64.367,
+        "iqr_ms": 0.256,
+        "stdev_ms": 0.14,
+        "ci95_ms": [
+          64.072,
+          64.288
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944,
+        "stdout": "479791219"
+      },
+      "blood": {
+        "binary_bytes": 130608,
+        "binary_sha256": "b58c96f9ef7952ca481c6194cbd313946c4356e62184920d052aa0b650b24020",
+        "build_ms": 223.33,
+        "samples_ms": [
+          83.365,
+          83.409,
+          83.393,
+          83.772,
+          83.301,
+          83.966,
+          83.995,
+          83.34,
+          84.049
+        ],
+        "rss_kib": [
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948
+        ],
+        "median_ms": 83.409,
+        "mean_ms": 83.621,
+        "min_ms": 83.301,
+        "max_ms": 84.049,
+        "iqr_ms": 0.628,
+        "stdev_ms": 0.318,
+        "ci95_ms": [
+          83.377,
+          83.866
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1948,
+        "stdout": "479791219"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 800000,
+          "median": 4487261.5,
+          "max": 4500000
+        },
+        "package_temp_c": {
+          "min": 67.0,
+          "median": 84.0,
+          "max": 84.0
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 4447109480895069478,
+        "warmup": [
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ]
+        ],
+        "rounds": [
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ]
+        ]
+      },
+      "cool_before_c": 67.0
+    },
+    "scalar_mul_mod": {
+      "quill": {
+        "binary_bytes": 16256,
+        "binary_sha256": "7d7646b7a4c66564f893cd4aca6906e40746da642843a87fb50517d97ff772cb",
+        "build_ms": 340.4,
+        "samples_ms": [
+          54.286,
+          54.832,
+          54.468,
+          54.368,
+          54.375,
+          54.344,
+          54.358,
+          54.494,
+          54.524
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944
+        ],
+        "median_ms": 54.375,
+        "mean_ms": 54.45,
+        "min_ms": 54.286,
+        "max_ms": 54.832,
+        "iqr_ms": 0.158,
+        "stdev_ms": 0.163,
+        "ci95_ms": [
+          54.325,
+          54.575
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944,
+        "stdout": "803493042"
+      },
+      "blood": {
+        "binary_bytes": 130544,
+        "binary_sha256": "f0383a703893dc1f5936760e675bdbc41a1fbb7597ee55d0422bc79cdb463caa",
+        "build_ms": 210.59,
+        "samples_ms": [
+          66.203,
+          66.178,
+          66.604,
+          66.243,
+          66.17,
+          66.108,
+          66.174,
+          66.923,
+          66.651
+        ],
+        "rss_kib": [
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948
+        ],
+        "median_ms": 66.203,
+        "mean_ms": 66.362,
+        "min_ms": 66.108,
+        "max_ms": 66.923,
+        "iqr_ms": 0.456,
+        "stdev_ms": 0.289,
+        "ci95_ms": [
+          66.14,
+          66.583
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1948,
+        "stdout": "803493042"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 1003869,
+          "median": 4500000.0,
+          "max": 4500000
+        },
+        "package_temp_c": {
+          "min": 66.0,
+          "median": 78.0,
+          "max": 78.0
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 2335022989076115582,
+        "warmup": [
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ]
+        ],
+        "rounds": [
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ]
+        ]
+      },
+      "cool_before_c": 66.0
+    },
+    "scalar_neg_div": {
+      "quill": {
+        "binary_bytes": 16256,
+        "binary_sha256": "08309d2bfd1c242698e666fce8a20f845b7779de86b25040b9f2d8fadfa61738",
+        "build_ms": 338.17,
+        "samples_ms": [
+          28.339,
+          28.378,
+          28.428,
+          28.377,
+          28.439,
+          28.657,
+          28.665,
+          28.671,
+          28.427
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944
+        ],
+        "median_ms": 28.428,
+        "mean_ms": 28.487,
+        "min_ms": 28.339,
+        "max_ms": 28.671,
+        "iqr_ms": 0.284,
+        "stdev_ms": 0.137,
+        "ci95_ms": [
+          28.382,
+          28.592
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944,
+        "stdout": "-64285789285710"
+      },
+      "blood": {
+        "binary_bytes": 130544,
+        "binary_sha256": "ae9b3af30123a27e8a5af9073aa32fa8149c4d18eb77cde8ecc364739edebeb9",
+        "build_ms": 211.26,
+        "samples_ms": [
+          30.937,
+          30.918,
+          31.028,
+          30.942,
+          31.054,
+          31.175,
+          31.161,
+          31.23,
+          30.832
+        ],
+        "rss_kib": [
+          1948,
+          1948,
+          1948,
+          1948,
+          1948,
+          1944,
+          1948,
+          1948,
+          1948
+        ],
+        "median_ms": 31.028,
+        "mean_ms": 31.031,
+        "min_ms": 30.832,
+        "max_ms": 31.23,
+        "iqr_ms": 0.24,
+        "stdev_ms": 0.136,
+        "ci95_ms": [
+          30.927,
+          31.135
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1948,
+        "stdout": "-64285789285710"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 1124232,
+          "median": 4470134.0,
+          "max": 4500000
+        },
+        "package_temp_c": {
+          "min": 66.0,
+          "median": 87.0,
+          "max": 87.0
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 6270991668918487800,
+        "warmup": [
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ]
+        ],
+        "rounds": [
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "blood",
+            "quill"
+          ]
+        ]
+      },
+      "cool_before_c": 66.0
+    },
+    "scalar_branch": {
+      "quill": {
+        "binary_bytes": 16256,
+        "binary_sha256": "4ebdf4af3b387abb9d99c0aefab3287aab35621c7f4a0b0ef63bc2e31ff84ae2",
+        "build_ms": 340.94,
+        "samples_ms": [
+          429.896,
+          430.296,
+          429.093,
+          430.188,
+          429.511,
+          429.512,
+          430.053,
+          429.102,
+          429.513
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944
+        ],
+        "median_ms": 429.513,
+        "mean_ms": 429.685,
+        "min_ms": 429.093,
+        "max_ms": 430.296,
+        "iqr_ms": 0.814,
+        "stdev_ms": 0.445,
+        "ci95_ms": [
+          429.343,
+          430.027
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944,
+        "stdout": "277182223"
+      },
+      "blood": {
+        "binary_bytes": 130544,
+        "binary_sha256": "50abdb5907bc0c0254a34358ea918f0031c7a829ecc65a32fad5c98b4a8902f0",
+        "build_ms": 209.42,
+        "samples_ms": [
+          365.385,
+          366.124,
+          366.138,
+          365.666,
+          367.102,
+          366.334,
+          365.804,
+          365.715,
+          366.044
+        ],
+        "rss_kib": [
+          1948,
+          1948,
+          1948,
+          1944,
+          1948,
+          1948,
+          1948,
+          1948,
+          1948
+        ],
+        "median_ms": 366.044,
+        "mean_ms": 366.035,
+        "min_ms": 365.385,
+        "max_ms": 367.102,
+        "iqr_ms": 0.546,
+        "stdev_ms": 0.495,
+        "ci95_ms": [
+          365.654,
+          366.415
+        ],
+        "ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1948,
+        "stdout": "277182223"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 898098,
+          "median": 4499954.0,
+          "max": 4500045
+        },
+        "package_temp_c": {
+          "min": 67.0,
+          "median": 86.0,
+          "max": 87.0
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 15699205612094996233,
+        "warmup": [
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ]
+        ],
+        "rounds": [
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "blood",
+            "quill"
+          ],
+          [
+            "quill",
+            "blood"
+          ],
+          [
+            "quill",
+            "blood"
+          ]
+        ]
+      },
+      "cool_before_c": 67.0
+    }
+  }
+}

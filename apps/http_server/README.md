@@ -1,8 +1,8 @@
 # Example HTTP server (NOT production-ready)
 
-`server.quill` (Quill), `server.c` (C11), and `rust_server.rs` (Rust) are small
-example HTTP/1.1 servers used to exercise the language, stdlib and runtime.
-They are **not** production HTTP servers.
+`server.quill` (Quill), `server.c` (C11), `rust_server.rs` (Rust), and
+`go/main.go` (Go) are small example HTTP/1.1 servers used to exercise the
+language, stdlib and runtime. They are **not** production HTTP servers.
 
 ## Build
 
@@ -15,7 +15,16 @@ gcc -O3 -DNDEBUG -pthread apps/http_server/server.c -o apps/http_server/server
 
 # Rust
 rustc -O --edition 2021 apps/http_server/rust_server.rs -o apps/http_server/server_rs
+
+# Go (benchmark comparison; see strictness note below)
+go build -o apps/http_server/server_go apps/http_server/go/main.go
 ```
+
+The Go port exists for the application benchmarks. It uses Go's `encoding/json`
+syntax validator, which accepts invalid UTF-8 and lone surrogate escapes
+instead of rejecting them, so it is intentionally not part of
+`apps/tests/test_security_apps.py` and does not claim parity with the strict
+JSON policy enforced by the Quill, C and Rust examples.
 
 Usage: `server [port]` (default `8080`). Bind address is `0.0.0.0`.
 

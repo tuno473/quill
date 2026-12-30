@@ -40,7 +40,9 @@ Status: **v0.1.0 experimental release.** Primary validated environment: **Arch
 Linux and Arch-based distributions (x86_64)** — validated on CachyOS Linux
 x86_64. Other Linux distributions, macOS and Windows have **not** received
 equivalent native validation; compatibility outside Arch Linux is experimental
-and not guaranteed. See [docs/PLATFORM_SUPPORT.md](docs/PLATFORM_SUPPORT.md)
+and not guaranteed. Alpine/musl, cross-compiled Windows (Wine smoke) and
+aarch64 (QEMU smoke) have partial validation only; macOS remains unvalidated.
+See [docs/PLATFORM_SUPPORT.md](docs/PLATFORM_SUPPORT.md)
 for the exact scope, and
 [docs/RELEASE_READINESS_REPORT.md](docs/RELEASE_READINESS_REPORT.md) for the
 verified evidence and accepted limitations.
@@ -93,13 +95,14 @@ elsewhere. The `startup` and `str_ops` margins vs Blood are single-digit and
 sensitive to run noise. See
 [docs/PERFORMANCE_REPORT.md](docs/PERFORMANCE_REPORT.md) §11 for full tables
 (including C, C++ and Go), method, compiler flags and caveats.
-(including C, C++ and Go), method, compiler flags and caveats.
 
 **Outside this hardware/system, Quill is experimental.** The primary validated
 environment is Arch Linux / Arch-based x86_64 on the host above; other Linux
 distributions, macOS and Windows have not received equivalent native validation,
-and performance and compatibility elsewhere are not guaranteed. There is no
-formal safety proof, reference cycles still leak by design, and no claim is
+and performance and compatibility elsewhere are not guaranteed. Alpine/musl has
+partial test validation, Windows has cross-compile + Wine smoke only, and
+aarch64 has cross-compile + QEMU smoke only (see `docs/PLATFORM_SUPPORT.md`).
+There is no formal safety proof, reference cycles still leak by design, and no claim is
 made that Quill is safer than Rust. See
 [docs/PLATFORM_SUPPORT.md](docs/PLATFORM_SUPPORT.md).
 
@@ -154,8 +157,10 @@ superiority for serious projects, and results will vary elsewhere. See
 **Outside this hardware/system, Quill is experimental.** The primary validated
 environment is Arch Linux / Arch-based x86_64 on the host above; other Linux
 distributions, macOS and Windows have not received equivalent native validation,
-and performance and compatibility elsewhere are not guaranteed. There is no
-formal safety proof, reference cycles still leak by design, and no claim is
+and performance and compatibility elsewhere are not guaranteed. Alpine/musl has
+partial test validation, Windows has cross-compile + Wine smoke only, and
+aarch64 has cross-compile + QEMU smoke only (see `docs/PLATFORM_SUPPORT.md`).
+There is no formal safety proof, reference cycles still leak by design, and no claim is
 made that Quill is safer than Rust. See
 [docs/PLATFORM_SUPPORT.md](docs/PLATFORM_SUPPORT.md).
 
@@ -326,10 +331,10 @@ Full details: [docs/LANGUAGE_REFERENCE.md](docs/LANGUAGE_REFERENCE.md).
 ### Known limitations (v0.1)
 
 - Reference cycles are not collected: RC does not break cycles. Direct
-  self-insertion (`a.push(a)`, `j.set(k, j)`) is rejected with a panic, and
-  indirect `Json` cycles are detected in debug builds; release builds leave
-  cycle handling to the program until `Weak[T]`/cycle collection exists
-  (`docs/MEMORY_MODEL.md`).
+  self-insertion (`a.push(a)`, `j.set(k, j)`) and direct or indirect `Json`
+  cycles are rejected with a panic at runtime (release included). `Map` and
+  struct cycles are not detected and leak until `Weak[T]`/cycle collection
+  exists (`docs/MEMORY_MODEL.md`).
 - `ensures` is a runtime check; there is no static/formal verifier.
 - `thread.spawn` does not capture variables (`E267`) and does not accept nested
   closures (`E269`); there are no channels; `net` is blocking.
@@ -351,7 +356,8 @@ Full details: [docs/LANGUAGE_REFERENCE.md](docs/LANGUAGE_REFERENCE.md).
 - Platform: the runtime has `_WIN32` code paths (console, `fs`, `os`, `sleep`)
   aimed at MinGW-w64. Windows has **not** received native validation and is not
   claimed supported; only cross-compilation from Linux (`zig cc`, optional
-  Wine smoke) is checked. macOS and other architectures are also unvalidated.
+  Wine smoke) is checked. macOS is unvalidated; aarch64 Linux has only
+  cross-compile + QEMU smoke validation; Alpine/musl has partial validation.
   See [docs/PLATFORM_SUPPORT.md](docs/PLATFORM_SUPPORT.md).
 - Security scope: see
   [docs/PERSISTENT_SECURITY_MISSION_REPORT.md](docs/PERSISTENT_SECURITY_MISSION_REPORT.md)

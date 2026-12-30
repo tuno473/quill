@@ -1,0 +1,7 @@
+fn main() {
+    var s = 1;
+    for i in 0..20000000 {
+        s = (s * 7 + i) % 1000000007;
+    }
+    println(s);
+}

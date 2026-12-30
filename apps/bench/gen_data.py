@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic datasets shared by the Quill/C/Rust benchmarks."""
+"""Deterministic datasets shared by the Quill/C/Rust/Go benchmarks."""
 import json
 import sys
 from pathlib import Path
