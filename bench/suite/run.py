@@ -11,6 +11,7 @@ import random
 import shutil
 import statistics
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -27,6 +28,56 @@ COMPILER_FLAGS = {
     "rust": "rustc -O; -C overflow-checks=off on scalar workloads",
     "go": "go build",
 }
+
+def resolve_quill_cc(cc_choice=None):
+    """Mirror Quill's find_cc(): explicit --cc, then CC env, then clang/cc/gcc
+    on Unix (gcc/clang/cc on Windows)."""
+    if cc_choice:
+        return cc_choice
+    env = os.environ.get("CC", "").strip()
+    if env:
+        return env
+    candidates = ("gcc", "clang", "cc") if os.name == "nt" else ("clang", "cc", "gcc")
+    for c in candidates:
+        try:
+            if subprocess.run([c, "--version"], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL).returncode == 0:
+                return c
+        except OSError:
+            pass
+    return "cc"
+
+def cpp_driver(cc):
+    base = os.path.basename(cc)
+    if "clang" in base:
+        name = base.replace("clang", "clang++", 1)
+    elif "gcc" in base:
+        name = base.replace("gcc", "g++", 1)
+    elif base == "cc":
+        name = "c++"
+    else:
+        name = cc + "++"
+    parent = os.path.dirname(cc)
+    return os.path.join(parent, name) if parent else name
+
+def selected_compilers(cc_choice=None):
+    """Effective compiler commands: one C compiler for Quill and C/C++."""
+    cc = resolve_quill_cc(cc_choice)
+    return {
+        "quill": cc,
+        "c": cc,
+        "cpp": cpp_driver(cc),
+    }
+
+def compiler_flags(cc_choice=None):
+    chosen = selected_compilers(cc_choice)
+    return {
+        "quill": f"--release ({chosen['quill']} -std=c11 -O3 -DNDEBUG -flto)",
+        "c": f"{chosen['c']} -std=c11 -D_POSIX_C_SOURCE=200809L -O3 -lm; -fwrapv on scalar workloads",
+        "cpp": f"{chosen['cpp']} -std=c++20 -O3; -fwrapv on scalar workloads",
+        "rust": "rustc -O; -C overflow-checks=off on scalar workloads",
+        "go": "go build",
+    }
 
 SCALAR_WORKLOADS = {
     "scalar", "bench", "scalar_mod_var", "scalar_mul_mod",
@@ -329,6 +380,82 @@ def summarize_samples(xs):
     }
 
 
+PAIRED_BOOTSTRAP_RESAMPLES = 10000
+
+
+def _percentile(sorted_xs, p):
+    if not sorted_xs:
+        return None
+    if len(sorted_xs) == 1:
+        return sorted_xs[0]
+    pos = (len(sorted_xs) - 1) * p
+    lo = int(math.floor(pos))
+    hi = int(math.ceil(pos))
+    if lo == hi:
+        return sorted_xs[lo]
+    return sorted_xs[lo] + (sorted_xs[hi] - sorted_xs[lo]) * (pos - lo)
+
+
+def paired_bootstrap(xs, ys, resamples=PAIRED_BOOTSTRAP_RESAMPLES, seed=20261230):
+    """Paired-by-round bootstrap for differences and ratios of medians.
+
+    xs (reference) and ys (candidate) hold one sample per round, so index i in
+    both lists is the same round. Every replicate resamples round indices with
+    replacement and applies the same indices to both lists, preserving the
+    within-round pairing instead of treating the samples as independent.
+    """
+    if len(xs) != len(ys):
+        raise ValueError("paired bootstrap requires equal-length per-round samples")
+    if not xs:
+        raise ValueError("paired bootstrap requires at least one round")
+    if resamples < 1:
+        raise ValueError("bootstrap resamples must be >= 1")
+    n = len(xs)
+    ref_med = statistics.median(xs)
+    cand_med = statistics.median(ys)
+    diffs = []
+    ratios = []
+    rng = random.Random(seed)
+    for _ in range(resamples):
+        idx = [rng.randrange(n) for _ in range(n)]
+        bx = statistics.median([xs[i] for i in idx])
+        by = statistics.median([ys[i] for i in idx])
+        diffs.append(by - bx)
+        if bx > 0:
+            ratios.append(by / bx)
+    diffs.sort()
+    diff_ci = [round(_percentile(diffs, 0.025), 3), round(_percentile(diffs, 0.975), 3)]
+    if ratios:
+        ratios.sort()
+        ratio_lo = _percentile(ratios, 0.025)
+        ratio_hi = _percentile(ratios, 0.975)
+        ratio_ci = [round(ratio_lo, 4), round(ratio_hi, 4)]
+        speedup_ci = (
+            [round(1.0 / ratio_hi, 4), round(1.0 / ratio_lo, 4)]
+            if ratio_lo > 0
+            else None
+        )
+    else:
+        ratio_lo = ratio_hi = None
+        ratio_ci = speedup_ci = None
+    ratio = cand_med / ref_med if ref_med > 0 else None
+    speedup = ref_med / cand_med if cand_med > 0 else None
+    return {
+        "resamples": resamples,
+        "seed": seed,
+        "reference_median_ms": round(ref_med, 3),
+        "candidate_median_ms": round(cand_med, 3),
+        # difference/ratio/speedup are candidate-outcome relative to reference:
+        # negative difference and ratio < 1 mean the candidate is faster.
+        "difference_ms": round(cand_med - ref_med, 3),
+        "difference_ci95_ms": diff_ci,
+        "ratio": round(ratio, 4) if ratio is not None else None,
+        "ratio_ci95": ratio_ci,
+        "speedup": round(speedup, 4) if speedup is not None else None,
+        "speedup_ci95": speedup_ci,
+    }
+
+
 def balanced_order(langs, rounds, rng):
     """Counterbalance language order across rounds.
 
@@ -432,17 +559,46 @@ def wait_for_cool(max_temp_c, timeout_s):
         time.sleep(0.5)
 
 
+THERMAL_GATE_C = 95.0
+
+
+class ThermalThrottleError(RuntimeError):
+    """Benchmark aborted because the CPU reached throttling temperature."""
+
+
+def check_thermal_gate(temp_c, max_temp_c=THERMAL_GATE_C, context=""):
+    """Stop when CPU package temperature exceeds the throttling gate.
+
+    A threshold of None (or <= 0) disables the gate. Unknown temperature
+    (None) is allowed because some hosts expose no hwmon/thermal sensor.
+    """
+    if temp_c is not None and max_temp_c is not None and max_temp_c > 0 and temp_c > max_temp_c:
+        where = f" ({context})" if context else ""
+        raise ThermalThrottleError(
+            f"CPU package temperature {temp_c:.1f} C exceeds thermal gate "
+            f"{max_temp_c:.1f} C{where}; stopping benchmark"
+        )
+    return temp_c
+
+
 def new_telemetry():
-    return {"freq_khz": [], "package_temp_c": []}
+    return {"freq_khz": [], "package_temp_c": [], "loadavg_1m": []}
 
 
-def sample_telemetry(telemetry, cpu):
+def sample_telemetry(telemetry, cpu, max_temp_c=THERMAL_GATE_C, context=""):
     freq = read_cpu_freq_khz(cpu)
     temp = read_package_temp_c()
+    try:
+        load1 = round(os.getloadavg()[0], 2)
+    except OSError:
+        load1 = None
     if freq is not None:
         telemetry["freq_khz"].append(freq)
     if temp is not None:
         telemetry["package_temp_c"].append(temp)
+        check_thermal_gate(temp, max_temp_c, context)
+    if load1 is not None:
+        telemetry.setdefault("loadavg_1m", []).append(load1)
 
 
 def finish_telemetry(telemetry):
@@ -532,27 +688,31 @@ def make_workloads():
     ]
 
 
-def compile_entry(lang, src, out_dir):
+def compile_entry(lang, src, out_dir, cc_choice=None):
     stem = os.path.splitext(os.path.basename(src))[0]
     d = os.path.join(out_dir, lang, stem)
     os.makedirs(d, exist_ok=True)
     scalar = stem in SCALAR_WORKLOADS
+    chosen = selected_compilers(cc_choice)
     if lang == "quill":
         dst = os.path.join(d, f"{stem}.quill")
         shutil.copy2(src, dst)
-        cold_ms = build_and_time([QUILL, "build", dst, "--release"], d)
-        warm_ms = build_and_time([QUILL, "build", dst, "--release"], d)
+        qcmd = [QUILL, "build", dst, "--release", f"--cc={chosen['quill']}"]
+        cold_ms = build_and_time(qcmd, d)
+        warm_ms = build_and_time(qcmd, d)
         bin_path = os.path.join(d, ".quill", stem)
     elif lang == "c":
         bin_path = os.path.join(d, stem)
         extra = ["-fwrapv"] if scalar else []
-        cmd = ["gcc", "-std=c11", "-D_POSIX_C_SOURCE=200809L", "-O3", *extra, src, "-o", bin_path, "-lm"]
+        cc = chosen["c"]
+        cmd = [cc, "-std=c11", "-D_POSIX_C_SOURCE=200809L", "-O3", *extra, src, "-o", bin_path, "-lm"]
         cold_ms = build_and_time(cmd, d)
         warm_ms = build_and_time(cmd, d)
     elif lang == "cpp":
         bin_path = os.path.join(d, stem)
         extra = ["-fwrapv"] if scalar else []
-        cmd = ["g++", "-std=c++20", "-O3", *extra, src, "-o", bin_path]
+        cxx = chosen["cpp"]
+        cmd = [cxx, "-std=c++20", "-O3", *extra, src, "-o", bin_path]
         cold_ms = build_and_time(cmd, d)
         warm_ms = build_and_time(cmd, d)
     elif lang == "rust":
@@ -582,8 +742,21 @@ def main():
     parser.add_argument("--taskset", default="", help="optional CPU list, passed to taskset -c")
     parser.add_argument("--cool-below", type=float, default=None, help="wait until package temp <= C between workloads")
     parser.add_argument("--cool-timeout", type=float, default=120.0, help="max seconds to wait for cooling")
+    parser.add_argument(
+        "--max-temp-c",
+        type=float,
+        default=float(os.environ.get("BENCH_MAX_TEMP_C", str(THERMAL_GATE_C))),
+        help=f"abort if CPU package temp > C (default {THERMAL_GATE_C:g}; <=0 disables)",
+    )
     parser.add_argument("--seed", type=int, default=20261230, help="seed for balanced execution-order randomization")
+    parser.add_argument(
+        "--cc",
+        default=None,
+        help="C/C++ compiler for quill/c/cpp (e.g. clang or gcc); default keeps each language's default",
+    )
     args = parser.parse_args()
+    max_temp_c = args.max_temp_c if args.max_temp_c is not None and args.max_temp_c > 0 else None
+    check_thermal_gate(read_package_temp_c(), max_temp_c, "startup")
 
     out_path = os.path.abspath(args.output)
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
@@ -596,6 +769,7 @@ def main():
     source = source_state()
     sysmeta = system_meta(args.taskset)
     workloads = make_workloads()
+    chosen = selected_compilers(args.cc)
     meta = {
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "git_commit": source["git_commit"],
@@ -606,6 +780,11 @@ def main():
         "statistics": {
             "primary": "median",
             "ci95": "exact distribution-free order-statistic interval for the median",
+            "paired_bootstrap": {
+                "method": "paired-by-round percentile bootstrap (jointly resamples round pairs with replacement; computes difference/ratio/speedup of medians)",
+                "resamples": PAIRED_BOOTSTRAP_RESAMPLES,
+                "confidence": 0.95,
+            },
             "rounds_ci95_coverage": (
                 round(median_ci(list(range(args.rounds)))["coverage"], 6)
                 if median_ci(list(range(args.rounds))) is not None
@@ -615,12 +794,15 @@ def main():
         "taskset": args.taskset or None,
         "cool_below_c": args.cool_below,
         "cool_timeout_s": args.cool_timeout,
+        "thermal_gate_c": max_temp_c,
         "order": {
             "seed": args.seed,
             "algorithm": "ABBA/BAAB randomized pairs (2 languages); randomized balanced Latin-block rotations (more languages)",
             "workload_order": [name for name, _ in workloads],
         },
-        "compiler_flags": COMPILER_FLAGS,
+        "cc_override": args.cc,
+        "selected_compilers": chosen,
+        "compiler_flags": compiler_flags(args.cc),
         "scalar_overflow_policy": (
             "64-bit signed two's-complement wrapping on scalar workloads: "
             "Quill explicit wrapping_*, Blood @overflow(wrap), C/C++ -fwrapv, "
@@ -628,9 +810,18 @@ def main():
         ),
         "compilers": {
             "quill": get_version([QUILL, "--version"]),
+            "selected": {
+                key: {
+                    "command": cmd,
+                    "version": get_version([cmd, "--version"]),
+                }
+                for key, cmd in chosen.items()
+            },
             "cc": get_version(["cc", "--version"]),
             "gcc": get_version(["gcc", "--version"]),
             "g++": get_version(["g++", "--version"]),
+            "clang": get_version(["clang", "--version"]),
+            "clang++": get_version(["clang++", "--version"]),
             "rustc": get_version(["rustc", "--version"]),
             "go": get_version(["go", "version"]),
         },
@@ -646,7 +837,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix="quill_bench_") as work_dir:
         helper = build_rss_helper(work_dir)
         for wname, entries in workloads:
+            check_thermal_gate(read_package_temp_c(), max_temp_c, f"{wname} start")
             cooled_c = wait_for_cool(args.cool_below, args.cool_timeout) if args.cool_below is not None else None
+            check_thermal_gate(read_package_temp_c(), max_temp_c, f"{wname} after cool wait")
             execution_order = make_execution_order(
                 list(entries.keys()), args.warmup, args.rounds, args.seed, wname
             )
@@ -657,9 +850,14 @@ def main():
             wdata = {}
             telemetry = new_telemetry()
             for lang, (_, src) in entries.items():
-                bin_path, cold_ms, warm_ms, size_b = compile_entry(lang, src, work_dir)
+                check_thermal_gate(read_package_temp_c(), max_temp_c, f"{wname}/{lang} before compile")
+                bin_path, cold_ms, warm_ms, size_b = compile_entry(
+                    lang, src, work_dir, cc_choice=args.cc
+                )
+                check_thermal_gate(read_package_temp_c(), max_temp_c, f"{wname}/{lang} after compile")
                 bins[lang] = bin_path
                 wdata[lang] = {
+                    "compiler": chosen.get(lang, lang),
                     "compile_cold_ms": cold_ms,
                     "compile_warm_ms": warm_ms,
                     "binary_bytes": size_b,
@@ -670,13 +868,15 @@ def main():
                 }
             for order in execution_order["warmup"]:
                 for lang in order:
+                    check_thermal_gate(read_package_temp_c(), max_temp_c, f"{wname}/{lang} warmup before")
                     run_with_rss(helper, bins[lang], args.taskset)
+                    check_thermal_gate(read_package_temp_c(), max_temp_c, f"{wname}/{lang} warmup after")
             langs = list(bins.keys())
             for order in execution_order["rounds"]:
                 for lang in order:
-                    sample_telemetry(telemetry, args.taskset)
+                    sample_telemetry(telemetry, args.taskset, max_temp_c, f"{wname}/{lang} round before")
                     dt_ms, rss, out = run_with_rss(helper, bins[lang], args.taskset)
-                    sample_telemetry(telemetry, args.taskset)
+                    sample_telemetry(telemetry, args.taskset, max_temp_c, f"{wname}/{lang} round after")
                     wdata[lang]["samples_ms"].append(round(dt_ms, 3))
                     wdata[lang]["rss_kib"].append(rss)
                     if wdata[lang]["stdout"] is None:
@@ -704,6 +904,36 @@ def main():
                     f"bin={wdata[lang]['binary_bytes']:>8} B  "
                     f"build={wdata[lang]['compile_warm_ms']:>7.1f} ms"
                 )
+            baseline_lang = "quill" if "quill" in langs else ref_lang
+            paired = {}
+            for lang in langs:
+                if lang == baseline_lang:
+                    continue
+                boot_seed = int.from_bytes(
+                    hashlib.sha256(
+                        f"{args.seed}:{wname}:{baseline_lang}:{lang}:bootstrap".encode()
+                    ).digest()[:8],
+                    "big",
+                )
+                comp = paired_bootstrap(
+                    wdata[baseline_lang]["samples_ms"],
+                    wdata[lang]["samples_ms"],
+                    seed=boot_seed,
+                )
+                comp.update({
+                    "reference": baseline_lang,
+                    "candidate": lang,
+                    "rounds": args.rounds,
+                    "paired_by": "round",
+                })
+                paired[f"{lang}_vs_{baseline_lang}"] = comp
+                print(
+                    f"  paired {lang}_vs_{baseline_lang}: "
+                    f"diff={comp['difference_ms']:+.3f} ms ci95={comp['difference_ci95_ms']} "
+                    f"ratio={comp['ratio']} ci95={comp['ratio_ci95']} "
+                    f"speedup={comp['speedup']} ci95={comp['speedup_ci95']}"
+                )
+            wdata["paired_comparisons"] = paired
             report["workloads"][wname] = wdata
             report["workloads"][wname]["telemetry"] = finish_telemetry(telemetry)
             report["workloads"][wname]["execution_order"] = execution_order
@@ -717,7 +947,7 @@ def main():
                 continue
             comp[wname] = {}
             for lang, cur in wdata.items():
-                if lang in ("telemetry", "execution_order", "cool_before_c"):
+                if lang in ("telemetry", "execution_order", "cool_before_c", "paired_comparisons"):
                     continue
                 bl = bw.get(lang)
                 if not bl or not bl.get("median_ms"):
@@ -740,4 +970,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except ThermalThrottleError as exc:
+        print(f"\nABORT: thermal gate: {exc}", file=sys.stderr)
+        raise SystemExit(3)

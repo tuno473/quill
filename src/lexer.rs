@@ -77,8 +77,20 @@ impl<'a> Lexer<'a> {
         Span { start, end: self.pos, line, col }
     }
 
+    /// Consume bytes matching `f` (ASCII, no newlines) and return the slice.
+    fn scan_ascii(&mut self, mut f: impl FnMut(u8) -> bool) -> &'a [u8] {
+        let start = self.pos;
+        let mut p = start;
+        while p < self.src.len() && f(self.src[p]) {
+            p += 1;
+        }
+        self.col += (p - start) as u32;
+        self.pos = p;
+        &self.src[start..p]
+    }
+
     pub fn lex(&mut self) -> Result<Vec<Token>, LexError> {
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(self.src.len() / 4 + 8);
         if let Some(nul) = self.src.iter().position(|&b| b == 0) {
             let mut line = 1u32;
             let mut col = 1u32;
@@ -120,12 +132,35 @@ impl<'a> Lexer<'a> {
     fn skip_trivia(&mut self) -> Result<(), LexError> {
         loop {
             let c = self.peek();
-            if c == b' ' || c == b'\t' || c == b'\r' || c == b'\n' {
-                self.bump();
-            } else if c == b'/' && self.peek2() == b'/' {
-                while self.peek() != 0 && self.peek() != b'\n' {
-                    self.bump();
+            if c == b' ' || c == b'\t' || c == b'\r' {
+                let mut p = self.pos;
+                while p < self.src.len()
+                    && matches!(self.src[p], b' ' | b'\t' | b'\r')
+                {
+                    p += 1;
                 }
+                self.col += (p - self.pos) as u32;
+                self.pos = p;
+            } else if c == b'\n' {
+                let mut p = self.pos;
+                while p < self.src.len() && self.src[p] == b'\n' {
+                    p += 1;
+                }
+                self.line += (p - self.pos) as u32;
+                self.col = 1;
+                self.pos = p;
+            } else if c == b'/' && self.peek2() == b'/' {
+                let start = self.pos;
+                let mut p = start;
+                while p < self.src.len() && self.src[p] != b'\n' && self.src[p] != 0 {
+                    p += 1;
+                }
+                for &b in &self.src[start..p] {
+                    if (b & 0xC0) != 0x80 {
+                        self.col += 1;
+                    }
+                }
+                self.pos = p;
             } else if c == b'/' && self.peek2() == b'*' {
                 let (start, line, col) = (self.pos, self.line, self.col);
                 self.bump();
@@ -158,11 +193,8 @@ impl<'a> Lexer<'a> {
     }
 
     fn lex_ident(&mut self) -> Tok {
-        let start = self.pos;
-        while self.peek().is_ascii_alphanumeric() || self.peek() == b'_' {
-            self.bump();
-        }
-        let s = std::str::from_utf8(&self.src[start..self.pos]).unwrap_or("");
+        let bytes = self.scan_ascii(|b| b.is_ascii_alphanumeric() || b == b'_');
+        let s = std::str::from_utf8(bytes).unwrap_or("");
         match s {
             "fn" => Tok::Fn, "let" => Tok::Let, "var" => Tok::Var, "if" => Tok::If,
             "else" => Tok::Else, "while" => Tok::While, "for" => Tok::For,
@@ -185,12 +217,8 @@ impl<'a> Lexer<'a> {
         if self.peek() == b'0' && (self.peek2() == b'x' || self.peek2() == b'X') {
             self.bump();
             self.bump();
-            let hs = self.pos;
-            while self.peek().is_ascii_hexdigit() || self.peek() == b'_' {
-                self.bump();
-            }
-            let s: String = std::str::from_utf8(&self.src[hs..self.pos])
-                .unwrap_or("").chars().filter(|c| *c != '_').collect();
+            let raw = self.scan_ascii(|b| b.is_ascii_hexdigit() || b == b'_');
+            let s = clean_digits(raw);
             match i64::from_str_radix(&s, 16) {
                 Ok(v) => return Ok(Tok::Int(v)),
                 Err(_) => {
@@ -204,15 +232,11 @@ impl<'a> Lexer<'a> {
             }
         }
         let mut is_float = false;
-        while self.peek().is_ascii_digit() || self.peek() == b'_' {
-            self.bump();
-        }
+        self.scan_ascii(|b| b.is_ascii_digit() || b == b'_');
         if self.peek() == b'.' && self.peek2().is_ascii_digit() {
             is_float = true;
             self.bump();
-            while self.peek().is_ascii_digit() || self.peek() == b'_' {
-                self.bump();
-            }
+            self.scan_ascii(|b| b.is_ascii_digit() || b == b'_');
         }
         if self.peek() == b'e' || self.peek() == b'E' {
             is_float = true;
@@ -220,12 +244,9 @@ impl<'a> Lexer<'a> {
             if self.peek() == b'+' || self.peek() == b'-' {
                 self.bump();
             }
-            while self.peek().is_ascii_digit() {
-                self.bump();
-            }
+            self.scan_ascii(|b| b.is_ascii_digit());
         }
-        let s: String = std::str::from_utf8(&self.src[start..self.pos])
-            .unwrap_or("").chars().filter(|c| *c != '_').collect();
+        let s = clean_digits(&self.src[start..self.pos]);
         if is_float {
             let v: f64 = s.parse().map_err(|_| LexError {
                 msg: format!("invalid float literal '{}'", s),
@@ -320,19 +341,25 @@ impl<'a> Lexer<'a> {
                     }
                 }
             } else {
-                // copy raw utf-8 bytes
-                let b = self.bump();
-                if b < 0x80 {
-                    out.push(b as char);
-                } else {
-                    let s = self.pos - 1;
-                    let len = utf8_len(b);
-                    while self.pos < s + len && (self.peek() & 0xC0) == 0x80 {
-                        self.bump();
+                // Copy a whole run of plain UTF-8 bytes in one push.
+                let seg_start = self.pos;
+                let src = self.src;
+                let mut p = self.pos;
+                let mut cols = 0u32;
+                while p < src.len() {
+                    let b = src[p];
+                    if b == b'"' || b == b'\\' || b == b'\n' || b == 0 {
+                        break;
                     }
-                    let chunk = std::str::from_utf8(&self.src[s..self.pos]).unwrap_or("\u{FFFD}");
-                    out.push_str(chunk);
+                    if (b & 0xC0) != 0x80 {
+                        cols += 1;
+                    }
+                    p += 1;
                 }
+                self.pos = p;
+                self.col += cols;
+                let chunk = std::str::from_utf8(&src[seg_start..p]).unwrap_or("\u{FFFD}");
+                out.push_str(chunk);
             }
         }
         Ok(Tok::Str(out))
@@ -415,8 +442,14 @@ impl<'a> Lexer<'a> {
     }
 }
 
-fn utf8_len(b: u8) -> usize {
-    if b < 0x80 { 1 } else if b >> 5 == 0b110 { 2 } else if b >> 4 == 0b1110 { 3 } else { 4 }
+/// Strip `_` digit separators, borrowing the input when there are none.
+fn clean_digits(raw: &[u8]) -> std::borrow::Cow<'_, str> {
+    let s = std::str::from_utf8(raw).unwrap_or("");
+    if !raw.contains(&b'_') {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    let cleaned: String = s.bytes().filter(|&b| b != b'_').map(char::from).collect();
+    std::borrow::Cow::Owned(cleaned)
 }
 
 #[cfg(test)]
@@ -444,5 +477,25 @@ mod tests {
     fn rejects_unterminated_unicode_escape() {
         let err = Lexer::new("fn main() { let s = \"\\u{41\"; }").lex().unwrap_err();
         assert!(err.msg.contains("unicode"), "{}", err.msg);
+    }
+
+    #[test]
+    fn scans_numbers_strings_and_columns() {
+        let toks = Lexer::new("1_000 0xFF_FF 1_2.3_4e2 \"aé\\n\\t\\\"\" \"plain run\" // café\nx").lex().unwrap();
+        assert_eq!(toks[0].tok, Tok::Int(1000));
+        assert_eq!(toks[1].tok, Tok::Int(65535));
+        assert_eq!(toks[2].tok, Tok::Float(1234.0));
+        assert_eq!(toks[3].tok, Tok::Str("aé\n\t\"".to_string()));
+        assert_eq!(toks[4].tok, Tok::Str("plain run".to_string()));
+        // Column counts scalar values through the string, comment, newline.
+        assert_eq!((toks[5].span.line, toks[5].span.col), (2, 1));
+        assert_eq!(toks[5].tok, Tok::Ident("x".to_string()));
+
+        let err = Lexer::new("9_999_999_999_999_999_999_999_999_999_999").lex().unwrap_err();
+        assert_eq!(err.msg, "integer literal '9999999999999999999999999999999' overflows i64");
+        let err = Lexer::new("0x1_0000_0000_0000_0000_0000").lex().unwrap_err();
+        assert!(err.msg.starts_with("hex literal '100000000000000000000'"), "{}", err.msg);
+        let toks = Lexer::new("/* a\nb */\t  x").lex().unwrap();
+        assert_eq!((toks[0].span.line, toks[0].span.col), (2, 8));
     }
 }

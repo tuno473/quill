@@ -138,7 +138,7 @@ Q_ALWAYS_INLINE void q_copy_nc(char *dst, const char *src, int64_t n) {
     }
 }
 
-#define Q_STR_POOL_CLASSES 8
+#define Q_STR_POOL_CLASSES 9
 #define Q_MAP16_POOL_MAX 128
 #define Q_ARR_POOL_MAX 128
 #define Q_ARR8_POOL_MAX 256
@@ -149,9 +149,14 @@ struct QJson;
 QUILL_EXPORT void *q_map_retain_void(void *m);
 QUILL_EXPORT void q_map_release_void(void *m);
 
+#define Q_STR_INTERN_SLOTS 128
+#define Q_STR_INTERN_CAP 64
+#define Q_STR_INTERN_MAX_LEN 4
 typedef struct QPoolTLS {
     QStr str_pool[Q_STR_POOL_CLASSES];
     int64_t str_pool_len[Q_STR_POOL_CLASSES];
+    QStr str_intern[Q_STR_INTERN_SLOTS];
+    int64_t str_intern_len;
     struct QMap *map_pool;
     int64_t map_pool_len;
     void *map16_pool;      /* cap-16 storage blocks (ctrl+slots+links) */
@@ -164,7 +169,7 @@ typedef struct QPoolTLS {
     int64_t json_pool_len;
     void *jobj_pool;       /* compact JSON object blocks */
     int64_t jobj_pool_len;
-    void *jarr_pool;       /* 8-entry compact JSON array blocks */
+    void *jarr_pool;       /* compact JSON array blocks (Q_JSON_ARR_INLINE entries) */
     int64_t jarr_pool_len;
     bool registered;
     /* True only when a thread-exit destructor is registered for this TLS
@@ -334,7 +339,7 @@ static void qsb_grow(QSB *b, int64_t need) {
         b->buf->len = 0;
         return;
     }
-    int64_t nc = b->buf->cap > 0 ? q_mul_checked(b->buf->cap, 2) : 96;
+    int64_t nc = b->buf->cap > 0 ? q_add_checked(b->buf->cap, b->buf->cap / 2) : 96;
     if (nc < want) nc = want;
     // Large builders own a non-pooled block, so realloc can extend it in
     // place instead of copying the whole serialized payload on each double.
@@ -434,7 +439,7 @@ QStr q_empty_str = &q_empty_storage;
    stringifying create and drop many short strings; reusing their blocks
    avoids a malloc/free pair per string. Each list is bounded. */
 #define Q_STR_POOL_MAX 512
-static const int64_t q_str_pool_sizes[Q_STR_POOL_CLASSES] = { 48, 64, 96, 128, 192, 256, 384, 512 };
+static const int64_t q_str_pool_sizes[Q_STR_POOL_CLASSES] = { 32, 48, 64, 96, 128, 192, 256, 384, 512 };
 
 static inline int q_str_pool_class(int64_t bytes) {
     for (int i = 0; i < Q_STR_POOL_CLASSES; i++) {
@@ -495,17 +500,6 @@ Q_ALWAYS_INLINE QStr q_str_slab_part(char *slab, int64_t idx, int64_t stride,
     return s;
 }
 
-Q_ALWAYS_INLINE void q_str_split_put(QStr *dst, int64_t *out_n, char *slab, int64_t stride,
-                                     int64_t *si, const char *p, int64_t len) {
-    if (len == 0) {
-        dst[(*out_n)++] = q_empty_str;
-    } else if (slab) {
-        dst[(*out_n)++] = q_str_slab_part(slab, (*si)++, stride, p, len);
-    } else {
-        dst[(*out_n)++] = q_str_new(p, len);
-    }
-}
-
 static QStr q_str_alloc_raw(int64_t cap) {
     int64_t bytes = q_add_checked(cap, (int64_t)sizeof(struct QStrHdr) + 1);
     int cls = q_str_pool_class(bytes);
@@ -518,7 +512,7 @@ static QStr q_str_alloc_raw(int64_t cap) {
         if (t->cache_ok && t->str_pool[cls]) {
             s = t->str_pool[cls];
             QStr next;
-            memcpy(&next, s, sizeof next);
+            memcpy(&next, (const void *)s, sizeof next);
             t->str_pool[cls] = next;
             t->str_pool_len[cls]--;
         }
@@ -576,7 +570,7 @@ static void q_str_release_slow(QStr s) {
         QPoolTLS *t = q_pool_get();
         if (t->cache_ok && t->str_pool_len[cls] < Q_STR_POOL_MAX) {
             QStr next = t->str_pool[cls];
-            memcpy(s, &next, sizeof next);
+            memcpy((void *)s, &next, sizeof next);
             t->str_pool[cls] = s;
             t->str_pool_len[cls]++;
             return;
@@ -680,7 +674,7 @@ QUILL_EXPORT QStr q_str_append_move(QStr a, QStr b) {
             cap = q_str_pool_sizes[cls] - hdr;
             bytes = (size_t)q_str_pool_sizes[cls];
         } else {
-            cap = a->cap >= 1024 ? q_add_checked(a->cap, a->cap / 2)
+            cap = a->cap >= 1024 ? q_add_checked(a->cap, a->cap / 3)
                                  : q_mul_checked(a->cap, 2);
             if (cap < need) cap = need;
             bytes = (size_t)q_add_checked(cap, hdr);
@@ -1907,6 +1901,53 @@ static bool q_uni_following_cased(const unsigned char *p, const unsigned char *e
     return false;
 }
 
+/* Short values repeat heavily in structured data (enum labels, flags,
+   small group names). A bounded per-thread table shares one immutable
+   string among all holders instead of copying it per value. */
+static inline uint64_t q_str_intern_hash(const char *p, int64_t n) {
+    uint64_t h = 1469598103934665603ULL;
+    for (int64_t i = 0; i < n; i++) {
+        h ^= (unsigned char)p[i];
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+static inline QStr q_str_intern_find_short(QPoolTLS *t, const char *p, int64_t n) {
+    uint64_t mask = Q_STR_INTERN_SLOTS - 1;
+    uint64_t h = q_str_intern_hash(p, n) & mask;
+    for (int64_t i = 0; i < Q_STR_INTERN_SLOTS; i++) {
+        QStr k = t->str_intern[h];
+        if (!k) return NULL;
+        if (k->len == n && memcmp(k->data, p, (size_t)n) == 0) return k;
+        h = (h + 1) & mask;
+    }
+    return NULL;
+}
+
+/* Takes ownership of s's reference and returns an owned reference to the
+   shared value (the table keeps one reference of its own). */
+static QStr q_str_intern_short(QStr s) {
+    QPoolTLS *t = q_pool_get();
+    if (!t->cache_ok) return s;
+    int64_t n = s->len;
+    QStr k = q_str_intern_find_short(t, s->data, n);
+    if (k) {
+        if (k == s) return s;
+        q_str_release(s);
+        return q_str_retain(k);
+    }
+    if (t->str_intern_len < Q_STR_INTERN_CAP) {
+        uint64_t mask = Q_STR_INTERN_SLOTS - 1;
+        uint64_t h = q_str_intern_hash(s->data, n) & mask;
+        while (t->str_intern[h]) h = (h + 1) & mask;
+        t->str_intern[h] = s;
+        t->str_intern_len++;
+        return q_str_retain(s);
+    }
+    return s;
+}
+
 static QStr q_str_casemap(QStr s, bool upper) {
     int64_t n = s->len;
     bool ascii = true;
@@ -1932,6 +1973,7 @@ static QStr q_str_casemap(QStr s, bool upper) {
                 if (c >= 'A' && c <= 'Z') r->data[i] = (char)(c + 32);
             }
         }
+        if (n <= Q_STR_INTERN_MAX_LEN) return q_str_intern_short(r);
         return r;
     }
     int64_t cap = n + 16;
@@ -2114,6 +2156,141 @@ static int64_t q_utf8_seq_len(unsigned char b) {
     return 1; /* invalid lead byte: consume one */
 }
 
+typedef struct QAsciiChar {
+    int64_t rc, len, cap;
+    char data[2];
+} QAsciiChar;
+static QAsciiChar q_ascii_chars[128] = {
+    { Q_RC_IMMORTAL, 1, 0, { (char)0, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)1, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)2, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)3, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)4, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)5, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)6, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)7, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)8, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)9, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)10, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)11, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)12, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)13, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)14, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)15, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)16, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)17, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)18, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)19, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)20, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)21, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)22, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)23, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)24, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)25, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)26, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)27, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)28, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)29, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)30, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)31, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)32, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)33, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)34, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)35, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)36, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)37, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)38, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)39, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)40, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)41, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)42, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)43, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)44, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)45, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)46, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)47, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)48, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)49, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)50, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)51, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)52, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)53, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)54, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)55, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)56, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)57, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)58, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)59, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)60, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)61, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)62, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)63, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)64, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)65, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)66, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)67, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)68, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)69, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)70, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)71, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)72, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)73, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)74, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)75, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)76, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)77, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)78, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)79, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)80, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)81, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)82, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)83, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)84, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)85, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)86, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)87, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)88, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)89, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)90, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)91, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)92, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)93, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)94, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)95, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)96, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)97, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)98, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)99, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)100, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)101, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)102, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)103, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)104, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)105, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)106, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)107, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)108, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)109, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)110, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)111, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)112, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)113, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)114, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)115, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)116, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)117, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)118, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)119, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)120, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)121, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)122, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)123, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)124, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)125, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)126, 0 } },
+    { Q_RC_IMMORTAL, 1, 0, { (char)127, 0 } }
+};
+
 QUILL_EXPORT QStr q_str_char(QStr s, int64_t i) {
     if (i < 0) i += s->len;
     if (i < 0 || i >= s->len) {
@@ -2123,7 +2300,9 @@ QUILL_EXPORT QStr q_str_char(QStr s, int64_t i) {
     }
     int64_t start = i;
     while (start > 0 && ((unsigned char)s->data[start] & 0xC0) == 0x80) start--;
-    int64_t n = q_utf8_seq_len((unsigned char)s->data[start]);
+    unsigned char b = (unsigned char)s->data[start];
+    if (b < 0x80) return (QStr)&q_ascii_chars[b];
+    int64_t n = q_utf8_seq_len(b);
     if (n > s->len - start) n = s->len - start;
     return q_str_new(s->data + start, n);
 }
@@ -2133,7 +2312,8 @@ QUILL_EXPORT QArr *q_str_chars(QStr s) {
     for (int64_t i = 0; i < s->len;) {
         int64_t n = q_utf8_seq_len((unsigned char)s->data[i]);
         if (n > s->len - i) n = s->len - i;
-        QStr c = q_str_new(s->data + i, n);
+        unsigned char b = (unsigned char)s->data[i];
+        QStr c = (b < 0x80) ? (QStr)&q_ascii_chars[b] : q_str_new(s->data + i, n);
         q_arr_push_raw(a, &c);
         i += n;
     }
@@ -2399,8 +2579,10 @@ static inline void *q_arr_take8(void) {
 
 QUILL_EXPORT void q_arr_reserve(QArr *a, int64_t n) {
     if (n <= a->cap) return;
-    int64_t nc = a->cap ? a->cap : 8;
-    while (nc < n) nc = q_mul_checked(nc, 2);
+    /* Reserve exactly what was asked for: callers that pre-size a whole
+       array (split, copy, deserialize) would otherwise waste up to ~2x. */
+    int64_t nc = n;
+    if (nc < 8) nc = 8;
     void *nd = NULL;
     if (a->cap == 0 && nc == 8 && a->esz == 8) nd = q_arr_take8();
     if (!nd) {
@@ -2410,6 +2592,10 @@ QUILL_EXPORT void q_arr_reserve(QArr *a, int64_t n) {
     a->data = nd;
     a->cap = nc;
 }
+
+static bool q_cycle_check_enabled = false;
+static void q_cycle_check_arr_put(QArr *a, const void *elem);
+static void q_cycle_check_map_put(QMap *m, const void *val);
 
 /* Most container elements are one pointer or one int64; avoid a PLT memcpy
    call for those while keeping the generic path for larger values. */
@@ -2425,6 +2611,7 @@ static inline void q_copy_elem(void *dst, const void *src, int64_t esz) {
 
 QUILL_EXPORT void q_arr_push_raw(QArr *a, const void *elem) {
     if (a->kind == QK_ARR && *(QArr **)elem == a) q_panic_c("cycle: array contains itself", 0);
+    if (q_cycle_check_enabled) q_cycle_check_arr_put(a, elem);
     if (a->len == a->cap) {
         int64_t nc = a->cap ? q_mul_checked(a->cap, 2) : 8;
         void *nd = NULL;
@@ -2451,6 +2638,7 @@ QUILL_EXPORT void q_arr_pop_raw(QArr *a, void *out) {
 
 QUILL_EXPORT void q_arr_set_raw(QArr *a, int64_t i, const void *elem, bool retain_new) {
     if (a->kind == QK_ARR && *(QArr **)elem == a) q_panic_c("cycle: array contains itself", 0);
+    if (q_cycle_check_enabled) q_cycle_check_arr_put(a, elem);
     void *slot = q_arr_at_raw(a, i);
     if (slot == elem) return; /* self-assignment must not change the refcount */
     if (retain_new && (a->kind != QK_PLAIN || a->retain)) q_elem_retain(a->kind, (void *)elem, a->retain);
@@ -2589,9 +2777,6 @@ static inline void q_ctrl_set(QMap *m, int64_t idx, uint8_t tag) {
     if (idx < Q_CTRL_GROUP) m->ctrl[m->cap + idx] = tag;
 }
 
-static inline char *q_map_slot_ptr(const QMap *m, int64_t i) {
-    return m->slots + i * m->stride;
-}
 static inline uint64_t *q_map_hash_ptr(const QMap *m, int64_t i) {
     return (uint64_t *)(m->slots + i * m->stride);
 }
@@ -2600,6 +2785,128 @@ static inline void *q_map_key_ptr(const QMap *m, int64_t i) {
 }
 static inline void *q_map_val_ptr(const QMap *m, int64_t i) {
     return (void *)(m->slots + i * m->stride + (m->store_hash ? 8 : 0) + ((m->ksz + 7) & ~INT64_C(7)));
+}
+
+/* Opt-in cycle diagnosis: iterative DFS over built-in QArr/QMap values.
+   Only reached when q_cycle_check_enabled is set by the caller; the normal
+   path never walks the graph. Hooks and user structs stay opaque. */
+QUILL_EXPORT void q_cycle_check_set(bool enabled) { q_cycle_check_enabled = enabled; }
+
+typedef struct {
+    void *p;
+    int32_t kind;
+} QCycleNode;
+
+static inline uint64_t q_cycle_node_hash(const void *p, int32_t kind) {
+    uint64_t x = (uint64_t)(uintptr_t)p ^ ((uint64_t)(uint32_t)kind * 0x9e3779b97f4a7c15ULL);
+    x ^= x >> 33;
+    x *= 0xff51afd7ed558ccdULL;
+    x ^= x >> 33;
+    return x;
+}
+
+static void q_cycle_push(QCycleNode **pstack, int64_t *pcap, QCycleNode *local,
+                         int64_t *psp, void *p, int32_t kind) {
+    if (*psp == *pcap) {
+        int64_t ncap = *pcap * 2;
+        QCycleNode *ns = (QCycleNode *)malloc((size_t)ncap * sizeof(QCycleNode));
+        if (!ns) oom();
+        memcpy(ns, *pstack, (size_t)*psp * sizeof(QCycleNode));
+        if (*pstack != local) free(*pstack);
+        *pstack = ns;
+        *pcap = ncap;
+    }
+    (*pstack)[(*psp)++] = (QCycleNode){ p, kind };
+}
+
+static void q_cycle_seen_grow(QCycleNode **pseen, int64_t *pcap, QCycleNode *local) {
+    int64_t ncap = *pcap * 2;
+    QCycleNode *ns = (QCycleNode *)calloc((size_t)ncap, sizeof(QCycleNode));
+    if (!ns) oom();
+    uint64_t mask = (uint64_t)(ncap - 1);
+    for (int64_t i = 0; i < *pcap; i++) {
+        QCycleNode node = (*pseen)[i];
+        if (!node.p) continue;
+        uint64_t h = q_cycle_node_hash(node.p, node.kind) & mask;
+        while (ns[h].p) h = (h + 1) & mask;
+        ns[h] = node;
+    }
+    if (*pseen != local) free(*pseen);
+    *pseen = ns;
+    *pcap = ncap;
+}
+
+static bool q_cycle_reaches(void *start, int32_t start_kind, void *target, int32_t target_kind) {
+    if (!start) return false;
+    if (start == target && start_kind == target_kind) return true;
+    if (start_kind != QK_ARR && start_kind != QK_MAP) return false;
+    QCycleNode local_stack[64];
+    QCycleNode *stack = local_stack;
+    int64_t sp = 0, stack_cap = 64;
+    QCycleNode local_seen[64];
+    memset(local_seen, 0, sizeof local_seen);
+    QCycleNode *seen = local_seen;
+    int64_t seen_cap = 64, seen_len = 0;
+    q_cycle_push(&stack, &stack_cap, local_stack, &sp, start, start_kind);
+    bool found = false;
+    while (sp > 0 && !found) {
+        QCycleNode cur = stack[--sp];
+        if (cur.p == target && cur.kind == target_kind) { found = true; break; }
+        if ((seen_len + 1) * 4 >= seen_cap * 3) q_cycle_seen_grow(&seen, &seen_cap, local_seen);
+        uint64_t mask = (uint64_t)(seen_cap - 1);
+        uint64_t h = q_cycle_node_hash(cur.p, cur.kind) & mask;
+        bool duplicate = false;
+        while (seen[h].p) {
+            if (seen[h].p == cur.p && seen[h].kind == cur.kind) { duplicate = true; break; }
+            h = (h + 1) & mask;
+        }
+        if (duplicate) continue;
+        seen[h] = cur;
+        seen_len++;
+        if (cur.kind == QK_ARR) {
+            QArr *a = (QArr *)cur.p;
+            if (a->esz != (int64_t)sizeof(void *) ||
+                (a->kind != QK_ARR && a->kind != QK_MAP)) continue;
+            for (int64_t i = 0; i < a->len; i++) {
+                void *c = *(void **)((char *)a->data + i * a->esz);
+                if (!c) continue;
+                if (c == target && a->kind == target_kind) { found = true; break; }
+                q_cycle_push(&stack, &stack_cap, local_stack, &sp, c, a->kind);
+            }
+        } else {
+            QMap *m = (QMap *)cur.p;
+            if (m->vsz != (int64_t)sizeof(void *) ||
+                (m->vkind != QK_ARR && m->vkind != QK_MAP)) continue;
+            for (int64_t i = 0; i < m->cap; i++) {
+                if (m->ctrl[i] >= Q_CTRL_EMPTY) continue;
+                void *c = *(void **)q_map_val_ptr(m, i);
+                if (!c) continue;
+                if (c == target && m->vkind == target_kind) { found = true; break; }
+                q_cycle_push(&stack, &stack_cap, local_stack, &sp, c, m->vkind);
+            }
+        }
+    }
+    if (stack != local_stack) free(stack);
+    if (seen != local_seen) free(seen);
+    return found;
+}
+
+static void q_cycle_check_arr_put(QArr *a, const void *elem) {
+    if ((a->kind != QK_ARR && a->kind != QK_MAP) || !elem) return;
+    if (a->esz != (int64_t)sizeof(void *)) return;
+    void *child = *(void *const *)elem;
+    if (!child || child == a) return;
+    if (q_cycle_reaches(child, a->kind, a, QK_ARR))
+        q_panic_c("cycle: array would contain itself indirectly", 0);
+}
+
+static void q_cycle_check_map_put(QMap *m, const void *val) {
+    if ((m->vkind != QK_ARR && m->vkind != QK_MAP) || !val) return;
+    if (m->vsz != (int64_t)sizeof(void *)) return;
+    void *child = *(void *const *)val;
+    if (!child || child == m) return;
+    if (q_cycle_reaches(child, m->vkind, m, QK_MAP))
+        q_panic_c("cycle: map would contain itself indirectly", 0);
 }
 
 static inline uint64_t q_hash_i64_fast(int64_t k) {
@@ -2949,6 +3256,7 @@ QUILL_EXPORT bool q_map_has_raw(QMap *m, const void *key) {
 static void q_map_set_impl(QMap *m, const void *key, const void *val, bool retain_new) {
     if (m->vkind == QK_MAP && val != NULL && *(QMap *const *)val == m)
         q_panic_c("cycle: map contains itself", 0);
+    if (q_cycle_check_enabled) q_cycle_check_map_put(m, val);
     q_map_maybe_grow(m);
     uint64_t h = q_key_hash(m, key);
     int64_t tomb = -1, empty_at = -1;
@@ -3572,6 +3880,61 @@ static void q_byte_stats(const char *base, const char *end, unsigned char c,
     *maxlen_out = maxlen;
 }
 
+/* Repeated split tokens (enum flags, fixed columns, tag lists) are common.
+   Share identical immutable values through a small bounded cache instead of
+   copying them all; once it fills, unique tokens go to the slab as before. */
+#define Q_STR_SPLIT_CACHE_CAP 32
+#define Q_STR_SPLIT_CACHE_SLOTS 64
+typedef struct {
+    QStr slots[Q_STR_SPLIT_CACHE_SLOTS];
+    int64_t used;
+    int64_t nonempty_left;
+    int64_t stride;
+    char *slab;
+    int64_t si;
+} QStrSplitCache;
+
+static inline void q_str_split_put_cached(QStrSplitCache *st, QStr *dst,
+                                          int64_t *out_n, const char *p,
+                                          int64_t len) {
+    if (len == 0) {
+        dst[(*out_n)++] = q_empty_str;
+        return;
+    }
+    if (st->used >= 0) {
+        uint64_t mask = Q_STR_SPLIT_CACHE_SLOTS - 1;
+        uint64_t h = q_hash_str_key(p, len) & mask;
+        for (;;) {
+            QStr k = st->slots[h];
+            if (!k) {
+                if (st->used < Q_STR_SPLIT_CACHE_CAP) {
+                    QStr s = q_str_new(p, len);
+                    st->slots[h] = s;
+                    st->used++;
+                    st->nonempty_left--;
+                    dst[(*out_n)++] = s;
+                    return;
+                }
+                st->used = -1; /* cache full: switch to the bulk slab path */
+                if (st->stride != 0 && st->nonempty_left > 0)
+                    st->slab = q_str_slab_alloc(st->nonempty_left, st->stride);
+                break;
+            }
+            if (k->len == len && memcmp(k->data, p, (size_t)len) == 0) {
+                st->nonempty_left--;
+                dst[(*out_n)++] = q_str_retain(k);
+                return;
+            }
+            h = (h + 1) & mask;
+        }
+    }
+    st->nonempty_left--;
+    if (st->stride != 0 && st->slab)
+        dst[(*out_n)++] = q_str_slab_part(st->slab, st->si++, st->stride, p, len);
+    else
+        dst[(*out_n)++] = q_str_new(p, len);
+}
+
 QUILL_EXPORT QArr *q_str_split(QStr s, QStr sep) {
     QArr *a = q_arr_new((int64_t)sizeof(QStr), QK_STR);
     if (sep->len == 0) {
@@ -3597,10 +3960,12 @@ QUILL_EXPORT QArr *q_str_split(QStr s, QStr sep) {
         QStr *dst = (QStr *)a->data;
         q_prefault_write(dst, q_mul_checked(count, (int64_t)sizeof(QStr)));
         int64_t stride = maxlen <= Q_STR_SLAB_MAX_PART ? q_str_slab_stride_for(maxlen) : 0;
-        char *slab = (stride != 0 && nonempty > 0)
-                         ? q_str_slab_alloc(nonempty, stride)
-                         : NULL;
-        int64_t out_n = 0, si = 0;
+        QStrSplitCache sc;
+        memset(&sc, 0, sizeof sc);
+        sc.used = 0;
+        sc.nonempty_left = nonempty;
+        sc.stride = stride;
+        int64_t out_n = 0;
         const char *start = base;
         const char *p = base;
 #if defined(__SSE2__)
@@ -3610,7 +3975,7 @@ QUILL_EXPORT QArr *q_str_split(QStr s, QStr sep) {
             while (m) {
                 const char *hit = p + q_ctz32((unsigned)m);
                 m &= m - 1;
-                q_str_split_put(dst, &out_n, slab, stride, &si, start, (int64_t)(hit - start));
+                q_str_split_put_cached(&sc, dst, &out_n, start, (int64_t)(hit - start));
                 start = hit + 1;
             }
             p += 16;
@@ -3618,12 +3983,12 @@ QUILL_EXPORT QArr *q_str_split(QStr s, QStr sep) {
 #endif
         while (p < end) {
             if ((unsigned char)*p == c) {
-                q_str_split_put(dst, &out_n, slab, stride, &si, start, (int64_t)(p - start));
+                q_str_split_put_cached(&sc, dst, &out_n, start, (int64_t)(p - start));
                 start = p + 1;
             }
             p++;
         }
-        q_str_split_put(dst, &out_n, slab, stride, &si, start, (int64_t)(end - start));
+        q_str_split_put_cached(&sc, dst, &out_n, start, (int64_t)(end - start));
         a->len = out_n;
         return a;
     }
@@ -3699,6 +4064,7 @@ QUILL_EXPORT void q_arr_insert_raw(QArr *a, int64_t i, const void *elem) {
 
 /* ---------- json ---------- */
 #define Q_JSON_OBJ_INLINE 6
+#define Q_JSON_ARR_INLINE 4
 /* Small objects/arrays stay in compact pooled blocks with linear lookup;
    larger ones are promoted to QMap/QArr. Six keys cover common flat records
    without promoting them to a hash table. */
@@ -3708,7 +4074,7 @@ typedef struct QJObj {
     int32_t len;
 } QJObj;
 typedef struct QJArr {
-    QJson *vals[8];
+    QJson *vals[Q_JSON_ARR_INLINE];
     int32_t len;
 } QJArr;
 struct QJson {
@@ -3734,13 +4100,20 @@ struct QJson {
 
 static void q_pool_tls_cleanup(QPoolTLS *t) {
     if (!t) return;
+    t->cache_ok = false;
+    for (int i = 0; i < Q_STR_INTERN_SLOTS; i++) {
+        QStr s = t->str_intern[i];
+        t->str_intern[i] = NULL;
+        if (s) q_str_release(s);
+    }
+    t->str_intern_len = 0;
     for (int cls = 0; cls < Q_STR_POOL_CLASSES; cls++) {
         QStr s = t->str_pool[cls];
         t->str_pool[cls] = NULL;
         t->str_pool_len[cls] = 0;
         while (s) {
             QStr next;
-            memcpy(&next, s, sizeof next);
+            memcpy(&next, (const void *)s, sizeof next);
             free(s);
             s = next;
         }
@@ -3926,7 +4299,7 @@ static inline void q_json_arr_append_owned(QJson *j, QJson *val) {
         return;
     }
     QJArr *r = j->u.r;
-    if (r->len == 8) {
+    if (r->len == Q_JSON_ARR_INLINE) {
         q_json_promote_arr(j);
         q_arr_push_raw(j->u.a, &val);
         return;
@@ -4074,6 +4447,7 @@ QUILL_EXPORT QJson *q_json_intv(int64_t v) { QJson *j = q_json_alloc_kind(QJ_INT
 QUILL_EXPORT QJson *q_json_floatv(double v) { QJson *j = q_json_alloc_kind(QJ_FLOAT); j->u.f = v; return j; }
 QUILL_EXPORT QJson *q_json_strv(QStr v) {
     if (v == NULL) q_panic_c("json string must not be NULL", 0);
+    if (v->len > 0 && v->len <= Q_STR_INTERN_MAX_LEN) v = q_str_intern_short(v);
     QJson *j = q_json_alloc_kind(QJ_STR);
     j->u.s = v;
     return j;
@@ -4105,7 +4479,79 @@ typedef struct {
     const char *end;
     bool failed;
     char err[200];
+    QStr *keys;
+    int64_t keys_cap;
+    int64_t keys_len;
+    /* Bounded intern cache for short string values: repeated enum/flag/tag
+       values share one immutable QStr instead of allocating one per token. */
+    QStr vals[64];
+    int64_t vals_len;
 } QJP;
+
+static void qjp_keys_free(QJP *s) {
+    for (int64_t i = 0; i < 64; i++) {
+        if (s->vals[i]) q_str_release(s->vals[i]);
+        s->vals[i] = NULL;
+    }
+    s->vals_len = 0;
+    if (!s->keys) return;
+    for (int64_t i = 0; i < s->keys_cap; i++)
+        if (s->keys[i]) q_str_release(s->keys[i]);
+    free(s->keys);
+    s->keys = NULL;
+    s->keys_cap = 0;
+    s->keys_len = 0;
+}
+
+static void qjp_keys_grow(QJP *s) {
+    int64_t ncap = s->keys_cap ? q_mul_checked(s->keys_cap, 2) : 16;
+    QStr *nt = (QStr *)calloc((size_t)ncap, sizeof(QStr));
+    if (!nt) oom();
+    uint64_t mask = (uint64_t)(ncap - 1);
+    for (int64_t i = 0; i < s->keys_cap; i++) {
+        QStr k = s->keys[i];
+        if (!k) continue;
+        uint64_t h = q_hash_str_key(k->data, k->len) & mask;
+        while (nt[h]) h = (h + 1) & mask;
+        nt[h] = k;
+    }
+    free(s->keys);
+    s->keys = nt;
+    s->keys_cap = ncap;
+}
+
+static QStr qjp_key_raw(QJP *s, const char *data, int64_t len) {
+    if ((s->keys_len + 1) * 4 >= s->keys_cap * 3) qjp_keys_grow(s);
+    uint64_t mask = (uint64_t)(s->keys_cap - 1);
+    uint64_t h = q_hash_str_key(data, len) & mask;
+    while (s->keys[h]) {
+        QStr k = s->keys[h];
+        if (k->len == len && (len == 0 || memcmp(k->data, data, (size_t)len) == 0))
+            return k;
+        h = (h + 1) & mask;
+    }
+    QStr k = q_str_new(data, len);
+    s->keys[h] = k;
+    s->keys_len++;
+    return k;
+}
+
+static QStr qjp_key_take(QJP *s, QStr key) {
+    if ((s->keys_len + 1) * 4 >= s->keys_cap * 3) qjp_keys_grow(s);
+    uint64_t mask = (uint64_t)(s->keys_cap - 1);
+    uint64_t h = q_hash_str_key(key->data, key->len) & mask;
+    while (s->keys[h]) {
+        QStr k = s->keys[h];
+        if (q_str_eq(k, key)) {
+            q_str_release(key);
+            return k;
+        }
+        h = (h + 1) & mask;
+    }
+    s->keys[h] = key;
+    s->keys_len++;
+    return key;
+}
 
 static QJson *qjp_fail(QJP *s, const char *msg, const char *p) {
     if (!s->failed) {
@@ -4227,6 +4673,51 @@ static QStr qjp_string(QJP *s) {
     free(buf);
     return r;
 }
+
+static QStr qjp_intern_short(QJP *s, QStr v) {
+    if (v->len <= 0 || v->len > 4) return v;
+    if (s->vals_len >= 48) return v; /* stop probing once the cache is mostly full */
+    uint64_t mask = 63;
+    uint64_t h = q_hash_str_key(v->data, v->len) & mask;
+    while (s->vals[h]) {
+        QStr k = s->vals[h];
+        if (k->len == v->len && memcmp(k->data, v->data, (size_t)v->len) == 0) {
+            q_str_release(v);
+            return q_str_retain(k);
+        }
+        h = (h + 1) & mask;
+    }
+    s->vals[h] = v; /* cache owns this reference until parse cleanup */
+    s->vals_len++;
+    return q_str_retain(v);
+}
+
+static QStr qjp_key(QJP *s) {
+    if (s->p >= s->end || *s->p != '"') { qjp_fail(s, "expected string", s->p); return NULL; }
+    const char *start = s->p + 1;
+    const char *q = start;
+    while (q < s->end) {
+        unsigned char c = (unsigned char)*q;
+        if (c == '"') {
+            int64_t len = (int64_t)(q - start);
+            s->p = q + 1;
+            return q_str_retain(qjp_key_raw(s, start, len));
+        }
+        if (c == '\\' || c < 0x20) break;
+        if (c >= 0x80) {
+            uint32_t cp = 0;
+            int k = q_utf8_decode_one((const unsigned char *)q, (int64_t)(s->end - q), &cp);
+            if (k <= 0) break;
+            q += k;
+            continue;
+        }
+        q++;
+    }
+    QStr key = qjp_string(s);
+    if (!key) return NULL;
+    return q_str_retain(qjp_key_take(s, key));
+}
+
 static QJson *qjp_value(QJP *s, int depth);
 static QJson *qjp_value(QJP *s, int depth) {
     if (depth > Q_JSON_MAX_DEPTH) { qjp_fail(s, "nesting too deep", s->p); return NULL; }
@@ -4235,7 +4726,8 @@ static QJson *qjp_value(QJP *s, int depth) {
     char c = *s->p;
     if (c == '"') {
         QStr str = qjp_string(s);
-        return str ? q_json_strv(str) : NULL;
+        if (!str) return NULL;
+        return q_json_strv(qjp_intern_short(s, str));
     }
     if (c == '{') {
         s->p++;
@@ -4244,7 +4736,7 @@ static QJson *qjp_value(QJP *s, int depth) {
         if (s->p < s->end && *s->p == '}') { s->p++; return j; }
         for (;;) {
             qjp_ws(s);
-            QStr key = qjp_string(s);
+            QStr key = qjp_key(s);
             if (!key) { q_json_release(j); return NULL; }
             qjp_ws(s);
             if (s->p >= s->end || *s->p != ':') {
@@ -4491,9 +4983,10 @@ QUILL_EXPORT bool q_json_is_valid(QStr s) {
 Q_NOINLINE QUILL_EXPORT QJson *q_json_try_parse(QStr s, QStr *err) {
     if (err) *err = NULL;
     if (s == NULL) q_panic_c("json string must not be NULL", 0);
-    QJP p = { s->data, s->data, s->data + s->len, false, {0} };
+    QJP p = { s->data, s->data, s->data + s->len, false, {0}, NULL, 0, 0, {0}, 0 };
     QJson *j = qjp_value(&p, 0);
     if (!j) {
+        qjp_keys_free(&p);
         if (err) *err = q_str_new(p.err, (int64_t)strlen(p.err));
         return NULL;
     }
@@ -4501,9 +4994,11 @@ Q_NOINLINE QUILL_EXPORT QJson *q_json_try_parse(QStr s, QStr *err) {
     if (p.p < p.end) {
         q_json_release(j);
         qjp_fail(&p, "trailing characters", p.p);
+        qjp_keys_free(&p);
         if (err) *err = q_str_new(p.err, (int64_t)strlen(p.err));
         return NULL;
     }
+    qjp_keys_free(&p);
     return j;
 }
 
@@ -4827,6 +5322,12 @@ static void q_json_stack_reserve(QJson ***pstack, int64_t *pcap, QJson **local,
     *pcap = ncap;
 }
 
+static inline void q_json_reaches_push(QJson ***pstack, int64_t *pcap, QJson **local,
+                                       int64_t *psp, QJson *c) {
+    if (*psp == *pcap) q_json_stack_reserve(pstack, pcap, local, *psp, q_add_checked(*psp, 1));
+    (*pstack)[(*psp)++] = c;
+}
+
 /* Always-compiled iterative DFS. The explicit stack and the per-call seen set
    keep deep graphs from overflowing the C stack, preserve shared-DAG
    visit-once semantics, and avoid mutating QJson nodes during concurrent
@@ -4834,6 +5335,9 @@ static void q_json_stack_reserve(QJson ***pstack, int64_t *pcap, QJson **local,
 static bool q_json_reaches(QJson *from, QJson *target) {
     if (!from) return false;
     if (from == target) return true;
+    /* Scalars are leaves and can only be reached as a direct child of a
+       container, which the child check below covers. */
+    if (from->kind < QJ_ARR) return false;
     QJsonSeen seen;
     q_json_seen_init(&seen);
     QJson *local[64];
@@ -4842,7 +5346,7 @@ static bool q_json_reaches(QJson *from, QJson *target) {
     int64_t cap = 64;
     bool found = false;
     stack[sp++] = from;
-    while (sp > 0) {
+    while (sp > 0 && !found) {
         QJson *cur = stack[--sp];
         if (!cur) continue;
         if (cur == target) { found = true; break; }
@@ -4850,34 +5354,34 @@ static bool q_json_reaches(QJson *from, QJson *target) {
         if (cur->kind == QJ_ARR) {
             if (cur->compact) {
                 QJArr *r = cur->u.r;
-                q_json_stack_reserve(&stack, &cap, local, sp, q_add_checked(sp, r->len));
                 for (int32_t i = 0; i < r->len; i++) {
                     QJson *c = r->vals[i];
-                    if (c) stack[sp++] = c;
+                    if (c == target) { found = true; break; }
+                    if (c && c->kind >= QJ_ARR) q_json_reaches_push(&stack, &cap, local, &sp, c);
                 }
             } else {
                 QArr *a = cur->u.a;
-                q_json_stack_reserve(&stack, &cap, local, sp, q_add_checked(sp, a->len));
                 for (int64_t i = 0; i < a->len; i++) {
                     QJson *c = *(QJson **)q_arr_at_raw(a, i);
-                    if (c) stack[sp++] = c;
+                    if (c == target) { found = true; break; }
+                    if (c && c->kind >= QJ_ARR) q_json_reaches_push(&stack, &cap, local, &sp, c);
                 }
             }
         } else if (cur->kind == QJ_OBJ) {
             if (cur->compact) {
                 QJObj *o = cur->u.o;
-                q_json_stack_reserve(&stack, &cap, local, sp, q_add_checked(sp, o->len));
                 for (int32_t i = 0; i < o->len; i++) {
                     QJson *c = o->vals[i];
-                    if (c) stack[sp++] = c;
+                    if (c == target) { found = true; break; }
+                    if (c && c->kind >= QJ_ARR) q_json_reaches_push(&stack, &cap, local, &sp, c);
                 }
             } else {
                 QMap *m = cur->u.m;
-                q_json_stack_reserve(&stack, &cap, local, sp, q_add_checked(sp, m->len));
                 for (int64_t i = 0; i < m->cap; i++) {
                     if (m->ctrl[i] >= Q_CTRL_EMPTY || m->vkind != QK_JSON) continue;
                     QJson *c = *(QJson **)q_map_val_ptr(m, i);
-                    if (c) stack[sp++] = c;
+                    if (c == target) { found = true; break; }
+                    if (c && c->kind >= QJ_ARR) q_json_reaches_push(&stack, &cap, local, &sp, c);
                 }
             }
         }
@@ -4894,7 +5398,8 @@ QUILL_EXPORT void q_json_obj_set(QJson *j, QStr key, QJson *val) {
     /* A typed Quill JSON null is a QJ_NULL node; C NULL is never a valid child. */
     if (val == NULL) q_panic_c("json object value must not be NULL", 0);
     if (val == j) q_panic_c("cycle: json object contains itself", 0);
-    if (q_json_reaches(val, j)) q_panic_c("cycle: json object would contain itself indirectly", 0);
+    if (q_json_reaches(val, j))
+        q_panic_c("cycle: json object would contain itself indirectly", 0);
     q_json_obj_set_impl(j, key, val, true);
     q_json_release(val); /* transfer ownership into the object */
 }
@@ -4903,19 +5408,31 @@ QUILL_EXPORT void q_json_arr_push(QJson *j, QJson *val) {
     if (j->kind != QJ_ARR) q_panic_c("json value is not an array", 0);
     if (val == NULL) q_panic_c("json array value must not be NULL", 0);
     if (val == j) q_panic_c("cycle: json array contains itself", 0);
-    if (q_json_reaches(val, j)) q_panic_c("cycle: json array would contain itself indirectly", 0);
+    if (q_json_reaches(val, j))
+        q_panic_c("cycle: json array would contain itself indirectly", 0);
     q_json_arr_append_owned(j, val);
 }
+#define Q_JSON_KIND_STR(id, lit, n) \
+    static struct { int64_t rc, len, cap; char data[(n) + 1]; } q_jkind_##id = \
+        { Q_RC_IMMORTAL, (n), (n), lit }
+Q_JSON_KIND_STR(null, "null", 4);
+Q_JSON_KIND_STR(bool, "bool", 4);
+Q_JSON_KIND_STR(int, "int", 3);
+Q_JSON_KIND_STR(float, "float", 5);
+Q_JSON_KIND_STR(str, "str", 3);
+Q_JSON_KIND_STR(array, "array", 5);
+Q_JSON_KIND_STR(object, "object", 6);
+#undef Q_JSON_KIND_STR
 QUILL_EXPORT QStr q_json_kind_name(QJson *j) {
     if (j == NULL) q_panic_c("json value must not be NULL", 0);
     switch (j->kind) {
-        case QJ_NULL: return q_str_new("null", 4);
-        case QJ_BOOL: return q_str_new("bool", 4);
-        case QJ_INT: return q_str_new("int", 3);
-        case QJ_FLOAT: return q_str_new("float", 5);
-        case QJ_STR: return q_str_new("str", 3);
-        case QJ_ARR: return q_str_new("array", 5);
-        case QJ_OBJ: return q_str_new("object", 6);
+        case QJ_NULL: return (QStr)&q_jkind_null;
+        case QJ_BOOL: return (QStr)&q_jkind_bool;
+        case QJ_INT: return (QStr)&q_jkind_int;
+        case QJ_FLOAT: return (QStr)&q_jkind_float;
+        case QJ_STR: return (QStr)&q_jkind_str;
+        case QJ_ARR: return (QStr)&q_jkind_array;
+        case QJ_OBJ: return (QStr)&q_jkind_object;
         default: return q_empty_str;
     }
 }
@@ -5377,7 +5894,7 @@ static int64_t q_tcp_connect_impl(QStr host, int64_t port, int64_t timeout_ms, b
     q_net_init();
     char *h = (char *)malloc((size_t)host->len + 1);
     if (!h) return -1;
-    if (host->len > 0 && host->data) memcpy(h, host->data, (size_t)host->len);
+    if (host->len > 0) memcpy(h, host->data, (size_t)host->len);
     h[host->len] = 0;
     char portbuf[32];
     snprintf(portbuf, sizeof portbuf, "%lld", (long long)port);

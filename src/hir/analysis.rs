@@ -549,38 +549,43 @@ fn compute_move_plan(prog: &HirProgram, body: &mut HirBody, ensures_locals: &Has
     let root_stmts = body.root_stmts.clone();
     let tail = body.tail;
 
-    // For each position `i`, compute the set of locals referenced strictly after `i`
-    // (reverse cumulative scan — O(N) over root_stmts).
+    // Reverse scan: `live` holds locals referenced strictly after position i.
     let n = root_stmts.len();
-    let mut live_after: Vec<HashSet<LocalId>> = vec![HashSet::new(); n];
-    let mut running: HashSet<LocalId> = tail
+    let mut stmt_locals: Vec<HashSet<LocalId>> = Vec::with_capacity(n);
+    for &sid in &root_stmts {
+        let mut set = HashSet::new();
+        collect_stmt_locals(body, sid, &mut set);
+        stmt_locals.push(set);
+    }
+    let mut live: HashSet<LocalId> = tail
         .map(|t| collect_expr_locals(body, &[t]))
         .unwrap_or_default();
+    let mut moves: Vec<(StmtId, LocalId)> = Vec::new();
     for i in (0..n).rev() {
-        live_after[i] = running.clone();
-        collect_stmt_locals(body, root_stmts[i], &mut running);
-    }
-
-    for (i, &sid) in root_stmts.iter().enumerate() {
+        let sid = root_stmts[i];
         match body.stmts[sid].kind {
             HirStmtKind::Let { init, .. } => {
                 if let HirExprKind::Local(src) = body.exprs[init].kind {
                     if can_move_local(prog, body, src, ensures_locals)
-                        && !live_after[i].contains(&src)
+                        && !live.contains(&src)
                     {
-                        body.move_plan.entry(sid).or_default().push(src);
+                        moves.push((sid, src));
                     }
                 }
             }
             HirStmtKind::Return(Some(e)) => {
                 if let HirExprKind::Local(src) = body.exprs[e].kind {
                     if can_move_local(prog, body, src, ensures_locals) {
-                        body.move_plan.entry(sid).or_default().push(src);
+                        moves.push((sid, src));
                     }
                 }
             }
             _ => {}
         }
+        live.extend(stmt_locals[i].iter().copied());
+    }
+    for (sid, src) in moves {
+        body.move_plan.entry(sid).or_default().push(src);
     }
 
     if let Some(t) = tail {

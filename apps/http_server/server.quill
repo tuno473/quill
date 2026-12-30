@@ -404,12 +404,23 @@ fn main() {
             exit(1);
         }
     }
-    let h1 = thread.spawn(|| { worker(); });
-    let h2 = thread.spawn(|| { worker(); });
-    let h3 = thread.spawn(|| { worker(); });
-    let h4 = thread.spawn(|| { worker(); });
-    thread.join(h1);
-    thread.join(h2);
-    thread.join(h3);
-    thread.join(h4);
+    // Fixed pool of blocking workers. Each connection is already bounded by
+    // request deadlines and drain limits; a larger pool keeps bursts of slow
+    // clients from occupying every worker and delaying new fast requests.
+    let worker_target = 64;
+    var spawned = 0;
+    var last = -1;
+    while spawned < worker_target {
+        let h = thread.spawn(|| { worker(); });
+        if h < 0 {
+            break;
+        }
+        last = h;
+        spawned += 1;
+    }
+    if last < 0 {
+        eprint("error: cannot start worker");
+        exit(1);
+    }
+    thread.join(last);
 }

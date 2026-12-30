@@ -41,6 +41,38 @@ assert st["ci95_ms"] == st["median_ci95_ms"], st
 assert st["ci95_method"].startswith("exact distribution-free"), st
 assert st["mean_ci95_ms"] != st["median_ci95_ms"], st
 
+# Paired-by-round bootstrap: a constant per-round difference or ratio must
+# collapse to a zero-width interval (independent resampling would not do so),
+# and the same seed must reproduce the exact result.
+rounds = list(range(1, 16))
+paired_diff = suite_run.paired_bootstrap(
+    rounds, [x + 5 for x in rounds], resamples=2000, seed=11
+)
+assert paired_diff["difference_ms"] == 5.0, paired_diff
+assert paired_diff["difference_ci95_ms"] == [5.0, 5.0], paired_diff
+assert paired_diff["ratio"] == 1.625, paired_diff
+assert paired_diff["ratio_ci95"][0] <= paired_diff["ratio"] <= paired_diff["ratio_ci95"][1], paired_diff
+
+paired_ratio = suite_run.paired_bootstrap(
+    rounds, [2 * x for x in rounds], resamples=2000, seed=11
+)
+assert paired_ratio["difference_ms"] == 8.0, paired_ratio
+assert paired_ratio["ratio"] == 2.0, paired_ratio
+assert paired_ratio["ratio_ci95"] == [2.0, 2.0], paired_ratio
+assert paired_ratio["speedup"] == 0.5, paired_ratio
+assert paired_ratio["speedup_ci95"] == [0.5, 0.5], paired_ratio
+
+assert suite_run.paired_bootstrap(rounds, [2 * x for x in rounds], resamples=200, seed=7) == (
+    suite_run.paired_bootstrap(rounds, [2 * x for x in rounds], resamples=200, seed=7)
+)
+for bad in (([1], [1, 2]), ([], [])):
+    try:
+        suite_run.paired_bootstrap(*bad)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(f"paired_bootstrap accepted invalid input {bad}")
+
 # Only complete blocks of n rotations guarantee every position once per block;
 # with 4 implementations and 12 rounds, each language must appear in each
 # position of every 4-round block exactly once.
@@ -68,4 +100,55 @@ mon = apps_bench.EnvMonitor(interval=0.05)
 mon.start()
 mon.stop()
 assert mon.samples and mon.samples[0]["t_s"] >= 0, mon.samples
+assert mon.violation is None, mon.violation
+hot = apps_bench.EnvMonitor(interval=0.05, max_temp_c=95.0)
+original_temp = apps_bench.suite_run.read_package_temp_c
+apps_bench.suite_run.read_package_temp_c = lambda: 96.0
+try:
+    hot.start()
+    hot.stop()
+finally:
+    apps_bench.suite_run.read_package_temp_c = original_temp
+assert hot.violation and "96.0" in hot.violation and "95.0" in hot.violation, hot.violation
+
+# Compiler selection: a single --cc applies the same C compiler to Quill and
+# the C port (and its matching C++ driver), and is recorded in metadata.
+assert suite_run.cpp_driver("gcc") == "g++", suite_run.cpp_driver("gcc")
+assert suite_run.cpp_driver("clang") == "clang++", suite_run.cpp_driver("clang")
+assert suite_run.cpp_driver("/usr/bin/clang-23") == "/usr/bin/clang++-23"
+chosen = suite_run.selected_compilers("clang")
+assert chosen == {"quill": "clang", "c": "clang", "cpp": "clang++"}, chosen
+flags = suite_run.compiler_flags("clang")
+assert flags["quill"].startswith("--release (clang ") and "clang++" in flags["cpp"], flags
+
+# Thermal gate: at the threshold is allowed, above it aborts, disabled accepts
+# any reading, and telemetry sampling enforces the default gate.
+assert suite_run.check_thermal_gate(95.0, 95.0) == 95.0
+assert suite_run.check_thermal_gate(120.0, None) == 120.0
+assert suite_run.check_thermal_gate(120.0, 0) == 120.0
+try:
+    suite_run.check_thermal_gate(95.1, 95.0, "selfcheck")
+except suite_run.ThermalThrottleError as exc:
+    assert "95.1" in str(exc) and "selfcheck" in str(exc), str(exc)
+else:
+    raise AssertionError("thermal gate accepted 95.1 C > 95.0 C")
+
+original_temp = suite_run.read_package_temp_c
+suite_run.read_package_temp_c = lambda: 96.0
+try:
+    for call_args in (("", 95.0, "selfcheck"), ("",)):
+        telemetry = suite_run.new_telemetry()
+        try:
+            suite_run.sample_telemetry(telemetry, *call_args)
+        except suite_run.ThermalThrottleError:
+            assert telemetry["package_temp_c"] == [96.0], telemetry
+        else:
+            raise AssertionError(f"sample_telemetry{call_args!r} did not enforce the thermal gate")
+    telemetry = suite_run.new_telemetry()
+    suite_run.sample_telemetry(telemetry, "", None, "selfcheck-disabled")
+    assert telemetry["package_temp_c"] == [96.0], telemetry
+    assert telemetry["loadavg_1m"], telemetry
+finally:
+    suite_run.read_package_temp_c = original_temp
+
 print("PASS benchmark harness self-check")

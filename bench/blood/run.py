@@ -56,8 +56,21 @@ def main():
     parser.add_argument("--taskset", default="", help="optional CPU list, passed to taskset -c")
     parser.add_argument("--cool-below", type=float, default=None, help="wait until package temp <= C between workloads")
     parser.add_argument("--cool-timeout", type=float, default=120.0, help="max seconds to wait for cooling")
+    parser.add_argument(
+        "--max-temp-c",
+        type=float,
+        default=float(os.environ.get("BENCH_MAX_TEMP_C", str(suite.THERMAL_GATE_C))),
+        help=f"abort if CPU package temp > C (default {suite.THERMAL_GATE_C:g}; <=0 disables)",
+    )
     parser.add_argument("--seed", type=int, default=20261230, help="seed for balanced execution-order randomization")
+    parser.add_argument(
+        "--cc",
+        default=None,
+        help="C compiler passed to Quill (--cc=...); default uses Quill's find_cc()",
+    )
     args = parser.parse_args()
+    max_temp_c = args.max_temp_c if args.max_temp_c is not None and args.max_temp_c > 0 else None
+    suite.check_thermal_gate(suite.read_package_temp_c(), max_temp_c, "startup")
     if not args.blood:
         raise SystemExit("blood not found: pass --blood PATH or set BLOOD")
     if not os.path.exists(QUILL):
@@ -65,6 +78,7 @@ def main():
 
     source = suite.source_state()
     sysmeta = suite.system_meta(args.taskset)
+    chosen = suite.selected_compilers(args.cc)
     report = {
         "meta": {
             "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -85,14 +99,18 @@ def main():
             "taskset": args.taskset or None,
             "cool_below_c": args.cool_below,
             "cool_timeout_s": args.cool_timeout,
+            "thermal_gate_c": max_temp_c,
+            "cc_override": args.cc,
+            "selected_compilers": chosen,
             "order": {
                 "seed": args.seed,
                 "algorithm": "ABBA/BAAB randomized pairs",
                 "workload_order": list(QUILL_SRC),
             },
-            "quill_flags": "--release (cc -std=c11 -O3 -DNDEBUG -flto; no --native)",
+            "quill_flags": suite.compiler_flags(args.cc)["quill"] + "; no --native",
             "quill_target": "default portable x86-64 (no --native)",
-            "quill_cc": suite.get_version(["cc", "--version"]),
+            "quill_cc": chosen["quill"],
+            "quill_cc_version": suite.get_version([chosen["quill"], "--version"]),
             "blood_flags": "blood build default release (LTO off; scalar functions use @overflow(wrap); BLOOD_CC/BLOOD_CPU respected)",
             "scalar_overflow_policy": (
                 "64-bit signed two's-complement wrapping on scalar workloads: "
@@ -110,7 +128,15 @@ def main():
             "compilers": {
                 "quill": suite.get_version([QUILL, "--version"]),
                 "blood": suite.get_version([args.blood, "--version"]),
+                "selected": {
+                    "quill_cc": {
+                        "command": chosen["quill"],
+                        "version": suite.get_version([chosen["quill"], "--version"]),
+                    },
+                },
                 "cc": suite.get_version(["cc", "--version"]),
+                "gcc": suite.get_version(["gcc", "--version"]),
+                "clang": suite.get_version(["clang", "--version"]),
                 "blood_cc": suite.get_version(
                     [os.environ.get("BLOOD_CC") or "cc", "--version"]
                 ),
@@ -131,24 +157,33 @@ def main():
     with tempfile.TemporaryDirectory(prefix="quill_blood_bench_") as work_dir:
         helper = suite.build_rss_helper(work_dir)
         for name, qsrc in QUILL_SRC.items():
+            suite.check_thermal_gate(suite.read_package_temp_c(), max_temp_c, f"{name} start")
             cooled_c = suite.wait_for_cool(args.cool_below, args.cool_timeout) if args.cool_below is not None else None
+            suite.check_thermal_gate(suite.read_package_temp_c(), max_temp_c, f"{name} after cool wait")
             execution_order = suite.make_execution_order(
                 ["quill", "blood"], args.warmup, args.rounds, args.seed, name
             )
             print(f"\n== {name} order_seed={execution_order['seed']} order={execution_order['scheme']} cool_before={cooled_c} C")
-            qbin, _, qwarm, qsize = suite.compile_entry("quill", qsrc, work_dir)
+            suite.check_thermal_gate(suite.read_package_temp_c(), max_temp_c, f"{name}/quill before compile")
+            qbin, _, qwarm, qsize = suite.compile_entry(
+                "quill", qsrc, work_dir, cc_choice=args.cc
+            )
+            suite.check_thermal_gate(suite.read_package_temp_c(), max_temp_c, f"{name}/quill after compile")
+            suite.check_thermal_gate(suite.read_package_temp_c(), max_temp_c, f"{name}/blood before compile")
             bbin, bbuild, bsize = build_blood(args.blood, work_dir, name)
+            suite.check_thermal_gate(suite.read_package_temp_c(), max_temp_c, f"{name}/blood after compile")
             bins = {"quill": qbin, "blood": bbin}
             telemetry = suite.new_telemetry()
 
             def run_one(lang):
-                suite.sample_telemetry(telemetry, args.taskset)
+                suite.sample_telemetry(telemetry, args.taskset, max_temp_c, f"{name}/{lang} before")
                 result = suite.run_with_rss(helper, bins[lang], args.taskset)
-                suite.sample_telemetry(telemetry, args.taskset)
+                suite.sample_telemetry(telemetry, args.taskset, max_temp_c, f"{name}/{lang} after")
                 return result
 
             data = {
                 lang: {
+                    "compiler": chosen["quill"] if lang == "quill" else "blood",
                     "binary_bytes": os.path.getsize(path),
                     "binary_sha256": suite.file_sha256(path),
                     "build_ms": qwarm if lang == "quill" else bbuild,
@@ -195,4 +230,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except suite.ThermalThrottleError as exc:
+        print(f"\nABORT: thermal gate: {exc}", file=sys.stderr)
+        raise SystemExit(3)

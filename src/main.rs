@@ -1,4 +1,5 @@
 mod ast;
+mod cache;
 mod fmt;
 mod codegen;
 mod hir;
@@ -6,6 +7,7 @@ mod lexer;
 mod lint;
 mod lsp;
 mod parser;
+mod prof;
 mod transform;
 
 use ast::{Program, Ty};
@@ -228,6 +230,7 @@ fn resolve_entry(rest: &[String]) -> Option<(PathBuf, PathBuf)> {
 }
 
 fn lex_and_parse(src: &str, file: &str) -> Result<Program, Vec<Diagnostic>> {
+    let t_lex = std::time::Instant::now();
     let mut lx = lexer::Lexer::new(src);
     let toks = match lx.lex() {
         Ok(t) => t,
@@ -235,9 +238,14 @@ fn lex_and_parse(src: &str, file: &str) -> Result<Program, Vec<Diagnostic>> {
             return Err(vec![Diagnostic { code: "E000", msg: e.msg, span: e.span, hint: None, file: file.to_string() }]);
         }
     };
+    prof::report_file("lex", file, t_lex);
+    let t_parse = std::time::Instant::now();
     let mut p = parser::Parser::new(toks);
     match p.parse_program() {
-        Ok(prog) => Ok(prog),
+        Ok(prog) => {
+            prof::report_file("parse", file, t_parse);
+            Ok(prog)
+        }
         Err(e) => Err(vec![Diagnostic { code: e.code, msg: e.msg, span: e.span, hint: None, file: file.to_string() }]),
     }
 }
@@ -470,6 +478,7 @@ pub(crate) fn load_programs_overlay(
         }
         seen.insert(module.clone(), file.clone());
         let canon = fs::canonicalize(&file).unwrap_or_else(|_| file.clone());
+        let t_read = std::time::Instant::now();
         let src = if let Some(buf) = overlay.get(&canon) {
             buf.clone()
         } else {
@@ -487,8 +496,11 @@ pub(crate) fn load_programs_overlay(
             }
         };
         let file_str = file.to_string_lossy().to_string();
+        prof::report_file("read", &module, t_read);
         let mut prog = lex_and_parse(&src, &file_str)?;
+        let t_transform = std::time::Instant::now();
         let tdiags = transform::transform_program(&mut prog, &file_str);
+        prof::report_file("transform", &module, t_transform);
         if !tdiags.is_empty() {
             return Err(tdiags);
         }
@@ -640,7 +652,10 @@ fn find_cc(preferred: &Option<String>) -> String {
             return c;
         }
     }
-    let candidates = if cfg!(windows) { vec!["gcc", "clang", "cc"] } else { vec!["cc", "gcc", "clang"] };
+    // Prefer Clang on Unix: its if-conversion (cmov) of branchy scalar loops
+    // beats GCC on scalar_branch/scalar_neg_div with the same C11 output, and
+    // it still links -flto. Windows keeps MinGW GCC first.
+    let candidates = if cfg!(windows) { vec!["gcc", "clang", "cc"] } else { vec!["clang", "cc", "gcc"] };
     for c in candidates {
         if Command::new(c).arg("--version").output().map(|o| o.status.success()).unwrap_or(false) {
             return c.to_string();
@@ -655,6 +670,14 @@ fn cc_is_gcc(cc: &str) -> bool {
     };
     let v = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
     (v.contains("gcc") || v.contains("free software foundation")) && !v.contains("clang")
+}
+
+fn cc_is_clang(cc: &str) -> bool {
+    Command::new(cc)
+        .arg("--version")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_ascii_lowercase().contains("clang"))
+        .unwrap_or(false)
 }
 
 // Every build writes into the shared <root>/.quill cache (runtime sources,
@@ -1097,6 +1120,8 @@ fn ensure_runtime(cache: &Path) -> Result<PathBuf, String> {
 
 fn build_binary(entry: &Path, root: &Path, flags: &Flags, quiet: bool) -> Result<PathBuf, i32> {
     let root = if root.is_file() { root.parent().unwrap_or(root).to_path_buf() } else { root.to_path_buf() };
+    let t_total = std::time::Instant::now();
+    let t_load = std::time::Instant::now();
     let loaded = match load_programs(entry, &root) {
         Ok(l) => l,
         Err(errs) => {
@@ -1104,7 +1129,10 @@ fn build_binary(entry: &Path, root: &Path, flags: &Flags, quiet: bool) -> Result
             return Err(1);
         }
     };
+    prof::report("load_programs", t_load);
     let use_legacy = env::var("QUILL_BACKEND").as_deref() == Ok("legacy");
+    let t_codegen = std::time::Instant::now();
+    let mut split: Option<codegen::hir_gen::CSplit> = None;
     let (c_src, exported_names) = if use_legacy {
         let mut progs: Vec<(String, Program)> = Vec::new();
         let mut mod_files: HashMap<String, String> = HashMap::new();
@@ -1141,31 +1169,43 @@ fn build_binary(entry: &Path, root: &Path, flags: &Flags, quiet: bool) -> Result
             .find(|(m, _, _)| m.is_empty())
             .map(|(_, _, f)| f.clone())
             .unwrap_or_else(|| entry.to_string_lossy().to_string());
+        let t_hir = std::time::Instant::now();
         let inputs = hir::ModuleInput::from_loaded(&loaded);
         let (prog, errs) = hir::lower_check_and_analyze(&inputs);
         if !errs.is_empty() {
             report_errors(&errs, &root_f, flags.json);
             return Err(1);
         }
+        prof::report("hir+analyze", t_hir);
+        let t_verify = std::time::Instant::now();
         if let Err(verrs) = hir::verify::verify_hir_post_m4(&prog) {
             let ice_diags: Vec<Diagnostic> =
                 verrs.iter().map(|e| e.to_diagnostic(&root_f)).collect();
             report_errors(&ice_diags, &root_f, flags.json);
             return Err(1);
         }
-        let (c_src, cerrs) = codegen::hir_gen::generate_c_with_debug(&prog, flags.debug);
+        prof::report("verify_hir", t_verify);
+        let t_gen = std::time::Instant::now();
+        let (split_gen, cerrs) = codegen::hir_gen::generate_c_split(&prog, flags.debug);
         if !cerrs.is_empty() {
             report_errors(&cerrs, &root_f, flags.json);
             return Err(1);
         }
+        prof::report("hir_codegen", t_gen);
         let exported_names: Vec<String> = prog
             .fns
             .iter()
             .filter(|(_, f)| f.export)
             .map(|(_, f)| f.c_name.clone())
             .collect();
+        let c_src = split_gen.combined.clone();
+        split = Some(split_gen);
         (c_src, exported_names)
     };
+    if use_legacy {
+        prof::report("legacy_codegen", t_codegen);
+    }
+    let t_setup = std::time::Instant::now();
     let cache = root.join(".quill");
     let _lock = match BuildLock::acquire(&cache) {
         Ok(l) => l,
@@ -1204,50 +1244,242 @@ fn build_binary(entry: &Path, root: &Path, flags: &Flags, quiet: bool) -> Result
     let rt_h = rt_tmp_dir.join("quill_rt.h");
     let rt_c = rt_tmp_dir.join("quill_rt.c");
     let gen_c_private = rt_tmp_dir.join(format!("{}.c", stem));
-    for (path, bytes) in [
-        (&rt_h, RT_H.as_bytes()),
-        (&rt_c, RT_C.as_bytes()),
-        (&gen_c_private, c_src.as_bytes()),
-    ] {
+    for (path, bytes) in [(&rt_h, RT_H.as_bytes()), (&rt_c, RT_C.as_bytes())] {
         if let Err(e) = write_new_private(path, bytes) {
             eprintln!("error: {}", e);
             return Err(1);
         }
     }
+    // Incremental builds split the generated C into a shared header plus one
+    // translation unit per module. Each module is compiled to a native object
+    // and cached by a hash of compiler, flags, header and module source;
+    // unchanged modules are reused. `--debug` keeps the single-unit path so
+    // `#line`/DWARF output is unchanged.
+    let incremental = split.is_some() && !flags.debug;
+    let mut mod_objs: Vec<PathBuf> = Vec::new();
+    let mut entry_obj: Option<PathBuf> = None;
+    if incremental {
+        let sp = split.as_ref().unwrap();
+        let header_path = rt_tmp_dir.join("quill_gen.h");
+        if let Err(e) = write_new_private(&header_path, sp.shared.as_bytes()) {
+            eprintln!("error: {}", e);
+            return Err(1);
+        }
+        for (mid, code) in &sp.modules {
+            let src = rt_tmp_dir.join(format!("quill_mod_{}.c", mid));
+            let body = format!("#include \"quill_gen.h\"\n{}", code);
+            if let Err(e) = write_new_private(&src, body.as_bytes()) {
+                eprintln!("error: {}", e);
+                return Err(1);
+            }
+            mod_objs.push(rt_tmp_dir.join(format!("quill_mod_{}.o", mid)));
+        }
+        let src = rt_tmp_dir.join("quill_entry.c");
+        let body = format!("#include \"quill_gen.h\"\n{}", sp.entry);
+        if let Err(e) = write_new_private(&src, body.as_bytes()) {
+            eprintln!("error: {}", e);
+            return Err(1);
+        }
+        entry_obj = Some(rt_tmp_dir.join("quill_entry.o"));
+    } else if let Err(e) = write_new_private(&gen_c_private, c_src.as_bytes()) {
+        eprintln!("error: {}", e);
+        return Err(1);
+    }
+    prof::report("setup+write_sources", t_setup);
+    let t_sym = std::time::Instant::now();
     if let Err(e) = check_exported_symbols(&cc, &rt_tmp_dir, &exported_names) {
         eprintln!("error[E032]: {}", e);
         return Err(1);
     }
+    prof::report("exported_symbol_probe", t_sym);
     let rt_o = rt_tmp_dir.join("quill_rt.o");
     // GCC 16 optimizes this runtime ~5x faster with LTO at -O2. Use it for
     // native default builds too, but not when cross-compiling to Windows:
     // MinGW's lld link pulls long-double libm symbols that fail to resolve.
     let default_lto = !flags.release && !cc_targets_windows(&cc);
-    {
-        let mut rt_cmd = Command::new(&cc);
-        rt_cmd.arg("-std=c11");
-        if !cfg!(windows) {
-            rt_cmd.arg("-pthread");
+    // Clang uses ThinLTO only on the runtime object; user modules stay native
+    // objects. Full ThinLTO across modules was measured faster at play time
+    // but pushed hot links above ~2 s, so it is not used.
+    let thin_lto = cc_is_clang(&cc) && !cc_targets_windows(&cc);
+    let lto_flag = if thin_lto { "-flto=thin" } else { "-flto" };
+    // Build modes (-O2/-flto vs -O3/-DNDEBUG/-flto) are preserved exactly.
+    let mut rt_flags: Vec<String> = vec!["-std=c11".to_string()];
+    if !cfg!(windows) {
+        rt_flags.push("-pthread".to_string());
+    }
+    if flags.release {
+        rt_flags.push("-O3".to_string());
+        rt_flags.push("-DNDEBUG".to_string());
+        rt_flags.push(lto_flag.to_string()); // link-time optimization across runtime and generated code
+    } else {
+        // debug checks stay active because NDEBUG is not defined.
+        rt_flags.push("-O2".to_string());
+        if default_lto {
+            rt_flags.push(lto_flag.to_string());
         }
-        if flags.release {
-            rt_cmd.arg("-O3").arg("-DNDEBUG").arg("-flto"); // link-time optimization across runtime and generated code
+    }
+    if flags.native {
+        rt_flags.push("-march=native".to_string());
+    }
+    let opt = if flags.release { "-O3" } else { "-O2" };
+    if incremental {
+        let t_backend = std::time::Instant::now();
+        let sp = split.as_ref().unwrap();
+        let cache = cache::UserCache::open();
+        let cc_id = if cache.is_some() {
+            cache::compiler_identity(&cc)
         } else {
-            // debug checks stay active because NDEBUG is not defined.
-            rt_cmd.arg("-O2");
-            if default_lto {
-                rt_cmd.arg("-flto");
-            }
+            String::new()
+        };
+        let rt_flags_key = rt_flags.join(" ");
+        let rt_key = cache.as_ref().map(|_| {
+            cache::hash_parts(&[
+                b"quill-rt-v1",
+                cc_id.as_bytes(),
+                rt_flags_key.as_bytes(),
+                RT_H.as_bytes(),
+                RT_C.as_bytes(),
+            ])
+        });
+        let mut mod_flags: Vec<String> = vec!["-std=c11".to_string(), opt.to_string()];
+        if flags.release {
+            mod_flags.push("-DNDEBUG".to_string());
         }
         if flags.native {
-            rt_cmd.arg("-march=native");
+            mod_flags.push("-march=native".to_string());
         }
-        let out = rt_cmd
+        if !cfg!(windows) {
+            mod_flags.push("-pthread".to_string());
+        }
+        let mod_flags_key = mod_flags.join(" ");
+        struct CompileJob {
+            src: PathBuf,
+            obj: PathBuf,
+            args: Vec<String>,
+            key: Option<String>,
+            runtime: bool,
+        }
+        let mut jobs: Vec<CompileJob> = Vec::with_capacity(sp.modules.len() + 2);
+        jobs.push(CompileJob {
+            src: rt_c.clone(),
+            obj: rt_o.clone(),
+            args: rt_flags.clone(),
+            key: rt_key,
+            runtime: true,
+        });
+        for (idx, (mid, code)) in sp.modules.iter().enumerate() {
+            let key = cache.as_ref().map(|_| {
+                cache::hash_parts(&[
+                    b"quill-mod-v1",
+                    cc_id.as_bytes(),
+                    mod_flags_key.as_bytes(),
+                    RT_H.as_bytes(),
+                    sp.shared.as_bytes(),
+                    code.as_bytes(),
+                ])
+            });
+            jobs.push(CompileJob {
+                src: rt_tmp_dir.join(format!("quill_mod_{}.c", mid)),
+                obj: mod_objs[idx].clone(),
+                args: mod_flags.clone(),
+                key,
+                runtime: false,
+            });
+        }
+        let entry_code = &sp.entry;
+        let entry_key = cache.as_ref().map(|_| {
+            cache::hash_parts(&[
+                b"quill-entry-v1",
+                cc_id.as_bytes(),
+                mod_flags_key.as_bytes(),
+                RT_H.as_bytes(),
+                sp.shared.as_bytes(),
+                entry_code.as_bytes(),
+            ])
+        });
+        jobs.push(CompileJob {
+            src: rt_tmp_dir.join("quill_entry.c"),
+            obj: entry_obj.clone().unwrap(),
+            args: mod_flags.clone(),
+            key: entry_key,
+            runtime: false,
+        });
+        let total_jobs = jobs.len();
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .min(total_jobs);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let hits = std::sync::atomic::AtomicUsize::new(0);
+        let results: Vec<std::sync::Mutex<Result<(), String>>> =
+            (0..total_jobs).map(|_| std::sync::Mutex::new(Ok(()))).collect();
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                scope.spawn(|| loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    if i >= jobs.len() {
+                        break;
+                    }
+                    let job = &jobs[i];
+                    if let (Some(c), Some(k)) = (cache.as_ref(), job.key.as_deref()) {
+                        if c.get(k, &job.obj) {
+                            hits.fetch_add(1, Ordering::Relaxed);
+                            continue;
+                        }
+                    }
+                    let out = Command::new(&cc)
+                        .args(&job.args)
+                        .arg("-c")
+                        .arg(&job.src)
+                        .arg("-o")
+                        .arg(&job.obj)
+                        .arg(format!("-I{}", rt_tmp_dir.display()))
+                        .output();
+                    match out {
+                        Ok(o) if o.status.success() => {
+                            if let (Some(c), Some(k)) = (cache.as_ref(), job.key.as_deref()) {
+                                c.put(k, &job.obj);
+                            }
+                        }
+                        Ok(o) => {
+                            *results[i].lock().unwrap() = Err(String::from_utf8_lossy(&o.stderr).into_owned());
+                        }
+                        Err(e) => {
+                            *results[i].lock().unwrap() = Err(format!("\0spawn\0{}", e));
+                        }
+                    }
+                });
+            }
+        });
+        let hit_count = hits.load(Ordering::Relaxed);
+        for (job, r) in jobs.iter().zip(results.into_iter()) {
+            let r = r.into_inner().unwrap();
+            if let Err(msg) = r {
+                if job.runtime {
+                    if let Some(e) = msg.strip_prefix("\0spawn\0") {
+                        eprintln!("error: cannot run C compiler '{}': {}", cc, e);
+                    } else {
+                        eprintln!("error: failed to compile runtime with {}:\n{}", cc, msg);
+                    }
+                } else {
+                    eprintln!("error: C backend failed (this is a compiler bug):\n{}", msg);
+                }
+                return Err(1);
+            }
+        }
+        prof::report("backend_compile", t_backend);
+        prof::report_count("cache_hits", hit_count, total_jobs);
+    } else {
+        let t_rt = std::time::Instant::now();
+        let mut rt_cmd = Command::new(&cc);
+        rt_cmd
+            .args(&rt_flags)
             .arg("-c")
             .arg(&rt_c)
             .arg("-o")
             .arg(&rt_o)
-            .arg(format!("-I{}", rt_tmp_dir.display()))
-            .output();
+            .arg(format!("-I{}", rt_tmp_dir.display()));
+        let out = rt_cmd.output();
         let ok = match out {
             Ok(o) if o.status.success() => true,
             Ok(o) => {
@@ -1262,14 +1494,17 @@ fn build_binary(entry: &Path, root: &Path, flags: &Flags, quiet: bool) -> Result
         if !ok {
             return Err(1);
         }
+        prof::report("runtime_cc_compile", t_rt);
     }
+    let t_rt_sym = std::time::Instant::now();
     if let Err(e) = check_runtime_symbol_collisions(&cc, &rt_o, &exported_names) {
         eprintln!("error[E032]: {}", e);
         return Err(1);
     }
+    prof::report("runtime_symbol_check", t_rt_sym);
+    let t_cc_link = std::time::Instant::now();
     let bin_name = if cfg!(windows) { format!("{}.exe", stem) } else { stem.to_string() };
     let bin = cache.join(&bin_name);
-    let opt = if flags.release { "-O3" } else { "-O2" };
     // GCC's default LTO jobs are serial with many partitions; parallel LTO
     // only pays off when there are enough CPUs to hide the link cost.
     let parallel_lto = (flags.release || default_lto)
@@ -1281,7 +1516,9 @@ fn build_binary(entry: &Path, root: &Path, flags: &Flags, quiet: bool) -> Result
         cmd.arg("-g");
     }
     if flags.release || default_lto {
-        if parallel_lto {
+        if thin_lto {
+            cmd.arg("-flto=thin");
+        } else if parallel_lto {
             cmd.arg("-flto=auto").arg("-flto-partition=max");
         } else {
             cmd.arg("-flto");
@@ -1297,7 +1534,17 @@ fn build_binary(entry: &Path, root: &Path, flags: &Flags, quiet: bool) -> Result
         cmd.arg("-pthread");
     }
     cmd.arg(format!("-I{}", rt_tmp_dir.display()));
-    cmd.arg(&gen_c_private).arg(&rt_o);
+    if incremental {
+        for obj in &mod_objs {
+            cmd.arg(obj);
+        }
+        if let Some(obj) = &entry_obj {
+            cmd.arg(obj);
+        }
+    } else {
+        cmd.arg(&gen_c_private);
+    }
+    cmd.arg(&rt_o);
     for l in &flags.link {
         if l.starts_with("-l") || l.starts_with('-') {
             cmd.arg(l);
@@ -1343,6 +1590,8 @@ fn build_binary(entry: &Path, root: &Path, flags: &Flags, quiet: bool) -> Result
     if !flags.emit_c {
         let _ = fs::remove_file(&gen_c);
     }
+    prof::report("cc_compile_link", t_cc_link);
+    prof::report("BUILD_TOTAL", t_total);
     if !quiet {
         println!("built {}", bin.display());
     }

@@ -30,8 +30,9 @@ Usage: `server [port]` (default `8080`). Bind address is `0.0.0.0`.
 
 ## Concurrency and availability limitation (NET-05)
 
-All three implementations use four blocking worker threads that accept and
-process one connection inline, with `Connection: close` after one request:
+The C and Rust implementations use four blocking worker threads; the Quill
+implementation uses a fixed pool of 64 blocking workers. All accept and process
+one connection inline, with `Connection: close` after one request:
 
 | Server | Per-request deadline | Read behavior |
 |---|---|---|
@@ -41,28 +42,28 @@ process one connection inline, with `Connection: close` after one request:
 
 Each connection is bounded in time (a stalled or trickling request gets a
 `408 Request Timeout` and the worker is released), and header/body sizes are
-bounded (8 KiB each). However, per-connection timeouts do **not** prevent
-queue-based delay: slow or partial connections queued ahead of a legitimate
-request occupy the four workers one batch at a time, so a legitimate request
-waits roughly `ceil(N/4) * timeout`. A client that keeps replenishing slow
-connections can therefore keep all workers busy and cause new requests to wait
-or time out for as long as the traffic continues. There is no event-driven or
-nonblocking I/O loop, no concurrency limit beyond the 4 workers, and no
+bounded (8 KiB each). **C and Rust remain vulnerable to queue-based delay:**
+slow or partial connections queued ahead of a legitimate request occupy their
+four workers one batch at a time, so a legitimate request waits roughly
+`ceil(N/4) * timeout`. With Quill's 64-worker pool, up to 63 simultaneous slow
+connections are absorbed while a free worker serves fast requests; at **64 or
+more concurrent slow connections** the pool is exhausted and new requests wait
+for a worker, exactly as with any fixed-size blocking pool. A client that keeps
+replenishing slow connections can therefore still cause denial of service once
+it holds all 64 workers. There is no event-driven or nonblocking I/O loop and no
 per-client rate limiting.
 
-Measured on loopback (16 slow connections ahead of one `/health` request,
-2026-12-27, see `redteam/post/net05/evidence/net05_bounded.log`):
+Loopback slow-client probe (`apps/bench/run_bench.py`, 4 half-sent requests
+then one `/health` with a 1.5 s timeout, plus a 16-slow-connection mixed load;
+2026-12-30 diagnostic run on the shared host):
 
-| Server | slow mode | burst `/health` delay | sustained probes (2 s client timeout) |
-|---|---|---:|---|
-| C | idle partial | 7.96 s | 0/3 succeeded |
-| C | trickled | 7.96 s | 0/3 succeeded |
-| Rust | idle partial | 8.06 s | 0/3 succeeded |
-| Rust | trickled | 7.96 s | 0/3 succeeded |
-| Quill | idle partial | 1.98 s | 2/3 succeeded |
-| Quill | trickled | 8.02 s | 0/3 succeeded |
+| Server | fast request during 4 stalled clients | mixed load with 16 slow connections | detection (idle / trickle) |
+|---|---|---|---|
+| C | timed out (1.502 s) | 0/8 fast requests, 1001 ms p99 | 2.00 s / 2.00 s |
+| Rust | timed out (1.502 s) | 0/8 fast requests, 1001 ms p99 | 2.01 s / 2.00 s |
+| Quill | served (`< 0.001 s`) | ~24–30k rps, 0 errors, ~0.25 ms p99 | 0.50 s / 2.00 s |
+| Go | served (`< 0.001 s`) | ~23–27k rps, 0 errors, ~0.29 ms p99 | 0.50 s / 2.10 s |
 
-After the slow flood stopped, all three servers served `/health` again
-immediately. Do not expose these examples to untrusted networks when
-availability matters; for production use an event-driven server or put a
-hardened reverse proxy in front.
+This is a loopback diagnostic, not a WAN or production capacity claim. Do not
+expose these examples to untrusted networks when availability matters; for
+production use an event-driven server or put a hardened reverse proxy in front.

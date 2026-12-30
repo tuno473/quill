@@ -497,6 +497,82 @@ static void test_json_shared_readonly(void) {
     printf("ok   shared read-only JSON graph (4 workers, local visited set)\n");
 }
 
+/* ---------- 5a. shared read-only QStr/QArr/QMap across workers ---------- */
+static QStr sh_str;
+static QArr *sh_arr;
+static QMap *sh_map;
+static QMap *sh_smap;
+static atomic_int sh_failures;
+
+static QUnit shared_leaf_job(void) {
+    for (int i = 0; i < 1000; i++) {
+        QStr s = q_str_retain(sh_str);
+        if (s->len != 11 || memcmp(s->data, "shared-data", 11) != 0)
+            atomic_fetch_add(&sh_failures, 1);
+        q_str_release(s);
+
+        QArr *a = q_arr_retain(sh_arr);
+        if (a->len != 32) atomic_fetch_add(&sh_failures, 1);
+        for (int64_t j = 0; j < a->len; j++) {
+            int64_t v = *(int64_t *)q_arr_at_raw(a, j);
+            if (v != j * 3 + 1) atomic_fetch_add(&sh_failures, 1);
+        }
+        q_arr_release(a);
+
+        QMap *m = q_map_retain(sh_map);
+        for (int64_t k = 0; k < 16; k++) {
+            int64_t v = -1;
+            if (!q_map_get_ii(m, k, &v) || v != k * 7 + 2)
+                atomic_fetch_add(&sh_failures, 1);
+        }
+        if (q_map_len(m) != 16) atomic_fetch_add(&sh_failures, 1);
+        q_map_release(m);
+
+        QMap *sm = q_map_retain(sh_smap);
+        char key[16];
+        int kl = snprintf(key, sizeof key, "k%d", i & 7);
+        QStr k = q_str_new(key, kl);
+        int64_t sv = -1;
+        if (!q_map_get_str(sm, k, &sv) || sv != (i & 7) * 5 + 3)
+            atomic_fetch_add(&sh_failures, 1);
+        q_str_release(k);
+        q_map_release(sm);
+    }
+    return Q_UNIT;
+}
+
+static void test_shared_leaf_containers(void) {
+    sh_str = q_str_new("shared-data", 11);
+    sh_arr = q_arr_new(sizeof(int64_t), QK_PLAIN);
+    for (int64_t j = 0; j < 32; j++) {
+        int64_t v = j * 3 + 1;
+        q_arr_push_raw(sh_arr, &v);
+    }
+    sh_map = q_map_new(8, QK_PLAIN, QK_PLAIN);
+    for (int64_t k = 0; k < 16; k++) q_map_set_ii(sh_map, k, k * 7 + 2);
+    sh_smap = q_map_new(8, QK_STR, QK_PLAIN);
+    for (int64_t i = 0; i < 8; i++) {
+        char key[8];
+        int kl = snprintf(key, sizeof key, "k%lld", (long long)i);
+        QStr k = q_str_new(key, kl);
+        int64_t v = i * 5 + 3;
+        q_map_set_str(sh_smap, k, &v);
+        q_str_release(k);
+    }
+    int64_t h[4];
+    for (int i = 0; i < 4; i++) h[i] = q_thread_spawn(shared_leaf_job);
+    for (int i = 0; i < 4; i++) {
+        EXPECT(h[i] > 0, "shared leaf spawn");
+        q_thread_join(h[i]);
+    }
+    EXPECT(sh_failures == 0, "shared QStr/QArr/QMap reads returned wrong values");
+    q_str_release(sh_str);
+    q_arr_release(sh_arr);
+    q_map_release(sh_map);
+    q_map_release(sh_smap);
+    printf("ok   shared read-only QStr/QArr/QMap (4 workers, atomic retain/release)\n");
+}
+
 /* ---------- 5b. retained JSON accessors on a shared graph ---------- */
 static QJson *acc_root;
 static atomic_int acc_failures;
@@ -1080,6 +1156,7 @@ int main(void) {
 #endif
     test_json_shared_readonly();
     test_json_shared_accessors();
+    test_shared_leaf_containers();
     test_atomic_write_shared();
     test_concurrent_join();
     test_json_float_roundtrip();

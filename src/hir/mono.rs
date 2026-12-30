@@ -15,7 +15,7 @@
 
 use super::{
     EmitType, HirAdt, HirExprKind, HirPatKind, HirProgram, HirVariant, HirVariantFields, MonoAdt,
-    MonoAdtId, MonoAdtKind, StructId, TyId, TyKind,
+    MonoAdtId, MonoAdtKind, ModuleId, StructId, TyId, TyKind,
 };
 use crate::codegen::Diagnostic;
 use crate::lexer::Span;
@@ -57,60 +57,57 @@ pub fn monomorphize(prog: &mut HirProgram) -> Vec<Diagnostic> {
     }
 
     // 2. Collect all root TyIds from headers and function bodies.
-    let mut worklist: Vec<(TyId, String, Span)> = Vec::new();
+    let mut worklist: Vec<(TyId, ModuleId, Span)> = Vec::new();
     for (_, s) in prog.structs.iter() {
-        let file = prog.modules.get(s.module).map(|m| m.file.clone()).unwrap_or_default();
         for f in &s.fields {
-            worklist.push((f.ty, file.clone(), f.span));
+            worklist.push((f.ty, s.module, f.span));
         }
     }
     for (_, e) in prog.enums.iter() {
-        let file = prog.modules.get(e.module).map(|m| m.file.clone()).unwrap_or_default();
         for v in &e.variants {
             match &v.fields {
                 HirVariantFields::Unit => {}
                 HirVariantFields::Tuple(ts) => {
                     for &t in ts {
-                        worklist.push((t, file.clone(), v.span));
+                        worklist.push((t, e.module, v.span));
                     }
                 }
                 HirVariantFields::Named(fs) => {
                     for f in fs {
-                        worklist.push((f.ty, file.clone(), f.span));
+                        worklist.push((f.ty, e.module, f.span));
                     }
                 }
             }
         }
     }
     for (_, hf) in prog.fns.iter() {
-        let file = prog.modules.get(hf.module).map(|m| m.file.clone()).unwrap_or_default();
         for p in &hf.param_sigs {
-            worklist.push((p.ty, file.clone(), p.span));
+            worklist.push((p.ty, hf.module, p.span));
         }
-        worklist.push((hf.ret, file.clone(), hf.span));
+        worklist.push((hf.ret, hf.module, hf.span));
         if let Some(body) = &hf.body {
             for (_, local) in body.locals.iter() {
-                worklist.push((local.ty, file.clone(), local.span));
+                worklist.push((local.ty, hf.module, local.span));
             }
             for (_, expr) in body.exprs.iter() {
-                worklist.push((expr.ty, file.clone(), expr.span));
+                worklist.push((expr.ty, hf.module, expr.span));
                 match &expr.kind {
                     HirExprKind::Cast { target, .. } => {
-                        worklist.push((*target, file.clone(), expr.span));
+                        worklist.push((*target, hf.module, expr.span));
                     }
                     HirExprKind::ArrayLit { elem_ty, .. }
                     | HirExprKind::ArrayRepeat { elem_ty, .. } => {
-                        worklist.push((*elem_ty, file.clone(), expr.span));
+                        worklist.push((*elem_ty, hf.module, expr.span));
                     }
                     HirExprKind::MapNew { key_ty, val_ty } => {
-                        worklist.push((*key_ty, file.clone(), expr.span));
-                        worklist.push((*val_ty, file.clone(), expr.span));
+                        worklist.push((*key_ty, hf.module, expr.span));
+                        worklist.push((*val_ty, hf.module, expr.span));
                     }
                     _ => {}
                 }
             }
             for (_, pat) in body.pats.iter() {
-                worklist.push((pat.ty, file.clone(), pat.span));
+                worklist.push((pat.ty, hf.module, pat.span));
             }
         }
     }
@@ -121,7 +118,7 @@ pub fn monomorphize(prog: &mut HirProgram) -> Vec<Diagnostic> {
         prog.mono_adts.iter().map(|(_, m)| m.c_name.clone()).collect();
     let dummy_span = Span { start: 0, end: 0, line: 1, col: 1 };
 
-    while let Some((tid, file, span)) = worklist.pop() {
+    while let Some((tid, module, span)) = worklist.pop() {
         if !visited.insert(tid) {
             continue;
         }
@@ -131,7 +128,7 @@ pub fn monomorphize(prog: &mut HirProgram) -> Vec<Diagnostic> {
                 msg: format!("internal monomorphization error: invalid {:?}", tid),
                 span,
                 hint: None,
-                file,
+                file: module_file(prog, module),
             });
             continue;
         }
@@ -151,7 +148,7 @@ pub fn monomorphize(prog: &mut HirProgram) -> Vec<Diagnostic> {
                     ),
                     span,
                     hint: None,
-                    file,
+                    file: module_file(prog, module),
                 });
             }
             TyKind::Option(inner) => {
@@ -168,7 +165,7 @@ pub fn monomorphize(prog: &mut HirProgram) -> Vec<Diagnostic> {
                                 ),
                                 span,
                                 hint: None,
-                                file: file.clone(),
+                                file: module_file(prog, module),
                             });
                         }
                     } else {
@@ -190,7 +187,7 @@ pub fn monomorphize(prog: &mut HirProgram) -> Vec<Diagnostic> {
                         let _ = id;
                     }
                 }
-                worklist.push((inner, file, span));
+                worklist.push((inner, module, span));
             }
             TyKind::Result(ok, err) => {
                 let mk = MonoAdtKind::Result(ok, err);
@@ -206,7 +203,7 @@ pub fn monomorphize(prog: &mut HirProgram) -> Vec<Diagnostic> {
                                 ),
                                 span,
                                 hint: None,
-                                file: file.clone(),
+                                file: module_file(prog, module),
                             });
                         }
                     } else {
@@ -228,15 +225,15 @@ pub fn monomorphize(prog: &mut HirProgram) -> Vec<Diagnostic> {
                         let _ = id;
                     }
                 }
-                worklist.push((ok, file.clone(), span));
-                worklist.push((err, file, span));
+                worklist.push((ok, module, span));
+                worklist.push((err, module, span));
             }
             TyKind::Array(elem) => {
-                worklist.push((elem, file, span));
+                worklist.push((elem, module, span));
             }
             TyKind::Map(k, v) => {
-                worklist.push((k, file.clone(), span));
-                worklist.push((v, file, span));
+                worklist.push((k, module, span));
+                worklist.push((v, module, span));
             }
             TyKind::Int
             | TyKind::Float
@@ -306,6 +303,10 @@ pub fn monomorphize(prog: &mut HirProgram) -> Vec<Diagnostic> {
     prog.type_emit_order = compute_type_emit_order(prog);
 
     diags
+}
+
+fn module_file(prog: &HirProgram, module: ModuleId) -> String {
+    prog.modules.get(module).map(|m| m.file.clone()).unwrap_or_default()
 }
 
 fn alloc_mono_adt(

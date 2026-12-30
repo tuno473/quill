@@ -1,8 +1,12 @@
 #include "quill_rt.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #if defined(_WIN32)
+#include <fcntl.h>
+#include <io.h>
 #include <process.h>
+#include <windows.h>
 #else
 #include <unistd.h>
 #include <sys/wait.h>
@@ -104,21 +108,157 @@ static void child_documented_cycles(void) {
     q_arr_release(b);
 }
 
-static int expect_documented_cycle_survives(void) {
-#if defined(_WIN32)
-    return 1; /* covered by the release build path on POSIX CI */
-#else
+/* Opt-in guard (q_cycle_check_set): indirect cycles through built-in
+   QArr/QMap values are rejected before the insertion. */
+static void child_optin_array_cycle(void) {
+    q_cycle_check_set(true);
+    QArr *a = q_arr_new((int64_t)sizeof(QArr *), QK_ARR);
+    QArr *b = q_arr_new((int64_t)sizeof(QArr *), QK_ARR);
+    q_arr_push_raw(a, &b);
+    q_arr_push_raw(b, &a);
+}
+
+static void child_optin_map_cycle(void) {
+    q_cycle_check_set(true);
+    QMap *m1 = q_map_new2(sizeof(int64_t), sizeof(QMap *), QK_PLAIN, QK_MAP);
+    QMap *m2 = q_map_new2(sizeof(int64_t), sizeof(QMap *), QK_PLAIN, QK_MAP);
+    int64_t k = 1;
+    q_map_set_raw(m1, &k, &m2);
+    q_map_set_raw(m2, &k, &m1);
+}
+
+static void child_optin_mixed_cycle(void) {
+    q_cycle_check_set(true);
+    QArr *a = q_arr_new((int64_t)sizeof(QMap *), QK_MAP);
+    QMap *m = q_map_new2(sizeof(int64_t), sizeof(QArr *), QK_PLAIN, QK_ARR);
+    int64_t k = 1;
+    q_arr_push_raw(a, &m);
+    q_map_set_raw(m, &k, &a);
+}
+
+/* Shared DAG nodes are legal: enabling the guard must not reject a container
+   that appears twice but does not reach the destination. */
+static void child_optin_shared_dag(void) {
+    q_cycle_check_set(true);
+    QArr *child = q_arr_new((int64_t)sizeof(QArr *), QK_ARR);
+    QArr *a = q_arr_new((int64_t)sizeof(QArr *), QK_ARR);
+    QArr *b = q_arr_new((int64_t)sizeof(QArr *), QK_ARR);
+    QArr *c1 = q_arr_retain(child);
+    q_arr_push_raw(a, &c1);
+    QArr *c2 = q_arr_retain(child);
+    q_arr_push_raw(b, &c2);
+    QArr *rb = q_arr_retain(b);
+    q_arr_push_raw(a, &rb);
+    q_cycle_check_set(false);
+    q_arr_release(a);
+    q_arr_release(b);
+    q_arr_release(child);
+}
+
+#if !defined(_WIN32)
+static int expect_child_ok(child_fn fn) {
     pid_t pid = fork();
     if (pid < 0) return 0;
     if (pid == 0) {
-        child_documented_cycles();
+        fn();
         _exit(0);
     }
     int status = 0;
     if (waitpid(pid, &status, 0) < 0) return 0;
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
-#endif
 }
+static int expect_documented_cycle_survives(void) {
+    return expect_child_ok(child_documented_cycles);
+}
+#endif
+
+#if defined(_WIN32)
+enum {
+    CHILD_JSON_ARRAY_CYCLE,
+    CHILD_JSON_OBJECT_CYCLE,
+    CHILD_MAP_SELF_CYCLE,
+    CHILD_ARRAY_SELF_PUSH,
+    CHILD_ARRAY_SELF_INSERT,
+    CHILD_DOCUMENTED_CYCLES,
+    CHILD_OPTIN_ARRAY_CYCLE,
+    CHILD_OPTIN_MAP_CYCLE,
+    CHILD_OPTIN_MIXED_CYCLE,
+    CHILD_OPTIN_SHARED_DAG,
+};
+
+static int child_id_for(child_fn fn) {
+    if (fn == child_json_array_cycle) return CHILD_JSON_ARRAY_CYCLE;
+    if (fn == child_json_object_cycle) return CHILD_JSON_OBJECT_CYCLE;
+    if (fn == child_map_self_cycle) return CHILD_MAP_SELF_CYCLE;
+    if (fn == child_array_self_push) return CHILD_ARRAY_SELF_PUSH;
+    if (fn == child_array_self_insert) return CHILD_ARRAY_SELF_INSERT;
+    if (fn == child_documented_cycles) return CHILD_DOCUMENTED_CYCLES;
+    if (fn == child_optin_array_cycle) return CHILD_OPTIN_ARRAY_CYCLE;
+    if (fn == child_optin_map_cycle) return CHILD_OPTIN_MAP_CYCLE;
+    if (fn == child_optin_mixed_cycle) return CHILD_OPTIN_MIXED_CYCLE;
+    if (fn == child_optin_shared_dag) return CHILD_OPTIN_SHARED_DAG;
+    return -1;
+}
+
+/* Re-run this executable as a child (Windows has no fork), forwarding its
+   stderr through a pipe and returning the child's exit code. */
+static int run_child_capture(child_fn fn, char *buf, size_t bufsz) {
+    int id = child_id_for(fn);
+    if (id < 0) return -1;
+    int fds[2];
+    if (_pipe(fds, 4096, _O_BINARY) != 0) return -1;
+    fflush(stdout);
+    fflush(stderr);
+    int saved_err = _dup(2);
+    if (saved_err < 0) {
+        _close(fds[0]);
+        _close(fds[1]);
+        return -1;
+    }
+    if (_dup2(fds[1], 2) < 0) {
+        _dup2(saved_err, 2);
+        _close(saved_err);
+        _close(fds[0]);
+        _close(fds[1]);
+        return -1;
+    }
+    _close(fds[1]);
+    char self[MAX_PATH];
+    DWORD n = GetModuleFileNameA(NULL, self, (DWORD)sizeof self);
+    char id_str[16];
+    snprintf(id_str, sizeof id_str, "%d", id);
+    intptr_t rc = -1;
+    if (n > 0 && n < sizeof self) {
+        rc = _spawnl(_P_WAIT, self, self, "--cycle-child", id_str, (char *)NULL);
+    }
+    _dup2(saved_err, 2);
+    _close(saved_err);
+    size_t total = 0;
+    int got;
+    while (total + 1 < bufsz && (got = _read(fds[0], buf + total, (unsigned)(bufsz - 1 - total))) > 0) {
+        total += (size_t)got;
+    }
+    buf[total] = 0;
+    _close(fds[0]);
+    return (int)rc;
+}
+
+static int expect_cycle_panic(child_fn fn) {
+    char buf[512];
+    int rc = run_child_capture(fn, buf, sizeof buf);
+    /* On Windows abort() may terminate via a status code with the sign bit set
+       (e.g. 0xC0000409), so any nonzero status means the child failed. */
+    return rc != 0 && strstr(buf, "cycle:") != NULL;
+}
+
+static int expect_child_ok(child_fn fn) {
+    char buf[512];
+    return run_child_capture(fn, buf, sizeof buf) == 0;
+}
+static int expect_documented_cycle_survives(void) {
+    return expect_child_ok(child_documented_cycles);
+}
+#endif
 
 /* Shared DAG nodes are legal and must still release without leaks. */
 static void test_shared_dag(void) {
@@ -131,10 +271,30 @@ static void test_shared_dag(void) {
     q_json_release(root);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
 #if defined(_WIN32)
-    if (!expect_cycle_panic(NULL)) return 1;
+    /* Child mode used by expect_cycle_panic/expect_documented_cycle_survives. */
+    if (argc == 3 && strcmp(argv[1], "--cycle-child") == 0) {
+        int id = atoi(argv[2]);
+        switch (id) {
+        case CHILD_JSON_ARRAY_CYCLE: child_json_array_cycle(); break;
+        case CHILD_JSON_OBJECT_CYCLE: child_json_object_cycle(); break;
+        case CHILD_MAP_SELF_CYCLE: child_map_self_cycle(); break;
+        case CHILD_ARRAY_SELF_PUSH: child_array_self_push(); break;
+        case CHILD_ARRAY_SELF_INSERT: child_array_self_insert(); break;
+        case CHILD_DOCUMENTED_CYCLES: child_documented_cycles(); break;
+        case CHILD_OPTIN_ARRAY_CYCLE: child_optin_array_cycle(); break;
+        case CHILD_OPTIN_MAP_CYCLE: child_optin_map_cycle(); break;
+        case CHILD_OPTIN_MIXED_CYCLE: child_optin_mixed_cycle(); break;
+        case CHILD_OPTIN_SHARED_DAG: child_optin_shared_dag(); break;
+        default: _exit(2);
+        }
+        _exit(0);
+    }
 #else
+    (void)argc;
+    (void)argv;
+#endif
     if (!expect_cycle_panic(child_json_array_cycle)) {
         fputs("FAIL: release-mode indirect JSON array cycle was accepted\n", stderr);
         return 1;
@@ -159,7 +319,22 @@ int main(void) {
         fputs("FAIL: documented indirect Map/hook cycle crashed on release\n", stderr);
         return 1;
     }
-#endif
+    if (!expect_cycle_panic(child_optin_array_cycle)) {
+        fputs("FAIL: opt-in guard accepted an indirect array cycle\n", stderr);
+        return 1;
+    }
+    if (!expect_cycle_panic(child_optin_map_cycle)) {
+        fputs("FAIL: opt-in guard accepted an indirect map cycle\n", stderr);
+        return 1;
+    }
+    if (!expect_cycle_panic(child_optin_mixed_cycle)) {
+        fputs("FAIL: opt-in guard accepted a mixed array/map cycle\n", stderr);
+        return 1;
+    }
+    if (!expect_child_ok(child_optin_shared_dag)) {
+        fputs("FAIL: opt-in guard rejected a shared DAG\n", stderr);
+        return 1;
+    }
     test_shared_dag();
     puts("release cycle rejection ok");
     return 0;

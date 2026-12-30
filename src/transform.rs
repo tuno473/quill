@@ -53,6 +53,10 @@ fn diag(code: &'static str, msg: String, span: Span, hint: Option<&str>, file: &
 
 /// Expand all macro invocations in the program and drop the macro table.
 pub fn expand_macros(prog: &mut Program, file: &str, diags: &mut Vec<Diagnostic>) {
+    if !program_has_macro_call(prog) {
+        prog.macros.clear();
+        return;
+    }
     let macros: HashMap<String, MacroDecl> = prog
         .macros
         .iter()
@@ -662,6 +666,91 @@ fn is_hygiene_reserved(name: &str) -> bool {
 }
 
 /* ---------- CMP-02: identifier collector for fresh-name selection ---------- */
+
+fn program_has_macro_call(prog: &Program) -> bool {
+    prog.fns.iter().any(fn_has_macro_call)
+        || prog.impls.iter().any(|imp| imp.methods.iter().any(fn_has_macro_call))
+}
+
+fn fn_has_macro_call(f: &FnDecl) -> bool {
+    f.requires.iter().any(expr_has_macro_call)
+        || f.ensures.iter().any(expr_has_macro_call)
+        || f.body.as_ref().is_some_and(block_has_macro_call)
+}
+
+fn block_has_macro_call(b: &Block) -> bool {
+    b.iter().any(stmt_has_macro_call)
+}
+
+fn stmt_has_macro_call(s: &Stmt) -> bool {
+    match s {
+        Stmt::Let { init, .. } => expr_has_macro_call(init),
+        Stmt::Assign { target, value, .. } => {
+            expr_has_macro_call(target) || expr_has_macro_call(value)
+        }
+        Stmt::Expr { expr, .. } => expr_has_macro_call(expr),
+        Stmt::Return { value, .. } => value.as_ref().is_some_and(expr_has_macro_call),
+        Stmt::While { cond, body, .. } => {
+            expr_has_macro_call(cond) || block_has_macro_call(body)
+        }
+        Stmt::For { from, to, iter, body, .. } => {
+            expr_has_macro_call(from)
+                || to.as_ref().is_some_and(expr_has_macro_call)
+                || iter.as_ref().is_some_and(expr_has_macro_call)
+                || block_has_macro_call(body)
+        }
+        Stmt::Loop { body, .. } | Stmt::Block { body, .. } => block_has_macro_call(body),
+        Stmt::If { cond, then, else_, .. } => {
+            expr_has_macro_call(cond)
+                || block_has_macro_call(then)
+                || else_.as_ref().is_some_and(block_has_macro_call)
+        }
+        Stmt::Break { .. } | Stmt::Continue { .. } => false,
+    }
+}
+
+fn expr_has_macro_call(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::MacroCall { .. } => true,
+        ExprKind::Unary(_, a) | ExprKind::Cast(a, ..) | ExprKind::Try { expr: a, .. }
+        | ExprKind::Field { base: a, .. } => expr_has_macro_call(a),
+        ExprKind::Binary(_, a, b, _) | ExprKind::Index { base: a, index: b }
+        | ExprKind::ArrayRepeat { value: a, count: b } => {
+            expr_has_macro_call(a) || expr_has_macro_call(b)
+        }
+        ExprKind::Call { args, .. } | ExprKind::GenericCall { args, .. } => {
+            args.iter().any(expr_has_macro_call)
+        }
+        ExprKind::MethodCall { recv, args, .. } => {
+            expr_has_macro_call(recv) || args.iter().any(expr_has_macro_call)
+        }
+        ExprKind::StructLit { fields, .. } | ExprKind::GenericStructLit { fields, .. } => {
+            fields.iter().any(|(_, v)| expr_has_macro_call(v))
+        }
+        ExprKind::ArrayLit(xs) => xs.iter().any(expr_has_macro_call),
+        ExprKind::Match { scrutinee, arms } => {
+            expr_has_macro_call(scrutinee)
+                || arms.iter().any(|a| {
+                    a.guard.as_ref().is_some_and(expr_has_macro_call)
+                        || expr_has_macro_call(&a.body)
+                })
+        }
+        ExprKind::If { cond, then, else_ } => {
+            expr_has_macro_call(cond)
+                || block_has_macro_call(then)
+                || else_.as_ref().is_some_and(|e| expr_has_macro_call(e))
+        }
+        ExprKind::Block(b) => block_has_macro_call(b),
+        ExprKind::Assign { target, value, .. } => {
+            expr_has_macro_call(target) || expr_has_macro_call(value)
+        }
+        ExprKind::Return(v) => v.as_ref().is_some_and(|e| expr_has_macro_call(e)),
+        ExprKind::Lambda { body, .. } => block_has_macro_call(body),
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_)
+        | ExprKind::Unit | ExprKind::Ident(_) | ExprKind::GenericValue { .. }
+        | ExprKind::ThreadSpawn(_) => false,
+    }
+}
 
 fn collect_program_names(prog: &Program, out: &mut HashSet<String>) {
     for s in &prog.structs {
@@ -1406,7 +1495,7 @@ pub struct Mono<'a> {
 }
 
 impl<'a> Mono<'a> {
-    pub fn new(prog: &Program, file: &'a str) -> Self {
+    pub fn new(prog: &mut Program, file: &'a str) -> Self {
         let mut generic_fns = HashMap::new();
         let mut generic_structs = HashMap::new();
         let mut generic_enums = HashMap::new();
@@ -1445,16 +1534,18 @@ impl<'a> Mono<'a> {
                 generic_enums.insert(e.name.clone(), e.clone());
             }
         }
-        for f in &prog.fns {
+        // Move non-generic functions into the worklist instead of deep-cloning
+        // every AST body; `run` replaces `prog.fns` with the transformed set.
+        for f in std::mem::take(&mut prog.fns) {
             if f.type_params.is_empty() {
                 fn_ret.insert(f.name.clone(), f.ret.clone());
                 fn_params.insert(
                     f.name.clone(),
                     f.params.iter().map(|(_, t)| t.clone()).collect(),
                 );
-                work.push(f.clone());
+                work.push(f);
             } else {
-                generic_fns.insert(f.name.clone(), f.clone());
+                generic_fns.insert(f.name.clone(), f);
             }
         }
         Mono {
@@ -1499,7 +1590,7 @@ impl<'a> Mono<'a> {
             self.enum_variants.insert(e.name.clone(), vars);
         }
 
-        let impls = prog.impls.clone();
+        let impls = std::mem::take(&mut prog.impls);
         for imp in &impls {
             let for_ty = self.resolve_ty(&imp.for_ty, &HashMap::new());
             let key = type_key(&for_ty);
@@ -4573,12 +4664,18 @@ fn fv_expr(e: &Expr, bound: &mut HashSet<String>, out: &mut HashSet<String>) {
 
 /// Public entry point used by the loader and the LSP.
 pub fn transform_program(prog: &mut Program, file: &str) -> Vec<Diagnostic> {
+    let t = std::time::Instant::now();
     let mut diags = Vec::new();
     expand_macros(prog, file, &mut diags);
+    crate::prof::report_file("transform:macro", file, t);
+    let t = std::time::Instant::now();
     let mono = Mono::new(prog, file);
     diags.extend(mono.run(prog));
+    crate::prof::report_file("transform:mono", file, t);
+    let t = std::time::Instant::now();
     let cc = ClosureConv::new(prog, file);
     diags.extend(cc.run(prog));
+    crate::prof::report_file("transform:closure", file, t);
     prog.macros.clear();
     prog.traits.clear();
     prog.impls.clear();

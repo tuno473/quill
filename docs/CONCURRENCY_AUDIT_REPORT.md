@@ -21,9 +21,10 @@ documentadas.
 > - Los recuentos actuales son **172 checks** en `ssg/scripts/test.sh`,
 >   **12 checks** en `scripts/check_concurrency.sh` y **303** tests de apps
 >   `quill`. `zig cc` usado en la validación posterior es **0.17.1** (la
->   auditoría original usó 0.15.x). El resto de limitaciones (ciclos en
->   release, RNG de pthreads crudos, Windows solo cross+Wine, TLS) sigue como
->   se describe abajo. Ver `docs/ECOSYSTEM_MATURITY_REPORT.md`.
+>   auditoría original usó 0.15.x). La fase 14 corrigió los ciclos en release
+>   (F3); el resto de limitaciones (RNG de pthreads crudos, Windows solo
+>   cross+Wine, TLS, ciclos por tipos/hooks de usuario) sigue como se describe
+>   abajo. Ver `docs/ECOSYSTEM_MATURITY_REPORT.md`.
 
 ---
 
@@ -33,7 +34,7 @@ documentadas.
 | --- | --- | --- | --- | --- |
 | F1 | **Alta** | JSON | `rc` de `QStr`/`QArr`/`QMap`/`QJson` no es atómico: un grafo compartido con `retain`/`release` concurrentes pierde incrementos y puede liberar antes de tiempo (UAF). TSan: 15 carreras con 4 hilos usando `q_json_obj_set(o,k,q_json_retain(S))`. | **Resuelto en `eda209f`** (actualización posterior): refcounts atómicos `q_rc_load/store/inc/dec`; los accesores `q_json_get/at/as_str` son seguros en lectura compartida y mutar el mismo grafo entre hilos sigue sin soportarse. Coste: ~2× en el SSG, ~6–8 % en apps JSON/CLI. Texto original: «No se hizo atómico...» (histórico). |
 | F2 | **Alta** | JSON | `q_json_reaches` escribía la marca `visit` en nodos compartidos: carrera con hilos concurrentes y falso negativo determinista por `visit` obsoleto al transferir un grafo a un hilo nuevo (repro `stale_visit.c`: `cycle_created=1`, exit 0). | **Corregido.** Eliminado `visit` de `QJson`; `q_json_reaches` usa un hash set local a la llamada (32 slots en pila, heap si crece, liberado antes de retornar). Sin escrituras en nodos compartidos. |
-| F3 | Media | JSON | Con `-DNDEBUG` (incluido `--release`) desaparece toda detección de ciclos indirectos; un ciclo creado en release fuga memoria y desborda la pila al serializar. | **Sin cambio de comportamiento** (sigue solo en debug). Documentado como limitación y recomendación; activarlo en release no se consideró seguro sin más pruebas de impacto. |
+| F3 | Media | JSON | Con `-DNDEBUG` (incluido `--release`) desaparecía toda detección de ciclos indirectos; un ciclo creado en release fuga memoria y desborda la pila al serializar. | **Corregido en fase 14.** `q_json_reaches` se ejecuta siempre, también con `-DNDEBUG` (`a.set("b", b); b.set("a", a)` → panic en release, RT-02). Los ciclos indirectos entre `QArr`/`QMap` built-in tienen guard opt-in (`q_cycle_check_set(true)`) sin coste con el guard apagado. Los ciclos a través de structs/hooks de usuario siguen documentados como limitación. |
 | F4 | Media | RNG | Todos los hilos nuevos arrancaban con la misma semilla fija y repetían la misma secuencia. | **Corregido.** En `q_thread_spawn` se deriva una semilla determinista hija (SplitMix64 de la base TLS del padre y contador TLS de hijos); los hijos tienen secuencias distintas entre sí y el flujo del hilo principal no cambia. |
 | F5 | Baja | RNG | Sesgo de módulo, rango semiabierto `[lo, hi)`, `hi <= lo` devuelve `lo`, estado duplicado tras `fork()`, sin contrato de seguridad. | **Documentado** en `quill_rt.h`. No se cambió la distribución ni el rango para conservar la secuencia del hilo principal y evitar sesgo con rechazo en rutas calientes sin datos de uso. |
 | F6 | **Alta** | Hilos | `q_thread_join` no validaba handles ni consumía el handle: doble join producía UAF/doble `free` (ASan); un handle positivo arbitrario se desreferenciaba como puntero. | **Corregido.** Registro de slots con generación y handle opaco `((slot+1)<<32)|gen` (>0); `join` consume el handle bajo lock; handles inválidos, obsoletos o ya unidos son no-op. |
@@ -54,11 +55,14 @@ API de detach).
 ### Runtime (`runtime/quill_rt.c`, `runtime/quill_rt.h`)
 
 - **`QJsonSeen` local en `q_json_reaches`.** Se elimina el campo `visit` de
-  `QJson`. La detección de ciclos indirectos (solo `#ifndef NDEBUG`) usa un
-  conjunto de punteros por llamada, con 32 slots inline en pila y crecimiento
-  open-addressing si hace falta, liberado antes de retornar. Motivo: elimina a
-  la vez la carrera, la colisión de generaciones y el estado obsoleto entre
-  hilos sin tocar nodos compartidos.
+  `QJson`. La detección de ciclos indirectos (activa también con `-DNDEBUG`)
+  usa un conjunto de punteros por llamada, con 32 slots inline en pila y
+  crecimiento open-addressing si hace falta, liberado antes de retornar. Motivo:
+  elimina a la vez la carrera, la colisión de generaciones y el estado obsoleto
+  entre hilos sin tocar nodos compartidos. El guard opt-in
+  `q_cycle_check_set(true)` extiende la detección a ciclos indirectos entre
+  `QArr`/`QMap` built-in; apagado por defecto solo añade una rama predecible
+  en cada inserción.
 - **Semillas RNG por hilo.** `Q_RNG_SEED_INIT` se mantiene para el hilo
   principal; `q_rng_base` y `q_rng_child_seq` son TLS. `q_rng_next_child_seed()`
   mezcla la base del padre con el ordinal de hijo mediante SplitMix64 (sin
@@ -192,9 +196,12 @@ Entorno: Linux `7.3.5-2-cachyos` x86_64, 12 CPUs; `gcc` del sistema;
   conserva el estado de la auditoría: no había `retain`/`release` concurrente
   seguro sobre un grafo compartido, y solo se garantizaba lectura sin mutación
   (`stringify`, `has`, `len`, `kind`) o nodos privados por hilo.
-- **Ciclos en release (F3):** con `-DNDEBUG` siguen sin detectarse ciclos
-  indirectos; crear uno provoca fuga y posible desbordamiento de pila al
-  serializar.
+- **Ciclos en release (F3):** corregido para `Json` (el chequeo corre también con
+  `-DNDEBUG`) y disponible opt-in para `QArr`/`QMap` built-in con
+  `q_cycle_check_set(true)`. Queda como limitación documentada: los ciclos
+  indirectos que pasan por structs/enums o hooks de usuario no se detectan y
+  filtran memoria; no existe `Weak[T]`. Con el guard opt-in activo, cada
+  inserción en un contenedor built-in paga O(subgrafo) además de la rama.
 - **Windows:** la validación es compilación cruzada con `zig cc` y ejecución
   bajo Wine. No hay prueba en Windows nativo ni con MSVC/mingw gcc; el smoke
   test no cubre red (sockets) ni `q_fs_list_dir` (stub preexistente en
@@ -219,9 +226,12 @@ Entorno: Linux `7.3.5-2-cachyos` x86_64, 12 CPUs; `gcc` del sistema;
 
 1. **Corregir F3** (detección de ciclos independiente de `NDEBUG`) o hacer
    explícito el contrato de release en la documentación del lenguaje.
+   *Hecho en fase 14: `Json` siempre activo; `QArr`/`QMap` con guard opt-in.*
 2. Si se quiere compartir JSON con `retain`/`release`, usar contadores atómicos
    o una API de solo lectura sin contadores; mientras no exista, documentar el
    contrato en `QUILL_PROJECT_STATE`/docs de `json`.
+   *Hecho: contadores atómicos y accesores de lectura compartida seguros; mutar
+   el mismo grafo entre hilos sigue sin soportarse.*
 3. Añadir CI en Windows nativo (o al menos `zig cc` + Wine) para evitar
    regresiones de compilación como W1.
 4. En el SSG: probar la ruta inline cuando `tasks.len()` sea pequeño y dejar de

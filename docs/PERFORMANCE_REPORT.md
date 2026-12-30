@@ -4,8 +4,10 @@ Date: 2026-12-30. Published snapshots: `9ef810c` (sections 10–11), the
 phase-12 update (`4a30fbc` for code and microbenchmarks, `55ec7ea` for the
 clean app benchmark) and the phase-13 update (measured on `0765909` plus the
 phase-13 working-tree changes, committed afterwards). Sections 1–7 are kept
-as the historical 2026-12-27 report measured at `e4d83d3`; sections 10–13
-record the 2026-12-29/30 updates.
+as the historical 2026-12-27 report measured at `e4d83d3`; sections 10–14
+record the 2026-12-29/30 updates. Section 14 is a focused runtime follow-up
+measured on the phase-14 working tree with a manual C build of the generated
+apps (see its method and validation caveats).
 
 ## 1. Environment
 
@@ -1049,3 +1051,335 @@ code tree:
 Raw evidence: `bench/suite/results/phase13.json`,
 `bench/blood/results/phase13.json`,
 `apps/bench/results/bench_phase13.json` (`apps/bench/results/bench_latest.json`).
+
+## 14. Update 2026-12-30 — phase 14: JSON/string runtime memory and point 9
+
+This follow-up targets `runtime/quill_rt.c` after phase 13. The JSON processor
+schema, generated C and output format are unchanged. The goal was to remove
+repeated short-string allocations and unnecessary node capacity while keeping
+the atomic RC model, immutable strings and release-mode cycle guarantees.
+
+### 14.1 Method and provenance
+
+The working tree contained unrelated in-progress changes that made
+`cargo build --release` fail (`src/main.rs` reserves the Rust 2024 keyword
+`gen`; `src/cache.rs` uses `Metadata::uid()` without importing `MetadataExt`).
+Those files were not modified. Measurements below use the generated C processor
+(`processor.c`) and `str_ops.c` linked directly against the edited runtime:
+
+```bash
+cc -std=c11 -O3 -DNDEBUG -flto=auto -flto-partition=max -pthread \
+   -Iruntime -I<generated-dir> <app.c> runtime/quill_rt.c -Wl,--as-needed -lm -o <binary>
+```
+
+Wall time and peak RSS were measured with `/tmp/orlon/rss.py` (five runs after
+process startup) and Valgrind Massif (`--pages-as-heap=no --threshold=0.1
+--detailed-freq=5 --massif-out-file=...`) on
+`apps/bench/data/proc_100000.json` (8,004,456 bytes). Perf used
+`perf record -e cycles:u -c 100000`. Output was compared byte-for-byte with the
+Rust typed reference (`apps/json_processor/processor_rs`) using `cmp`.
+
+### 14.2 Changes
+
+- **JSON key and short-value sharing.** The parser keeps a key table (`QJP.keys`)
+  so repeated object keys share one immutable `QStr`, and caches short values
+  (length 1–4) during parsing. A bounded per-thread table
+  (`Q_STR_INTERN_SLOTS = 128`, `Q_STR_INTERN_CAP = 64`) extends this to
+  `q_str_casemap` ASCII results and `q_json_strv` values; each entry owns one
+  reference and `q_pool_tls_cleanup` releases the table before draining the
+  string pools. In the 100k input this collapses 200k tag values (8 distinct)
+  and 100k group values (4 distinct) to shared references instead of copies.
+- **Immortal ASCII single-character strings.** `q_str_char` and `q_str_chars`
+  return pointers into `q_ascii_chars[128]` for ASCII 0–127. Generated `trim`
+  loops using `char_at`/`q_str_char` no longer allocate, retain and release one
+  `QStr` per inspected character; non-ASCII code points still use `q_str_new`.
+- **Smaller compact JSON arrays.** `Q_JSON_ARR_INLINE` is 4 instead of 8, so
+  `QJArr` is 40 bytes rather than 72 bytes. The 100k input and 66,668 kept
+  output records both store two-element tag arrays, saving 5.33 MB of array
+  backing storage (`100k * 32 + 66,668 * 32`). Objects keep six inline slots.
+- **Repeated split-token cache.** `q_str_split` has a bounded 64-slot/32-entry
+  cache (`q_str_split_put_cached`) for identical non-empty tokens. Once full,
+  unique tokens fall back to the existing slab path. In `str_ops`, all 20,000
+  `"alpha,beta,gamma"` tokens share one string instead of occupying 20,000
+  48-byte slab slots (960,000 bytes).
+- **Allocation sizing.** Added the 32-byte string pool class needed by shared
+  short strings, changed large `q_str_append_move` growth from 1.5x to 4/3x,
+  changed `qsb_grow` to 1.5x, and made `q_arr_reserve` reserve the requested
+  size for bulk callers without changing `q_arr_push_raw` growth. `q_json_kind_name`
+  now returns static immortal strings.
+- **Cycle safety kept unconditional.** Public `q_json_obj_set` and
+  `q_json_arr_push` always run the iterative `q_json_reaches` check, including
+  `-DNDEBUG` release builds; scalar leaves are rejected immediately and the DFS
+  checks direct child hits before pushing containers. Compared with the
+  non-compliant `rc == 1` shortcut, the unconditional check costs roughly 5 ms
+  in the 100k processor run, and it is required for the documented indirect
+  JSON cycle guarantee.
+
+### 14.3 JSON processor 100k results
+
+| Variant | Median ms | Peak RSS (KiB) | Relative to phase-13 Quill |
+|---|---:|---:|---|
+| Quill, phase 13 | 254.77 (252.6–257.6) | 175,844 | — |
+| Quill, phase 14 | 165.88 (164.92–176.45) | 97,876 | 1.54x faster, 44.3% less RSS |
+| Rust reference, phase 13 | 73.29 (73.0–74.3) | 56,624 | 3.48x faster, 68.0% less RSS |
+
+The phase-14 confirmation run had `rss=[97872, 97876, 97876, 97872, 97864]`
+KiB and wall times `[176.45, 168.37, 165.88, 164.92, 165.31]` ms; an earlier
+run on the same runtime measured 163.20 ms and 97.7–97.9 MB. A fresh Rust
+process check measured 76.52 ms and 56,532–56,624 KiB. Quill remains 2.17x
+slower than the fresh Rust run and uses 1.73x its peak RSS, but the gap narrowed
+from 3.48x/3.10x in phase 13. Outputs for 1,000, 10,000 and 100,000 records are
+byte-identical to Rust (`cmp` passed), with the 100k run printing
+`total=100000 kept=66668 sum=13267090`.
+
+### 14.4 `str_ops` and point 9
+
+The phase-13 investigation left `str_ops` at 4,120 KiB versus Blood's 3,320 KiB.
+The root cause was structural: Blood represents split parts as slices into the
+source buffer, while Quill allocates one owning `QStr` per token. In `str_ops`,
+`split(";")` creates 20,000 identical `"alpha,beta,gamma"` tokens (16 bytes
+each plus the 25-byte `QStrHdr`/terminator, rounded to the 48-byte pool class),
+which lived in a 960,000-byte slab.
+
+| Variant | Median ms | Peak RSS (KiB) |
+|---|---:|---:|
+| Quill, phase 13 | 0.922 | 4,120 |
+| Blood 0.0.26, phase 13 | 1.001 | 3,320 |
+| Quill, phase 14 (same-session check) | 1.019 | 3,096 |
+| Blood, same-session check | 1.307 | 3,292–3,320 |
+
+Quill now uses 196–224 KiB less RSS than Blood on `str_ops`, resolving point 9
+on this workload. The improvement comes from sharing the repeated token rather
+than from changing the RC or string representation; `str_ops` still prints
+`20001 340000 340000`. The timing comparison is a same-session five-run check
+(earlier phase-14 runs measured 0.955 ms for Quill), not an interleaved
+15-round suite, so the RSS result is the robust claim. **Limit:** the token
+cache is bounded and only helps repeated tokens; a workload of unique split
+tokens still allocates from the slab, where Blood's slice representation can
+remain smaller.
+
+### 14.5 Massif and profile picture
+
+At the peak snapshot (548), Massif reports:
+
+| Metric | Previous peak | Phase-14 peak | Change |
+|---|---:|---:|---:|
+| Total heap | 124,136,632 B | 110,803,752 B | -13,332,880 B (-10.7%) |
+| Useful heap | 93,461,766 B | 81,728,712 B | -11,733,054 B (-12.6%) |
+| Extra heap | 30,674,866 B | 29,075,040 B | -1,599,826 B (-5.2%) |
+
+The remaining peak is dominated by live input and output data rather than
+transient copies: `q_json_objv` 17.33 MB (10.40 MB input + 6.93 MB output),
+`q_json_strv` 12.80 MB (9.60 MB input + 3.20 MB output), raw input read by
+`q_str_new` 8.00 MB, `q_str_alloc_raw` 7.99 MB (4.80 MB parser strings +
+3.19 MB casemap/pool), `q_json_arrv` 6.67 MB (4.00 MB input + 2.67 MB output),
+the output string builder `qsb` 6.03 MB, plus scalar `QJson` nodes and
+`q_arr_push_raw` backing storage. Massif's total includes pool/free-list
+accounting and differs from the OS peak RSS measured by `rss.py`.
+
+Perf samples (`cycles:u`, 6,130 samples) put the largest remaining user-space
+costs in `qjp_value` (9.1%), `q_json_reaches` (6.6%), `q_json_release` (6.1%),
+`q_json_get` (3.6%), `q_str_intern_short` (3.4%) and `qsb_json_escape` (2.7%),
+with allocator (`malloc`/`free` and libc-internal) samples spread across the
+release/parse paths. No single remaining hotspot dominates, and further gains
+would require a broader change to per-node allocation (chunked QJson storage)
+rather than another local copy removal.
+
+### 14.6 Validation and limits
+
+Passing runtime security checks on the edited tree: `runtime_rt03_json_unicode`,
+`runtime_rt2_null_json`, `runtime_rt01_deep_release`,
+`runtime_rt02_cycle_release` (release/`NDEBUG`, including indirect JSON array
+and object cycles), `runtime_rt3_null_parent`, `runtime_float_syntax` and
+`runtime_net_fd_range`. `str_ops` output and 1k/10k/100k processor outputs were
+verified as above. The full `scripts/validate.sh` and `cargo build --release`
+were **not** rerun because unrelated working-tree changes break the Rust build;
+phase-14 numbers therefore cover the manually built runtime/app path, not a
+fresh full-repository validation. The `str_ops` gain is specific to repeated
+split tokens, and the processor still trails Rust on both time and RSS.
+
+## 15. Update 2026-12-30: frontend/HIR optimization and incremental build cache
+
+Date: 2026-12-30. Baseline: commit `d7c6f94` (`/tmp/orlon/quill-base`),
+rebuilt with the same `runtime/quill_rt.c` and `runtime/quill_rt.h` as the
+current tree so the comparison isolates compiler changes and not the runtime
+work from another session. Current tree: working tree on top of `d7c6f94`
+with `src/prof.rs`, `src/cache.rs`, lexer/transform/HIR optimizations and the
+split-module incremental backend.
+
+### 15.1 Method
+
+- Host and toolchain: same CachyOS Linux host as section 13 (12 threads,
+  GCC 16.2.1, rustc 1.99.1, release builds of both compilers).
+- `quill check`: 9 alternating runs (base/current order flips each round) on
+  identical source trees; wall time measured with Python
+  `time.perf_counter()` around the process, median reported.
+- `quill build`: 5 alternating runs. Every cold build copies a pristine
+  source tree to a fresh directory and uses an empty `XDG_CACHE_HOME`;
+  warm builds reuse that same project and cache. `ssg-edit` changes only
+  `ssg/src/markdown.quill` (`n += 4` to a fresh `n += 5+i` each round) so one
+  module always misses. Medians and observed ranges are reported.
+- Workloads: `hello` (1 module), `apps/json_processor/processor.quill`
+  (1 user module plus runtime/entry), and `ssg/src/main.quill` (9 imported
+  modules, 12 modules total in the project).
+- Phase breakdown uses `QUILL_TIME=1` (new, stderr only; stdout/JSON are
+  unchanged). It is a single representative run, not a median.
+- Reproduce phase output with
+  `QUILL_TIME=1 ./target/release/quill check ssg/src/main.quill` and
+  `QUILL_TIME=1 ./target/release/quill build ssg/src/main.quill` from clean
+  copies. The benchmark runner used for the tables was a temporary Python
+  script (`/tmp/orlon/bench_build.py`, raw JSON
+  `/tmp/orlon/bench/results.json`); the cache behaviours are encoded in
+  `scripts/test_build_cache.sh`.
+
+### 15.2 Before/after wall times (median ms, min..max)
+
+| Workload | `check` base | `check` current | `build` base | `build` current cold | `build` current warm | `build` current one-module edit |
+|---|---:|---:|---:|---:|---:|---:|
+| hello | 0.7 (0.6..1.1) | 0.8 (0.7..1.0) | 332.1 (330.9..337.8) | 322.9 (321.7..324.2) | 60.2 (58.0..61.1) | — |
+| json_processor | 1.7 (1.7..2.0) | 1.5 (1.5..1.7) | 771.0 (755.6..968.4) | 619.5 (614.9..1330.4) | 359.2 (357.6..363.2) | — |
+| ssg | 17.5 (17.5..18.2) | 14.8 (14.6..16.7) | 3316.6 (3273.9..3355.3) | 1673.8 (1586.2..1830.3) | 537.0 (529.6..561.7) | 1127.4 (1097.1..1146.9) |
+
+- `quill check` SSG: 17.5 → 14.8 ms (-15.4%); json_processor 1.7 → 1.5 ms
+  (-11.8%); hello is sub-millisecond noise.
+- `quill build` SSG: cold 3316.6 → 1673.8 ms (-49.5%), warm 3316.6 → 537.0 ms
+  (-83.8%), one-module edit 1127.4 ms. json_processor: cold 771.0 → 619.5 ms
+  (-19.6%), warm 771.0 → 359.2 ms (-53.4%). hello: warm 332.1 → 60.2 ms
+  (-81.9%).
+- One `json_processor` cold sample was an outlier at 1330.4 ms (host load);
+  the median and the other four samples are stable around 615–620 ms. This is
+  why medians and interleaving are used.
+- `--emit-c` is still the monolithic single-file path and does not use the
+  split cache; `--debug` also stays on the single translation unit so DWARF
+  mapping remains unchanged.
+
+### 15.3 Where the time goes
+
+`QUILL_TIME=1 ./target/release/quill check ssg/src/main.quill` (SSG, 9
+modules, representative run, ms):
+
+| Phase | ms |
+|---|---:|
+| lex (sum of 9 files) | 1.42 |
+| parse (sum) | 2.64 |
+| transform (sum: macro 0.16, mono 1.73, closure 2.27) | 4.30 |
+| HIR collect / resolve headers / header checks | 0.17 / 0.06 / 0.03 |
+| HIR check bodies | 1.92 |
+| HIR monomorphize / exhaustiveness / analysis | 0.34 / 0.01 / 0.95 |
+
+Frontend/HIR is now a small fraction of `build`; the C toolchain still
+dominates. SSG cold/warm breakdown (representative run, ms):
+
+| Phase | cold | warm |
+|---|---:|---:|
+| load programs (lex/parse/transform) | 9.4 | 9.0 |
+| HIR lower + analyze | 3.8 | 3.6 |
+| HIR verify | 1.8 | 1.8 |
+| HIR codegen | 6.7 | 6.3 |
+| setup + write private sources | 1.8 | 1.8 |
+| backend compile (runtime + modules + entry) | 1301.4 | 8.4 |
+| link | 790.7 | 482.5 |
+| **total (`BUILD_TOTAL`)** | **2122.1** | **519.5** |
+
+On a warm SSG build, 11/11 object keys hit (`cache_hits 11 / 11 hit`), so
+almost all remaining wall time is the final link of runtime LTO + native
+module objects (which is why the link phase uses `-flto=auto
+-flto-partition=max` when GCC and ≥4 CPUs are available).
+
+### 15.4 Optimizations applied
+
+- **Lexer** (`src/lexer.rs`): preallocate the token vector, ASCII fast path,
+  fast paths for whitespace/comments and strings, and `clean_digits` uses
+  `Cow` to avoid allocating when there are no underscores. Unit test
+  `scans_numbers_strings_and_columns` covers numeric/string columns.
+- **Transform** (`src/transform.rs`): `expand_macros` returns immediately if
+  the AST contains no `MacroCall` (the fast scan walks the same functions and
+  impl methods as the expander). `Mono::new` moves `prog.fns` and takes
+  `prog.impls` instead of cloning both, restoring `prog.fns` before closure
+  conversion. Sub-phase timings are reported as `transform:macro`,
+  `transform:mono`, `transform:closure`.
+- **HIR monomorphization** (`src/hir/mono.rs`): the worklist carries
+  `ModuleId` instead of cloning a `String` per node, with a `module_file`
+  helper; lowering on SSG is ~0.34 ms in the representative run above.
+- **HIR analysis** (`src/hir/analysis.rs`): `compute_move_plan` uses a
+  reverse scan with `stmt_locals`, preserving the strictly-after live set
+  without cloning `live_after` for every statement.
+- No diagnostic code, message, hint or span was changed. The existing macro,
+  security, tooling and SSG regression suites continue to assert exact
+  diagnostics; `scripts/test_build_cache.sh` exercises the new build path.
+
+### 15.5 Incremental build cache design
+
+- `generate_c_split` emits a shared header (`quill_gen.h`), one C translation
+  unit per HIR module and `quill_entry.c`. Module functions have external
+  linkage and globally unique names (`qf_<module>_<name>`); string literals
+  use a per-module namespace (`_qs_<module_id>_<n>`); temporary/label
+  counters reset per function so function output is independent of emission
+  order. The combined single-file output is retained for `--emit-c`,
+  `--debug`, legacy and fallback paths.
+- Build sources are written as 0600 files in a private 0700 temporary
+  directory (via `BuildLock`, never using `.quill` as an include/source
+  directory). Runtime and module/entry compilations run under
+  `std::thread::scope`. Runtime is always compiled from the embedded runtime
+  source with the required flags (`-O2 -flto` default; `-O3 -DNDEBUG -flto`
+  release), never loaded from a pre-existing `.quill` object.
+- `src/cache.rs` implements a machine-local user cache at
+  `$XDG_CACHE_HOME/quill/cc-v1` (or `~/.cache/quill/cc-v1`; Windows
+  `LOCALAPPDATA`). It validates ancestor ownership/permissions and rejects
+  symlinks; cache directories are 0700 and entries 0600. `put` publishes via
+  a per-pid temporary file and atomic rename; `get` copies into the private
+  build directory. Any validation or cache error disables the cache and
+  falls back to compiling normally.
+- Keys are SHA-256 over tagged parts (`quill-rt-v1`, `quill-mod-v1`,
+  `quill-entry-v1`), compiler identity (path + `--version`), flags, runtime
+  header, shared generated header, and the module/entry C code; the runtime
+  key also includes the runtime C source. Tests assert cold miss (0/N), warm
+  full hit (N/N), per-module invalidation (3/4 for a 2-module project),
+  `--release` invalidation, wrapper path invalidation, `--debug` bypass,
+  `--emit-c` preservation/removal, absence of `.o`/`.rt_tmp_*` residues in
+  `.quill` and `TMPDIR`, and cache directory/entry permissions.
+- Traceability of cache behaviour: `QUILL_TIME=1` prints
+  `cache_hits X / N hit` alongside phase timings on stderr.
+
+### 15.6 Runtime tradeoff: split modules versus cross-module LTO
+
+The split backend compiles user modules without `-flto` and keeps LTO on the
+runtime object. On Unix `find_cc` now prefers Clang, so the default backend
+uses `-flto=thin` on the runtime only and links module objects natively; with
+GCC it uses `-flto` on the runtime and a parallel link (`-flto=auto
+-flto-partition=max`). Full cross-module ThinLTO was also measured: a 400-page
+SSG workload produced byte-identical output and improved from ~132 ms to
+95.8 ms, but it pushed the warm link above ~2 s (and the GCC full-LTO
+experiment took ~3.6 s just to link the runtime), which would dominate warm
+builds. That option was rejected. With runtime-only LTO the 400-page SSG
+runtime is 132.4 ms with Clang vs 136.1 ms with GCC, and a warm SSG build is
+~547 ms with Clang. The 15.2 build table was measured with GCC before Clang
+became the default, so its absolute build times are not directly comparable to
+Clang runs; the cache-hit structure and relative reductions are unchanged.
+This ~5% runtime difference is the main performance tradeoff of the split
+backend.
+
+### 15.7 Limits and validation
+
+- The shared header is part of every module key. Editing a function body
+  recompiles only that module; changing shared types, signatures or
+  generated declarations (including adding/removing a function) invalidates
+  all modules. Finer per-declaration dependency keys are future work.
+- The cache has no size cap or LRU eviction; it is user-local and safe to
+  delete manually. It is not shared across machines or toolchains because
+  compiler identity and flags are in the key.
+- `scripts/validate.sh --fast` was run after these changes: **27 PASS,
+  0 FAIL**, with the two expected `--fast` skips (fuzzing and mutation
+  testing), so the script exits 77 (`VALIDATION INCOMPLETE: 2 step(s)
+  SKIPPED`) by design. The passing steps include `cargo test --release` (162
+  passed), `quill test`, GCC/Clang memory and concurrency suites, security
+  runtime/SSG/build/import regressions, `scripts/test_build_cache.sh` (31
+  checks), apps (39/39 and 343/343), `ssg/scripts/test.sh` (208 passed),
+  tooling (verify/LSP/DWARF/FFI), phase-2 features, validation meta-tests
+  (18 checks) and benchmarks. Log: `/tmp/orlon/validate-fast.log` (machine
+  local). Earlier targeted runs also passed `scripts/security_build_regression.sh`
+  (219 passed) and confirmed `E261` unknown-macro diagnostics unchanged.
+- Not run: full fuzzing and mutation testing (the two `--fast` skips), and
+  cross-machine portability. The runtime benchmark is a single-host,
+  single-thread synthetic site, so the 5% difference should be treated as an
+  order-of-magnitude tradeoff, not a precise universal cost.

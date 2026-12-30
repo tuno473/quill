@@ -1130,15 +1130,15 @@ def test_http(impl, binp, rep):
     for t in slow_threads:
         t.join(timeout=3.0)
 
-    # --- four stalled connections must not starve the Quill server ---
-    # One stalled connection per worker: the per-connection inactivity timeout
-    # must release the worker before the total request deadline, otherwise a
-    # fast request waits behind all four. C and Rust intentionally keep the
-    # total-deadline-only behavior and are not checked here.
+    # --- sixteen stalled connections must not starve the Quill server ---
+    # The worker pool has headroom beyond one batch of stalled connections, so
+    # a fast request is served immediately instead of waiting for timeouts.
+    # C and Rust intentionally keep the four-worker total-deadline behavior and
+    # are not checked here.
     if impl == "quill":
         stalled = []
         try:
-            for _ in range(4):
+            for _ in range(16):
                 s = socket.create_connection(("127.0.0.1", port), timeout=2.0)
                 s.sendall(b"GET /health HTTP/1.1\r\nHost: x\r\n")
                 stalled.append(s)
@@ -1148,8 +1148,8 @@ def test_http(impl, binp, rep):
             elapsed = time.time() - t0
             st, hd, body = parse_http(resp)
             ck(
-                "fast request not starved by four stalled clients",
-                st == "HTTP/1.1 200 OK" and body == b'{"status":"ok"}\n' and elapsed < 1.2,
+                "fast request not starved by sixteen stalled clients",
+                st == "HTTP/1.1 200 OK" and body == b'{"status":"ok"}\n' and elapsed < 0.5,
                 f"status={st!r} elapsed={elapsed:.3f}s",
             )
         except Exception as e:

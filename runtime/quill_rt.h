@@ -83,6 +83,13 @@ QUILL_EXPORT QStr q_str_join(QStr sep, void **items, int64_t n);
 /* ---------- arrays ---------- */
 enum { QK_PLAIN = 0, QK_STR = 1, QK_ARR = 2, QK_MAP = 3, QK_JSON = 4 };
 
+/* Opt-in indirect cycle guard for built-in QArr/QMap values. Disabled by
+   default: the normal path pays only one predictable branch per insertion.
+   When enabled, inserting a container that already reaches the destination
+   (directly or through nested QArr/QMap values) panics with "cycle:". User
+   hooks and structs remain opaque, like the language-level contract. */
+QUILL_EXPORT void q_cycle_check_set(bool enabled);
+
 /* Optional element hooks for user-defined types, set by generated code. */
 typedef void (*QDropFn)(void *);
 typedef void *(*QRetainFn)(void *);

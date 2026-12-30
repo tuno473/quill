@@ -44,6 +44,7 @@ step "arith panics (-O0 and -O3 -DNDEBUG)" ./scripts/test_arith_panics.sh
 step "security runtime (RT-01..RT-03)" ./scripts/test_security_runtime.sh
 step "security SSG (SSG-01..SSG-03)" ./scripts/security_ssg_regression.sh
 step "security build cache (BUILD-01/BUILD2-01)" ./scripts/security_build_regression.sh
+step "incremental build cache (hits, invalidation, cleanup)" ./scripts/test_build_cache.sh
 step "security import confinement (CMP2-03)" ./scripts/security_import_regression.sh
 step "apps functional + security (Quill)" ./scripts/test_apps.sh
 step "SSG functional + fuzzer" bash ssg/scripts/test.sh

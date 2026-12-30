@@ -34,14 +34,33 @@ pub fn generate_c(prog: &HirProgram) -> (String, Vec<Diagnostic>) {
     generate_c_with_debug(prog, false)
 }
 
+/// Split C output: a shared header (runtime include, prologue, type helpers,
+/// prototypes) plus one translation unit per HIR module and the C entry point.
+/// `combined` is the equivalent single-file translation unit used by
+/// `--emit-c`, `--debug`, and the legacy path.
+pub struct CSplit {
+    pub shared: String,
+    pub modules: Vec<(u32, String)>,
+    pub entry: String,
+    pub combined: String,
+}
+
 /// Like `generate_c`, but when `debug` is true emits C `#line` directives
 /// mapping statements back to their `.quill` source lines so the C compiler
 /// (invoked with `-g`) can emit DWARF usable by debuggers and profilers.
-/// The default build path passes `false` and its output is byte-identical.
+/// The result stays a single self-contained translation unit.
 pub fn generate_c_with_debug(prog: &HirProgram, debug: bool) -> (String, Vec<Diagnostic>) {
+    let (split, errs) = generate_c_split(prog, debug);
+    (split.combined, errs)
+}
+
+/// Generate the split translation units used by incremental object caching.
+pub fn generate_c_split(prog: &HirProgram, debug: bool) -> (CSplit, Vec<Diagnostic>) {
     let mut g = HirGen::new(prog, debug);
     g.emit_program();
-    (g.out, g.errs)
+    let mut split = g.split.take().expect("split C output was generated");
+    split.combined = g.out;
+    (split, g.errs)
 }
 
 #[derive(Clone, Debug)]
@@ -565,6 +584,10 @@ struct HirGen<'a> {
     /// String literals emitted as static globals
     str_lits: HashMap<String, String>,
     str_lit_order: Vec<(String, String)>,
+    /// Module id used as the namespace prefix for string literals.
+    str_lit_scope: u32,
+    /// Split output captured by `emit_program` for incremental builds.
+    split: Option<CSplit>,
     /// Current `return` target (used for `SingleEpilogue` ensures)
     ret_var: Option<String>,
     epilogue_label: Option<String>,
@@ -609,6 +632,8 @@ impl<'a> HirGen<'a> {
             active_fusions: Vec::new(),
             str_lits: HashMap::new(),
             str_lit_order: Vec::new(),
+            str_lit_scope: 0,
+            split: None,
             ret_var: None,
             epilogue_label: None,
             in_epilogue_fn: false,
@@ -1173,7 +1198,7 @@ impl<'a> HirGen<'a> {
         if let Some(name) = self.str_lits.get(s) {
             return name.clone();
         }
-        let name = format!("_qs_{}", self.str_lit_order.len());
+        let name = format!("_qs_{}_{}", self.str_lit_scope, self.str_lit_order.len());
         self.str_lits.insert(s.to_string(), name.clone());
         self.str_lit_order.push((name.clone(), s.to_string()));
         name
@@ -1209,10 +1234,6 @@ static bool q_eq_elem_false(const void *a, const void *b) { (void)a; (void)b; re
         );
         self.out.push_str(&header);
         self.out.push('\n');
-
-        // Placeholder for static string literal globals (filled after body generation).
-        let lit_placeholder = "/* __QUILL_STR_LITS__ */\n";
-        self.out.push_str(lit_placeholder);
 
         // 1. Struct / MonoAdt typedefs in strict topological by-value order.
         for &et in &self.prog.type_emit_order {
@@ -1264,43 +1285,77 @@ static bool q_eq_elem_false(const void *a, const void *b) { (void)a; (void)b; re
         self.out.push('\n');
         self.generated_types = true;
 
-        // 5. Function bodies.
-        let fn_ids: Vec<FnId> = self.prog.fns.iter().map(|(fid, _)| fid).collect();
-        for fid in fn_ids {
-            if self.prog.fns[fid].body.is_some() {
-                self.emit_fn(fid);
+        // 5. Function bodies, grouped by module so unchanged modules can be
+        // cached as separate objects. String literals are namespaced per module
+        // and emitted before that module's functions, keeping the shared header
+        // free of whole-program literal changes.
+        let header = std::mem::take(&mut self.out);
+        let mut module_order: Vec<u32> = Vec::new();
+        let mut grouped: HashMap<u32, Vec<FnId>> = HashMap::new();
+        for (fid, hf) in self.prog.fns.iter() {
+            if hf.body.is_some() {
+                let mid = hf.module.0;
+                if !grouped.contains_key(&mid) {
+                    module_order.push(mid);
+                }
+                grouped.entry(mid).or_default().push(fid);
+            }
+        }
+        let mut combined = header.clone();
+        let mut modules = Vec::new();
+        for mid in module_order {
+            self.str_lit_scope = mid;
+            self.str_lits.clear();
+            self.str_lit_order.clear();
+            let mut body = String::new();
+            for fid in &grouped[&mid] {
+                let before = self.out.len();
+                self.emit_fn(*fid);
                 if self.debug {
                     // Do not let generated glue inherit the last .quill line.
                     self.out.push_str("#line 1 \"quill_generated.c\"\n");
                 }
+                body.push_str(&self.out[before..]);
+                self.out.truncate(before);
             }
+            let lits = self.str_lits_code();
+            let code = format!("{}{}", lits, body);
+            combined.push_str(&code);
+            modules.push((mid, code));
         }
+        self.str_lit_scope = 0;
+        self.str_lits.clear();
+        self.str_lit_order.clear();
 
         // 6. C entry point wrapper.
+        let entry_start = self.out.len();
         self.emit_c_main();
+        let entry_body = self.out[entry_start..].to_string();
+        self.out.truncate(entry_start);
+        let entry = format!("{}{}", self.str_lits_code(), entry_body);
+        combined.push_str(&entry);
+        self.out = combined;
+        self.split = Some(CSplit { shared: header, modules, entry, combined: String::new() });
+    }
 
-        // 7. Splice collected string literal definitions into placeholder.
-        if !self.str_lit_order.is_empty() {
-            let mut lits_code = String::new();
-            for (name, s) in &self.str_lit_order {
-                let _ = writeln!(
-                    lits_code,
-                    "static struct {{ int64_t rc, len, cap; char data[{}]; }} {}_buf = {{ Q_RC_IMMORTAL, {}, {}, \"{}\" }};",
-                    s.len() + 1,
-                    name,
-                    s.len(),
-                    s.len(),
-                    c_escape(s.as_bytes())
-                );
-                let _ = writeln!(lits_code, "static QStr {} = (QStr)&{}_buf;", name, name);
-            }
-            lits_code.push('\n');
-            if let Some(pos) = self.out.find(lit_placeholder) {
-                self.out.replace_range(pos..pos + lit_placeholder.len(), &lits_code);
-            }
-        } else if let Some(pos) = self.out.find(lit_placeholder) {
-            self.out.replace_range(pos..pos + lit_placeholder.len(), "");
+    fn str_lits_code(&self) -> String {
+        let mut code = String::new();
+        for (name, s) in &self.str_lit_order {
+            let _ = writeln!(
+                code,
+                "static struct {{ int64_t rc, len, cap; char data[{}]; }} {}_buf = {{ Q_RC_IMMORTAL, {}, {}, \"{}\" }};",
+                s.len() + 1,
+                name,
+                s.len(),
+                s.len(),
+                c_escape(s.as_bytes())
+            );
+            let _ = writeln!(code, "static QStr {} = (QStr)&{}_buf;", name, name);
         }
+        if !code.is_empty() {
+            code.push('\n');
+        }
+        code
     }
 
     fn emit_struct_typedef(&mut self, sid: StructId) {
@@ -1622,13 +1677,19 @@ static bool q_eq_elem_false(const void *a, const void *b) { (void)a; (void)b; re
                 })
                 .collect()
         };
-        let qual = if hf.export { "" } else { "static " };
+        // Split builds compile each module as its own TU and link them
+        // together, so even internal functions need external linkage. Names
+        // are globally unique (`qf_<module>_<name>`).
+        let qual = "";
         format!("{}{} {}({})", qual, ret_cty, hf.c_name, params.join(", "))
     }
 
     fn emit_fn(&mut self, fid: FnId) {
         let hf = &self.prog.fns[fid];
         let body = hf.body.as_ref().unwrap();
+        // Fresh temp/label names are function-local; resetting keeps each
+        // function's C output independent of earlier functions and modules.
+        self.tmp_counter = 0;
         self.cur_fn = Some(fid);
         self.cur_body = Some(body);
         self.cur_file = self.prog.modules.get(hf.module).map(|m| m.file.clone()).unwrap_or_default();
@@ -1937,6 +1998,7 @@ static bool q_eq_elem_false(const void *a, const void *b) { (void)a; (void)b; re
         let Some(mfid) = self.prog.main_fn else {
             return;
         };
+        self.tmp_counter = 0;
         let mcname = self.prog.fns[mfid].c_name.clone();
         self.line("int main(int argc, char **argv) {");
         self.indent += 1;

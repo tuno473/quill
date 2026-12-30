@@ -1027,13 +1027,24 @@ pub fn lower_headers(inputs: &[ModuleInput<'_>]) -> (HirProgram, CollectIndex, V
 /// Run Pass 1, Pass 2, and Pass 3 (bidirectional type checking, local
 /// unification, and typed HIR lowering).
 pub fn lower_and_check(inputs: &[ModuleInput<'_>]) -> (HirProgram, Vec<Diagnostic>) {
+    let t = std::time::Instant::now();
     let (mut prog, index, mut diags) = collect_items(inputs);
+    crate::prof::report("hir:collect", t);
+
+    let t = std::time::Instant::now();
     let resolve_diags = resolve_headers(&mut prog, inputs, &index);
     diags.extend(resolve_diags);
+    crate::prof::report("hir:resolve_headers", t);
+
+    let t = std::time::Instant::now();
     diags.extend(resolve::check_by_value_cycles(&prog));
     diags.extend(resolve::check_map_key_hashability_in_headers(&prog));
+    crate::prof::report("hir:header_checks", t);
+
+    let t = std::time::Instant::now();
     let (check_diags, _stats) = check_bodies(&mut prog, inputs, &index);
     diags.extend(check_diags);
+    crate::prof::report("hir:check_bodies", t);
     (prog, diags)
 }
 
@@ -1047,17 +1058,23 @@ pub fn lower_check_and_analyze(inputs: &[ModuleInput<'_>]) -> (HirProgram, Vec<D
     if !diags.is_empty() {
         return (prog, diags);
     }
+    let t = std::time::Instant::now();
     let mono_diags = mono::monomorphize(&mut prog);
     diags.extend(mono_diags);
+    crate::prof::report("hir:monomorphize", t);
     if !diags.is_empty() {
         return (prog, diags);
     }
+    let t = std::time::Instant::now();
     let exh = exhaust::check_exhaustiveness(&prog);
     diags.extend(exh.diagnostics);
+    crate::prof::report("hir:exhaustiveness", t);
     if !diags.is_empty() {
         return (prog, diags);
     }
+    let t = std::time::Instant::now();
     analysis::analyze_program(&mut prog);
+    crate::prof::report("hir:analysis", t);
     (prog, diags)
 }
 

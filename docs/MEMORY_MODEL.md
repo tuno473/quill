@@ -78,9 +78,16 @@ Decisiones:
 1. **Prevención de auto-inserción directa** (implementado): `a.push(a)`,
    `a[i] = a`, `m[k] = m`, `j.set(k, j)`, `j.push(j)` y, en el runtime,
    `q_map_set_raw` cuando el valor es `QK_MAP` y apunta al propio mapa → panic
-   controlado. Los ciclos indirectos que pasan por `Map` o structs/enums de
-   usuario no se detectan (cubiertos por `runtime_rt02_cycle_release.c`, que
-   verifica que liberarlos no corrompe ni recursa).
+   controlado.
+   **Guard opt-in de ciclos indirectos** (implementado): `q_cycle_check_set(true)`
+   activa un DFS iterativo sobre valores built-in `QArr`/`QMap` antes de cada
+   inserción (`push`, `insert`, `set`, `map[k] = v`); si el hijo ya alcanza al
+   destino, panic `cycle:`. Apagado por defecto, el camino normal paga solo una
+   rama predecible. Los DAG compartidos se aceptan (conjunto de visitados por
+   llamada) y los ciclos que pasan por structs/enums o hooks de usuario siguen
+   siendo opacos y responsabilidad del programador (cubiertos por
+   `runtime_rt02_cycle_release.c`, que verifica que liberarlos no corrompe ni
+   recursa).
 2. **Detección de ciclos indirectos de `Json`** (implementado, siempre activa
    también con `NDEBUG`): DFS del subárbol insertado antes de insertar. Coste
    O(subárbol) en cada inserción. Verificado: `a.set("b", b); b.set("a", a)` →
@@ -93,9 +100,11 @@ Decisiones:
    lo hacen.
 
 Garantía actual: la auto-inserción directa en `Array`/`Json`/`Map` runtime y los
-ciclos `Json` directos o indirectos se rechazan con panic; los ciclos que pasan
-por `Map` o tipos de usuario son responsabilidad del programador y filtran
-memoria hasta que exista `Weak[T]`.
+ciclos `Json` directos o indirectos se rechazan siempre con panic, también en
+release. Con `q_cycle_check_set(true)`, los ciclos indirectos entre `QArr`/`QMap`
+built-in (incluidos arrays de maps, maps de arrays y su mezcla) se rechazan con
+panic. Los ciclos que pasan por tipos de usuario o hooks son responsabilidad del
+programador y filtran memoria hasta que exista `Weak[T]`.
 
 ### B. Préstamos de elementos de contenedores
 
@@ -252,7 +261,7 @@ contenedor vacío válido (p. ej. `xs.first()`) produce un pánico limpio de pos
 | No doble liberación | dinámica (RC) |
 | No UAF de préstamos consumidos | dinámica (retención) + contrato |
 | Ciclos en release | programador (weak/colector en roadmap) |
-| Mutación concurrente | no aplica aún (sin hilos) |
+| Mutación concurrente | no soportada (contrato, sin checker `Send`/`Sync`) |
 
 ## 8. Concurrencia
 
@@ -264,6 +273,26 @@ compartido no está soportado, no hay canales ni checker `Send`/`Sync`, y
 `thread.spawn` no captura variables (`E267`) ni acepta closures anidadas
 (`E269`). Evidencia y riesgos: `docs/CONCURRENCY_AUDIT_REPORT.md` y
 `docs/ECOSYSTEM_MATURITY_REPORT.md`.
+
+### 8.1 Tabla de seguridad concurrente
+
+| Operación sobre un objeto compartido | Segura entre hilos | Notas |
+|---|---|---|
+| `q_*_retain` / `q_*_release` | Sí | Refcount atómico (`q_rc_inc/dec`); el último release libera una sola vez. |
+| Leer `QStr` (`data`, `len`, comparar, hashear) | Sí | Siempre que nadie mutare la cadena (son inmutables una vez construidas). |
+| Leer `QArr` (`len`, `q_arr_at_raw`, `q_arr_at_str`, `q_arr_at_arr`) | Sí | Solo si la longitud y los elementos no cambian durante la lectura. |
+| Leer `QMap` (`q_map_get_*`, `q_map_has_*`, `q_map_len`) | Sí | Solo si nadie inserta, borra ni hace `clear` durante la lectura. |
+| Leer `QJson` (`q_json_get/at/as_*`, `stringify`, recorrer) | Sí | Los accesores retornan referencias retenidas; usar `release` tras cada una. |
+| `q_json_*_set/push`, `q_arr_push/set/pop/clear`, `q_map_set/del/clear` | No | Data race si otro hilo lee o escribe el mismo grafo; requiere sincronización externa. |
+| Mutar un objeto mientras otro hilo lo retiene o libera | No | El contador es seguro, pero la estructura mutada no. |
+| Liberar un objeto mientras otro hilo aún lo usa sin su propia retención | No | Cada hilo debe tener su propia referencia (o una garantía externa de vida). |
+| `QPool`/TLS y RNG por hilo | Sí | Estado TLS independiente por hilo; el RNG toma semilla del padre al hacer spawn. |
+
+Las pruebas `tests/concurrency/thread_pools.c` cubren: lectura concurrente de
+`QStr`, `QArr` y `QMap` (int y claves `str`) con `retain`/`release` en 4 workers,
+grafo `Json` compartido con accesores retenidos, transferencia de ownership,
+limpieza TLS al salir el hilo y `join` concurrente. El harness se ejecuta con
+ASan/UBSan/LSan y TSan (`scripts/check_concurrency.sh`).
 
 ## 9. Verificación
 

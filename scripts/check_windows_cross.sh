@@ -12,6 +12,7 @@ fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 src="tests/concurrency/win_smoke.c"
+cycle_src="tests/security/runtime_rt02_cycle_release.c"
 rt="runtime/quill_rt.c"
 fail=0
 run_wine() {
@@ -38,6 +39,26 @@ for target in x86_64-windows-gnu x86-windows-gnu; do
     else
         echo "FAIL windows cross-compile ($target)"
         grep -E 'error:|undefined' "$work/build.err" | head -20
+        fail=1
+    fi
+    if zig cc -target "$target" -std=c11 -O2 -Iruntime "$cycle_src" "$rt" -lws2_32 -o "$work/cycle.exe" >"$work/cycle-build.out" 2>"$work/cycle-build.err"; then
+        echo "ok   windows cross-compile cycle rt02 ($target)"
+        if command -v wine >/dev/null 2>&1; then
+            rc=0
+            WINEDEBUG=-all timeout -k 5 120 wine "$work/cycle.exe" >"$work/cycle.out" 2>"$work/cycle.err" || rc=$?
+            if [ $rc -ne 0 ] || ! grep -q 'release cycle rejection ok' "$work/cycle.out"; then
+                echo "FAIL windows cycle rt02 under Wine ($target, exit $rc)"
+                cat "$work/cycle.out" "$work/cycle.err" | tail -20
+                fail=1
+            else
+                echo "ok   windows cycle rt02 under Wine ($target)"
+            fi
+        else
+            echo "skip wine not available; compiled only ($target cycle rt02)"
+        fi
+    else
+        echo "FAIL windows cross-compile cycle rt02 ($target)"
+        grep -E 'error:|undefined' "$work/cycle-build.err" | head -20
         fail=1
     fi
 done
