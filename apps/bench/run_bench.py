@@ -33,6 +33,16 @@ RESULTS = BENCH / "results"
 ROOT = APPS.parent
 QUILL = ROOT / "target/release/quill"
 
+sys.path.insert(0, str(ROOT / "bench" / "suite"))
+import run as suite_run  # shared source_state() traceability helper
+
+COMPILER_FLAGS = {
+    "quill": "quill build --release (cc -std=c11 -O3 -DNDEBUG -flto)",
+    "c": "gcc -O3 -DNDEBUG [-pthread for server] [-ljson-c for processor/cli]",
+    "rust": "cargo build --release --offline (processor/cli); rustc -O --edition 2021 (server)",
+    "go": "go build (default release)",
+}
+
 IMPLS = {
     "quill": {
         "cli": APPS / "notes_cli/.quill/cli",
@@ -219,13 +229,30 @@ def bench_compile(impl, reps=2):
     return out
 
 
+def loadavg():
+    try:
+        return [float(x) for x in Path("/proc/loadavg").read_text().split()[:3]]
+    except OSError:
+        return None
+
+
 def env_info():
     info = {
         "platform": platform.platform(),
         "machine": platform.machine(),
+        "kernel": platform.release(),
         "cpu_count": os.cpu_count(),
         "python": platform.python_version(),
+        "loadavg_start": loadavg(),
     }
+    for key, path in [
+        ("cpu_governor", "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"),
+        ("energy_performance_preference", "/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference"),
+    ]:
+        try:
+            info[key] = Path(path).read_text().strip()
+        except OSError:
+            pass
     try:
         with open("/proc/cpuinfo", "r", encoding="utf-8") as f:
             for line in f:
@@ -243,7 +270,7 @@ def env_info():
     bins = {}
     for impl, paths in IMPLS.items():
         bins[impl] = {
-            k: {"size": p.stat().st_size, "sha256_16": sha_file(p)[:16]}
+            k: {"size": p.stat().st_size, "sha256": sha_file(p)}
             for k, p in paths.items() if p.exists()
         }
     info["binaries"] = bins
@@ -673,9 +700,18 @@ def main():
     report = {
         "meta": {
             "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "source": suite_run.source_state(),
             "env": env_info(),
+            "loadavg_end": loadavg(),
             "quick": args.quick,
             "impls": impls,
+            "compiler_flags": COMPILER_FLAGS,
+            "execution_order": {
+                "impl_order": impls,
+                "per_impl": ["processor", "cli", "server", "compile"],
+                "interleaved": False,
+                "method": "one implementation at a time, in --impls order; HTTP profiles and CLI operations in fixed listed order",
+            },
             "method": {
                 "http": "loadgen.c, one TCP connection per request (servers answer Connection: close), warmup before timing, median of repetitions",
                 "wall": "CLOCK_MONOTONIC around fork/exec/wait in bench/measure.c",
