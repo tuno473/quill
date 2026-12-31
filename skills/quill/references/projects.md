@@ -28,9 +28,12 @@ entry is `src/main.quill`. A directory argument resolves to its
 
 Project root discovery walks up from the entry file (or from the `quill test`
 target, or from the working directory for the default entry) to the nearest
-`quill.toml`; without a manifest the entry file's directory (or the working
-directory for the default entry, or the target directory/file's directory for
-`quill test`) is used. Reported paths are relative to that root.
+regular `quill.toml`; a symlinked manifest, or one reached through a symlink
+that leaves the working directory, is ignored. Without a manifest the entry
+file's directory (or the working directory for the default entry) is used; a
+`quill test` file target with no manifest above it falls back to the working
+directory's project root, and a directory target uses the target directory.
+Reported paths are relative to that root.
 
 ## Manifest and build
 

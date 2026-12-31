@@ -44,12 +44,14 @@ containing `.quill/`.
 
 Commands that take `[file]` default to `./src/main.quill`. A directory argument
 resolves to `<dir>/src/main.quill` (or `<dir>/main.quill`). The project root is
-the nearest ancestor containing `quill.toml` (walking up from the entry file,
-or from the `quill test` target, or from the working directory for the default
-entry); without a manifest it is the entry file's directory (the working
-directory for the default entry). Reported paths are relative to that
-root. For a `quill test` target outside the project with no manifest, they are
-relative to the target file's directory or the target directory.
+the nearest ancestor containing a regular `quill.toml` (walking up from the
+entry file, or from the `quill test` target, or from the working directory for
+the default entry); a symlinked `quill.toml`, or one reached through a symlink
+that leaves the working directory, is not an anchor. Without a manifest it is
+the entry file's directory (the working directory for the default entry).
+Reported paths are relative to that root. For `quill test`, a file target with
+no manifest above it falls back to the working directory's project root; a
+directory target with no manifest uses the target directory.
 
 ## Commands
 

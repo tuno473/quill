@@ -319,6 +319,32 @@ fn cmd_clean(args: &[String]) -> i32 {
     0
 }
 
+// A manifest must be a regular file: `exists()` follows a symlinked
+// quill.toml (or a directory/FIFO) and anchors the project on a foreign tree.
+fn has_regular_manifest(dir: &Path) -> bool {
+    fs::symlink_metadata(dir.join("quill.toml"))
+        .map(|m| m.file_type().is_file())
+        .unwrap_or(false)
+}
+
+// An anchor reached through a symlink that lives inside the current directory
+// but resolves outside it would move confinement onto a foreign tree
+// (BUILD3-05 class). Anchors already outside the cwd keep working.
+fn project_candidate_safe(candidate: &Path) -> bool {
+    let cwd = canonical_root(Path::new("."));
+    let Some((physical, links)) = walk_path(&raw_abs(candidate)) else {
+        return false;
+    };
+    if links.is_empty() || path_within_root(&cwd, &physical) {
+        return true;
+    }
+    !links.iter().any(|l| path_within_root(&cwd, l))
+}
+
+fn project_anchor_ok(dir: &Path) -> bool {
+    has_regular_manifest(dir) && project_candidate_safe(dir)
+}
+
 pub(crate) fn entry_project_root(file: &Path, root: &Path) -> PathBuf {
     let mut p = if file.is_absolute() {
         file.parent().map(|x| x.to_path_buf()).unwrap_or_else(|| root.to_path_buf())
@@ -327,21 +353,25 @@ pub(crate) fn entry_project_root(file: &Path, root: &Path) -> PathBuf {
         abs.parent().map(|x| x.to_path_buf()).unwrap_or_else(|| root.to_path_buf())
     };
     loop {
-        if p.join("quill.toml").exists() {
+        if project_anchor_ok(&p) {
             return p;
         }
         if !p.pop() {
             break;
         }
     }
-    root.to_path_buf()
+    if project_candidate_safe(root) {
+        root.to_path_buf()
+    } else {
+        canonical_root(Path::new("."))
+    }
 }
 
 pub(crate) fn find_root() -> PathBuf {
     let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let mut p = cwd.clone();
     loop {
-        if p.join("quill.toml").exists() {
+        if project_anchor_ok(&p) {
             return p;
         }
         if !p.pop() {
@@ -532,7 +562,7 @@ fn project_root_above(raw: &Path) -> Option<PathBuf> {
     let mut p = raw.to_path_buf();
     let mut found = None;
     loop {
-        if p.join("quill.toml").exists() {
+        if project_anchor_ok(&p) {
             found = Some(p.clone());
         }
         if !p.pop() {
@@ -558,26 +588,42 @@ fn symlink_escapes(links: &[PathBuf], anchor: &Path) -> bool {
     })
 }
 
+// Never print a host absolute path to an agent: report the path relative to
+// the current directory, or only the file name when it lies outside it.
+fn display_rel(path: &Path) -> String {
+    let raw = raw_abs(path);
+    let cwd = canonical_root(Path::new("."));
+    let rel = raw
+        .strip_prefix(&cwd)
+        .map(|r| r.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| {
+            path.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "<path>".to_string())
+        });
+    rel.replace('\\', "/")
+}
+
 // Shared source-entry confinement: refuse a symlinked source file or a
 // symlinked component inside the owning project, resolving symlinks before
 // any `..` exactly as the OS does. `verb` is "format" or "read".
 fn source_path_unsafe(file: &Path, verb: &str) -> Option<String> {
     if is_symlink_path(file) {
-        return Some(format!("refusing to {} symbolic link '{}'", verb, file.display()));
+        return Some(format!("refusing to {} symbolic link '{}'", verb, display_rel(file)));
     }
     let raw = raw_abs(file);
     let Some((_, links)) = walk_path(&raw) else {
         return Some(format!(
             "refusing to {} through symbolic link '{}'",
             verb,
-            file.display()
+            display_rel(file)
         ));
     };
     if symlink_escapes(&links, &confinement_anchor(&raw)) {
         return Some(format!(
             "refusing to {} through symbolic link '{}'",
             verb,
-            file.display()
+            display_rel(file)
         ));
     }
     None
@@ -598,7 +644,7 @@ fn build_root_unsafe(root: &Path) -> Option<String> {
     let refuse = || {
         format!(
             "refusing to write build artifacts through symbolic link '{}'",
-            root.display()
+            display_rel(root)
         )
     };
     if is_symlink_path(root) {
@@ -2037,6 +2083,24 @@ fn test_source_for(file: &Path, src: &str) -> String {
     out
 }
 
+// Collapse `.` and `..` textually (no filesystem access) so a rejected
+// `link/../file` is reported by its in-project name instead of leaking `..`.
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::Prefix(p) => out.push(p.as_os_str()),
+            Component::RootDir => out.push(std::path::MAIN_SEPARATOR_STR),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::Normal(s) => out.push(s),
+        }
+    }
+    out
+}
+
 pub(crate) fn relative_path(root: &Path, file: &str) -> String {
     let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let root_abs = if root.as_os_str().is_empty() {
@@ -2055,14 +2119,15 @@ pub(crate) fn relative_path(root: &Path, file: &str) -> String {
     };
     // Keep the lexical path when it is already under the project so a
     // rejected symlink is reported by its in-project name, not its target.
-    let lexical = if abs0.components().any(|c| matches!(c, Component::ParentDir)) {
-        None
-    } else {
-        abs0.strip_prefix(&root_abs)
-            .or_else(|_| abs0.strip_prefix(&root_c))
+    // The textually normalized form goes first so `link/../file` never emits
+    // `../outside/file`.
+    let lexical = [lexical_normalize(&abs0), abs0.clone()].iter().find_map(|cand| {
+        cand.strip_prefix(&root_abs)
+            .or_else(|_| cand.strip_prefix(&root_c))
             .ok()
+            .filter(|r| !r.components().any(|c| matches!(c, Component::ParentDir)))
             .map(|r| r.to_path_buf())
-    };
+    });
     let rel = match lexical {
         Some(r) => r,
         None => {
@@ -2089,7 +2154,17 @@ pub(crate) fn relative_path(root: &Path, file: &str) -> String {
             }
         }
     };
-    let s = rel.to_string_lossy().replace('\\', "/");
+    let mut s = rel.to_string_lossy().replace('\\', "/");
+    // Defensive clamp: never emit an absolute, drive-prefixed or verbatim path.
+    if s.starts_with('/')
+        || s.starts_with('\\')
+        || (s.len() >= 2 && s.as_bytes()[1] == b':')
+    {
+        s = raw
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| ".".to_string());
+    }
     if s.is_empty() { ".".to_string() } else { s }
 }
 
@@ -2120,8 +2195,7 @@ fn cmd_test(args: &[String]) -> i32 {
     let fallback = find_root();
     let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let target_abs = target_ref.map(|p| {
-        let raw = if p.is_absolute() { p.to_path_buf() } else { cwd.join(p) };
-        fs::canonicalize(&raw).unwrap_or(raw)
+        if p.is_absolute() { p.to_path_buf() } else { cwd.join(p) }
     });
     let root = match target_abs.as_deref() {
         Some(abs) => {
@@ -2129,7 +2203,7 @@ fn cmd_test(args: &[String]) -> i32 {
             let mut cur = start.clone();
             let mut found = None;
             loop {
-                if cur.join("quill.toml").exists() {
+                if project_anchor_ok(&cur) {
                     found = Some(cur.to_path_buf());
                     break;
                 }
@@ -2138,7 +2212,7 @@ fn cmd_test(args: &[String]) -> i32 {
                     None => break,
                 }
             }
-            let fallback_root = if abs.is_dir() { start.clone() } else { fallback };
+            let fallback_root = if abs.is_dir() && project_candidate_safe(&start) { start.clone() } else { fallback };
             found.unwrap_or(fallback_root)
         }
         None => fallback,
@@ -2702,6 +2776,31 @@ pub(crate) fn diagnostics_report_json(
     )
 }
 
+// Open the manifest once and read it from that handle: no symlink follow, no
+// blocking on a FIFO, and no TOCTOU between the type check and the read.
+// shortcut: O_NOFOLLOW|O_NONBLOCK are per-OS constants (Linux vs BSD/macOS);
+// other Unixes fall back to the lstat gate plus a handle type check, which
+// keeps only a tiny residual race. Windows uses the lstat gate alone.
+fn open_manifest(path: &Path) -> Option<fs::File> {
+    #[cfg(unix)]
+    let file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        let flags: i32 = if cfg!(target_os = "linux") { 0o400000 | 0o4000 } else { 0x0100 | 0x0004 };
+        fs::OpenOptions::new().read(true).custom_flags(flags).open(path).ok()?
+    };
+    #[cfg(not(unix))]
+    let file = {
+        if !fs::symlink_metadata(path).map(|m| m.file_type().is_file()).unwrap_or(false) {
+            return None;
+        }
+        fs::File::open(path).ok()?
+    };
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    Some(file)
+}
+
 pub(crate) fn manifest_meta(root: &Path) -> (String, String) {
     let mut name = root
         .file_name()
@@ -2712,10 +2811,9 @@ pub(crate) fn manifest_meta(root: &Path) -> (String, String) {
     let manifest = root.join("quill.toml");
     // Manifest metadata is optional, but a symlinked or non-regular manifest
     // must never make a tool read outside the workspace (or block on a FIFO).
-    let manifest_ok = !is_symlink_path(&manifest)
-        && fs::metadata(&manifest).map(|m| m.is_file()).unwrap_or(false);
-    if manifest_ok {
-        if let Ok(toml) = fs::read_to_string(&manifest) {
+    if let Some(mut handle) = open_manifest(&manifest) {
+        let mut toml = String::new();
+        if std::io::Read::read_to_string(&mut handle, &mut toml).is_ok() {
             let mut in_pkg = false;
             for line in toml.lines() {
                 let t = line.trim();
@@ -3949,11 +4047,47 @@ mod ai_first_tests {
             let link = proj.join("src/link.quill");
             std::os::unix::fs::symlink(&outside, &link).unwrap();
             assert_eq!(relative_path(&proj, link.to_str().unwrap()), "src/link.quill");
+            // A rejected `link/../file` must stay in-project, never `../outside`.
+            let dotdot = proj.join("src/link.quill/../main.quill");
+            let rel = relative_path(&proj, dotdot.to_str().unwrap());
+            assert_eq!(rel, "src/main.quill");
+            assert!(!rel.contains(".."), "parent traversal leaked: {}", rel);
         }
 
         let cwd = env::current_dir().unwrap();
         let cargo = cwd.join("Cargo.toml");
         assert_eq!(relative_path(Path::new(""), cargo.to_str().unwrap()), "Cargo.toml");
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn manifest_anchor_requires_regular_file() {
+        let base = env::temp_dir().join(format!("quill_manifest_test_{}", unique_suffix()));
+        let good = base.join("good");
+        let linked = base.join("linked");
+        let fifo_dir = base.join("fifo");
+        fs::create_dir_all(&good).unwrap();
+        fs::create_dir_all(&linked).unwrap();
+        fs::create_dir_all(&fifo_dir).unwrap();
+        fs::write(good.join("quill.toml"), "[package]\nname = \"good\"\n").unwrap();
+        assert!(has_regular_manifest(&good));
+
+        #[cfg(unix)]
+        {
+            let remote = base.join("remote.toml");
+            fs::write(&remote, "[package]\nname = \"remote\"\n").unwrap();
+            std::os::unix::fs::symlink(&remote, linked.join("quill.toml")).unwrap();
+            assert!(!has_regular_manifest(&linked));
+            // A symlinked manifest must never anchor project-root discovery.
+            assert_ne!(project_root_above(&linked.join("src/main.quill")).as_deref(), Some(linked.as_path()));
+
+            let status = Command::new("mkfifo").arg(fifo_dir.join("quill.toml")).status();
+            if matches!(status, Ok(s) if s.success()) {
+                assert!(!has_regular_manifest(&fifo_dir));
+                assert_ne!(project_root_above(&fifo_dir.join("src/main.quill")).as_deref(), Some(fifo_dir.as_path()));
+            }
+        }
 
         let _ = fs::remove_dir_all(&base);
     }

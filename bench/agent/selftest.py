@@ -88,8 +88,11 @@ def validate_task(task, fixture_dir, errors):
     check(bool(allowed_tools) and all(isinstance(tool, str) for tool in allowed_tools), f"{tid}: allowed_tools", errors)
     check(bool(allowed_paths), f"{tid}: allowed_paths", errors)
     for rel in allowed_paths:
+        if not isinstance(rel, str):
+            errors.append(f"{tid}: allowed path not a string")
+            continue
         path = Path(rel)
-        check(isinstance(rel, str) and not path.is_absolute() and ".." not in path.parts, f"{tid}: relative allowed path", errors)
+        check(not path.is_absolute() and ".." not in path.parts, f"{tid}: relative allowed path", errors)
         check(rel.startswith("src/"), f"{tid}: allowed path must be under src/", errors)
         check((fixture_dir / rel).is_file(), f"{tid}: allowed path missing in fixture", errors)
     check(bool(steps), f"{tid}: steps", errors)
@@ -285,11 +288,19 @@ def validate_readme(errors):
         check(needle.lower() in text.lower(), f"README missing {needle}", errors)
 
 
+def validate_provenance_flags(errors):
+    repo_root = AGENT_DIR.parent.parent
+    plain = run_eval.collect_provenance(repo_root, "quill", "cargo build --release")
+    native = run_eval.collect_provenance(repo_root, "quill", "cargo build --release --native")
+    check(plain["flags"]["native"] is False, "provenance native must be false without --native", errors)
+    check(native["flags"]["native"] is True, "provenance native must follow --build-flags", errors)
+
 def main():
     errors = []
     validate_declarations(errors)
     file_count = validate_fixtures(errors)
     validate_report_shape(errors)
+    validate_provenance_flags(errors)
     validate_readme(errors)
     if errors:
         for error in errors:

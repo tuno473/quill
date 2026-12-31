@@ -295,6 +295,12 @@ forbidden in this phase.
   symlinked path component inside the owning project root (or the working
   directory when no `quill.toml` anchors it), is rejected by
   `source_path_unsafe`, `fmt_target_unsafe` and `build_root_unsafe`.
+- Project-root discovery (CLI and MCP) only honours a regular `quill.toml`
+  (a symlinked manifest, directory or FIFO is ignored, and manifest metadata
+  is read from that single handle without blocking). An anchor reached through
+  a symlink that lives inside the canonical working directory but resolves
+  outside it is ignored, so confinement stays on the working directory; a
+  top-level alias to a real project outside the working directory stays valid.
 - The MCP server never writes, spawns a C compiler, runs tests or touches the
   network. `quill_format` reports changes only.
 - `--link` and `--cc` remain caller-trusted CLI options and are not exposed

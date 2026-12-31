@@ -74,7 +74,7 @@ def collect_provenance(repo_root, quill, build_flags):
         },
         "flags": {
             "quill_build": sanitize_line(str(build_flags)) or "unspecified",
-            "native": False,
+            "native": "--native" in str(build_flags).split(),
         },
     }
 
@@ -96,7 +96,9 @@ def diag_matches(actual, expected):
     if "file" in expected:
         got = str(actual.get("file", "")).replace("\\", "/")
         want = str(expected["file"]).replace("\\", "/")
-        if got != want and not got.endswith("/" + want):
+        # Exact match only: a suffix match would accept an absolute or
+        # outside-the-project path as long as it ended with the wanted name.
+        if got != want:
             return False
     return True
 

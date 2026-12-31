@@ -111,6 +111,15 @@ Acceptance bar from the user:
   `manifest.json`, and pinned by SHA-256 to `tasks.json`; reports record
   provenance (git commit, clean-tree status, sanitized toolchain/environment,
   build flags) and reject absolute paths.
+- 2026-12-31: Closing the red-team findings: only a regular `quill.toml`
+  anchors project-root discovery; an anchor reached through a symlink that
+  lives inside the canonical working directory but resolves outside it is
+  ignored (confinement stays on the working directory); manifest metadata is
+  read from a single handle (no symlink follow, no FIFO block, no TOCTOU);
+  `relative_path` lexically normalizes first and never emits `..` or absolute
+  paths; source/fmt/build rejection messages report workspace-relative paths.
+  Top-level aliases to a real project outside the working directory still
+  build into `real/.quill`.
 - 2026-12-31: Continuity record lives in this file, not in session memory only.
 
 ## Progress
@@ -134,11 +143,28 @@ Acceptance bar from the user:
   `hard=cap+1` and a test.
 - [x] Full `cargo test --release` (171 passed) and full
   `./scripts/validate.sh` (30/30 PASS, exit 0) after the latest changes.
-- [ ] Scripted evaluation run on a clean commit with sanitized report.
-- [ ] Swarm 3 read-only red-team against the corrected tree, Swarm 4 fixes with
-  disjoint ownership, final review; repeat if findings appear.
-- [ ] Clean-tree benchmarks vs phase 15 (`52f6bf4`/`f24357e`), Rust and Blood;
-  measure agent cost honestly (context bytes, tool calls, output bytes).
+- [x] Swarm 3 read-only red-team completed: found a project-anchor bypass
+  through a symlinked subdirectory whose target holds `quill.toml`
+  (`context`/`fmt`/`build`/`run`/`test`), a `../outside/main.quill` leak in
+  `relative_path` for symlink+`..`, a `manifest_meta` TOCTOU plus FIFO block,
+  weak MCP tests (fixture version equal to the default), harness
+  `diag_matches` accepting suffix paths, hardcoded `native:false` provenance,
+  `Path(rel)` before the type check in `selftest.py`, and stale
+  CLI/projects/README documentation. All fixed in `40311ce` and this commit;
+  Cycle 8 in `scripts/security_build_regression.sh` adds 12 checks and 3 new
+  unit assertions cover anchoring, `link/..` relativization and MCP identity.
+- [x] Scripted evaluation on clean `40311ce`:
+  `PASS 4/4 pass@1=1.000 tool_calls=17 output_bytes=3321 unsafe_mutations=0`,
+  all gates true, `tree_clean=true`, provenance commit
+  `40311ce11653236f4609e67b4e92c79c5dd2646c`, quill sha256
+  `552f45f9e70ae72c84287b5fe90d7446ab4e8c50fc33fa303243a4bb1d49a172`.
+- [x] Full `scripts/validate.sh` on `40311ce`: 30/30 PASS, exit 0 (171 Rust
+  tests, 39/39 and 343/343 apps checks). After this fix: full validation
+  again 30/30 PASS, exit 0, 172 Rust tests + 1 doc test, security build
+  regressions 231/231, tooling tests PASS, SSG 208/208.
+- [ ] Phase-16 clean-tree benchmarks vs phase 15 (`52f6bf4`/`f24357e`), Rust
+  and Blood; measure agent cost honestly (context bytes, tool calls, output
+  bytes).
 - [ ] Update README/performance docs/evidence, commit and publish to `main`,
   verify remote.
 
@@ -152,18 +178,20 @@ Acceptance bar from the user:
   docs, agent harness and initial CLI changes.
 - **Post-wave hardening (this session):** unified root, allowlist, fmt
   validation, argument forwarding, tests, provenance and sanitization.
-- **Swarm 3 (red-team):** pending, read-only, max 3 concurrent agents.
-- **Swarm 4 (fixes):** pending, max 3 concurrent agents with disjoint file
-  ownership; then final review and benchmarks.
+- **Swarm 3 (red-team):** completed, read-only, 2 reviewers (a third slot was
+  rate-limited: `Subagent limit reached: 10 new subagents for each user
+  message`). Findings and fixes are listed under Progress.
+- **Swarm 4 (fixes):** authored directly by the main agent with disjoint file
+  ownership per change (paths/confinement in `src/main.rs`, MCP tests in
+  `src/mcp.rs`, harness in `bench/agent/`, docs, regressions). Final review
+  and phase-16 benchmarks follow this commit.
 
 ## Open risks / not yet verified
 
-- Full validation has not been rerun since the AI-first changes; any existing
-  test that assumed old flag acceptance or formatter behavior may fail.
 - The scripted agent eval is not a real-model benchmark (no LLM/API access);
   it only proves the CLI contract and fixtures work under a known-good policy.
-- Benchmarks are pending; do not claim superiority over phase 15, Rust or
-  Blood until clean-tree evidence exists.
+- Phase-16 benchmarks are pending; do not claim superiority over phase 15, Rust
+  or Blood until clean-tree evidence exists.
 - Evidence JSON sidecars: if `apps/bench/results/bench_phase15.json` changes,
   regenerate `bench_phase15.json.sha256` and copies; do not mutate the phase-15
   baseline retroactively.

@@ -733,7 +733,7 @@ mod tests {
             fs::create_dir_all(path.join("src")).unwrap();
             fs::write(
                 path.join("quill.toml"),
-                "[package]\nname = \"mcp-fixture\"\nversion = \"0.1.0\"\n",
+                "[package]\nname = \"mcp-fixture\"\nversion = \"7.3.1\"\n",
             )
             .unwrap();
             fs::write(
@@ -969,6 +969,9 @@ mod tests {
         let report = assert_ok(&ctx);
         assert_eq!(report.get("project").unwrap().get("root").unwrap().as_str(), Some("."));
         assert_eq!(report.get("project").unwrap().get("entry").unwrap().as_str(), Some("src/main.quill"));
+        // Non-default identity so this cannot pass on the fallback values.
+        assert_eq!(report.get("project").unwrap().get("name").unwrap().as_str(), Some("mcp-fixture"));
+        assert_eq!(report.get("project").unwrap().get("version").unwrap().as_str(), Some("7.3.1"));
         assert_eq!(report.get("tests").unwrap().as_arr().unwrap().len(), 0);
 
         let verify = tool(ws.path(), "quill_verify", "{\"file\":\"warn.quill\"}");
@@ -1113,6 +1116,9 @@ mod tests {
         assert_eq!(report.get("tests").unwrap().as_arr().unwrap().len(), 0);
         assert_eq!(report.get("examples").unwrap().as_arr().unwrap().len(), 0);
         assert_eq!(report.get("project").unwrap().get("version").unwrap().as_str(), Some("0.1.0"));
+        // The fixture manifest says 7.3.1; only the ignored-manifest fallback
+        // yields 0.1.0, and the symlinked name must not leak either.
+        assert_ne!(report.get("project").unwrap().get("name").unwrap().as_str(), Some("mcp-fixture"));
         let _ = fs::remove_dir_all(&outside);
     }
 }

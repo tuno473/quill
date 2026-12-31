@@ -631,6 +631,43 @@ check_rc "BUILD3-05 explicit symlinked test file refused" 1 run_proj "$T/proj" t
 check_grep "BUILD3-05 test symlink refusal message" "symbolic link"
 if grep -q 'passed' "$WORK/last.out" && grep -q '1 passed' "$WORK/last.out"; then fail "BUILD3-05 external test ran"; else pass "BUILD3-05 external test did not run"; fi
 
+# == Cycle 8: symlinked manifest must not move the confinement anchor ==
+# A directory without quill.toml whose symlinked subdir target holds a manifest
+# previously anchored the project on the foreign tree (context/fmt/build/test).
+T="$WORK/b308-anchor"; mkdir -p "$T/proj/src" "$T/proj/tests" "$T/outside/src"
+printf '[package]\nname="secret-outside-name"\nversion="4.2.0"\n' > "$T/outside/src/quill.toml"
+printf 'fn main(){\nlet z=1;\n  println(z);\n}\n' > "$T/outside/src/main.quill"
+cp "$T/outside/src/main.quill" "$T/orig.quill"
+ln -s "$T/outside/src" "$T/proj/src/link"
+ln -s "$T/outside/src" "$T/proj/tests/out"
+check_rc "BUILD3-06 context refuses symlink into manifest-bearing dir" 1 run_proj "$T/proj" context --json src/link/main.quill
+check_rc "BUILD3-06 fmt refuses symlink into manifest-bearing dir" 1 run_proj "$T/proj" fmt src/link/main.quill
+check_rc "BUILD3-06 build refuses symlink into manifest-bearing dir" 1 run_proj "$T/proj" build src/link/main.quill
+check_rc "BUILD3-06 test refuses symlinked test dir with manifest" 1 run_proj "$T/proj" test --json tests/out
+check_rc "BUILD3-06 symlink+dotdot into manifest-bearing dir refused" 1 run_proj "$T/proj" context --json src/link/../link/main.quill
+check_grep "BUILD3-06 anchor refusal message" "symbolic link"
+if cmp -s "$T/orig.quill" "$T/outside/src/main.quill"; then pass "BUILD3-06 outside file unchanged"; else fail "BUILD3-06 outside file rewritten"; fi
+if grep -q 'secret-outside-name\|4\.2\.0' "$WORK/last.out"; then fail "BUILD3-06 external manifest metadata leaked"; else pass "BUILD3-06 external manifest metadata not leaked"; fi
+if grep -qE "$WORK|$T" "$WORK/last.out"; then fail "BUILD3-06 refusal leaked an absolute path"; else pass "BUILD3-06 refusal path is workspace-relative"; fi
+
+# A symlinked quill.toml is not an anchor: metadata must come from the project.
+T="$WORK/b308-symman"; mkdir -p "$T/symman/src" "$T/outside"
+printf '[package]\nname="symlinked"\nversion="9.9.9"\n' > "$T/outside/quill.toml"
+ln -s "$T/outside/quill.toml" "$T/symman/quill.toml"
+printf 'fn main(){\nlet z=1;\n  println(z);\n}\n' > "$T/symman/src/main.quill"
+check_rc "BUILD3-06 symlinked manifest is not read" 0 run_proj "$T/symman" context --json
+if grep -q '9\.9\.9\|symlinked' "$WORK/last.out"; then fail "BUILD3-06 symlinked manifest metadata leaked"; else pass "BUILD3-06 symlinked manifest metadata not leaked"; fi
+
+# A FIFO quill.toml must not block a tool.
+T="$WORK/b308-fifo"; mkdir -p "$T/fifo"
+mkfifo "$T/fifo/quill.toml" 2>/dev/null || { echo "skip - mkfifo unavailable"; }
+if [ -p "$T/fifo/quill.toml" ]; then
+    printf 'fn main(){\nlet z=1;\n  println(z);\n}\n' > "$T/fifo/main.quill"
+    (cd "$T/fifo" && TMPDIR="$TEST_TMP" timeout 10 "$QUILL" context --json) >"$WORK/last.out" 2>&1
+    rc=$?
+    if [ "$rc" -ne 124 ]; then pass "BUILD3-06 FIFO manifest does not block (rc=$rc)"; else fail "BUILD3-06 FIFO manifest blocked the tool"; fi
+fi
+
 echo "== Original BUILD-01 PoC is blocked =="
 POC="$ROOT/redteam/pocs/build/cache_poison.sh"
 if [ -f "$POC" ]; then

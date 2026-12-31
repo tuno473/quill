@@ -498,7 +498,8 @@ Diagnostics are available as text or JSON, e.g.:
 {"code":"E135","severity":"error","file":"bad.quill","line":2,"col":18,"message":"expected int, found str","hint":"use `as` for an explicit conversion"}
 ```
 
-There is no per-subcommand `--help`; run `quill --help` for the full listing.
+Per-subcommand help is available as `quill <cmd> --help` or `quill help <cmd>`;
+`quill --help` prints the full listing.
 
 ## Language at a glance
 
