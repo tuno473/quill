@@ -76,9 +76,151 @@ aborts with exit code 3 and does not write the report; `meta.monitor` records
 (`hostname`, `boot_id`, `uptime_s`) are not recorded, and paths inside the
 repository are stored relative to the repository root.
 
-## Observed results — phase 15 clean `medium` run
+## Observed results — phase 16 clean `medium` run
 
-Published evidence: `apps/bench/results/bench_phase15.json` (identical to
+Published evidence: `apps/bench/results/bench_phase16.json` (identical to
+`bench_latest.json`), SHA-256
+`462206f0fbca1c32d3c7b6369a8f563bd52b2244d45234e0be6dcb080ba2c887`, with
+`.sha256` sidecars. It was measured on a clean tree at HEAD `92fc39e`
+(`git_tree` `b9d934651c6c73459c93c4691d9075727507ef37`, `worktree_dirty=false`,
+`worktree_sha256`
+`f6eac031139876c89e4003e23c90f5de01818f68d61af9cb4bb2dbbeeb6fb476`,
+`source_stable_during_run=true`). The harness used C/Go/Rust toolchains on the
+development host (Intel Core i5-11400H, CachyOS x86_64, kernel
+`7.3.10-2-ai-hw`, glibc 2.44, gcc 16.2.1, Rust 1.99.1, Go 1.27.4) with Quill
+`--release` built by Clang 23.1.5 (portable `-O3 -DNDEBUG`, no `--native`).
+
+- **`medium` profile** (7 interleaved rounds, 3 compile reps, 3 reps for
+  ≥250k, 1k–500k processor, 10k/100k CLI, 9 HTTP profiles × 7 reps, 15 s
+  stability, 16×24 project × 2): completed in **248.440 s** (processor
+  39.029 s, CLI 55.475 s, server 110.905 s, compile 36.479 s, project
+  6.331 s). All **34/34** equivalence/digest/zero-error checks matched, and all
+  servers were alive after load.
+- **Host conditions:** the load gate released at loadavg `[0.64, 0.80, 1.05]`
+  after 0.0 s; the 0.5 s continuous monitor (493 samples) then observed
+  loadavg1 0.64–8.29 (median 3.6), loadavg5 0.80–3.18 (median 1.79),
+  loadavg15 1.05–1.85 (median 1.36), package temperature 65–98 °C (median
+  93 °C), cpu0 frequency 0.77–4.50 GHz (median 3.40 GHz) and governor
+  `powersave`. Absolute values are noisy; interleaving and medians mitigate
+  but do not remove this.
+- **`full` profile** remains unmeasured: phase 15 aborted it cleanly at the
+  99 °C gate (`CPU package temperature 100.0 C exceeds thermal gate 99.0 C`,
+  exit 3, no JSON written) and the heavier profile (1M records, 15 rounds/reps,
+  60 s stability) was not rerun. `medium` does not include those.
+
+Compilation from source (median ms / binary bytes; 3 reps, CI unavailable):
+
+| App | Quill | C | Rust | Go |
+|---|---:|---:|---:|---:|
+| processor | 412.8 / 112,496 B | 186.7 / 31,184 B | 5,136.5 / 567,352 B | 112.1 / 4,112,376 B |
+| CLI | 391.3 / 106,024 B | 218.8 / 36,320 B | 4,528.1 / 584,704 B | 115.5 / 4,166,510 B |
+| server | 288.9 / 80,112 B | 209.6 / 25,912 B | 301.7 / 4,633,144 B | 132.2 / 3,925,557 B |
+
+Processor (median wall ms, 95% CI for n=7 / max RSS kB):
+
+| Records | Quill | C | Rust | Go |
+|---|---:|---:|---:|---:|
+| 1,000 | 2.52 (2.30–2.56) / 3,056 | 3.94 / 5,116 | 1.40 / 3,248 | 5.51 / 5,120 |
+| 10,000 | 18.80 (17.94–20.36) / 11,680 | 37.34 / 30,340 | 8.08 / 7,984 | 43.64 / 17,600 |
+| 100,000 | 186.29 (178.33–188.40) / 97,964 | 365.33 / 282,784 | 74.45 / 56,624 | 396.35 / 148,056 |
+| 250,000 | 475.20 / 244,276 | 921.79 / 703,932 | 187.80 / 137,968 | 989.56 / 328,616 |
+| 500,000 | 956.21 / 487,868 | 1,942.37 / 1,405,432 | 392.29 / 273,968 | 2,138.11 / 643,848 |
+
+Quill was faster than C and Go at every size and used less RSS than C and Go.
+Rust remained 2.50× faster at 100k (2.44× at 500k) and used 1.73× less RSS at
+100k (56,624 vs 97,964 kB); at 500k Rust used 273,968 kB vs Quill 487,868 kB.
+
+CLI startup: Quill 0.392 ms / 1,896 kB (95% CI 0.383–0.410), C 0.439 / 1,984,
+Rust 0.509 / 2,752, Go 0.790 / 2,840. Quill beat C and Go on all nine
+operations at both 10k and 100k and beat Rust on all nine at 10k; Rust won all
+nine at 100k. Selected 100k medians (ms; full table in `bench_phase16.json`):
+
+| Op | Quill | C | Rust | Go |
+|---|---:|---:|---:|---:|
+| `list` | 125.10 | 193.51 | 103.89 | 277.01 |
+| `list_json` | 148.18 | 291.52 | 139.07 | 265.48 |
+| `list_pending` | 119.21 | 189.04 | 100.31 | 264.63 |
+| `stats` | 103.29 | 187.94 | 89.75 | 224.53 |
+| `validate` | 96.52 | 186.54 | 86.97 | 221.98 |
+| `export` | 155.98 | 299.77 | 143.33 | 287.08 |
+| `done` | 152.39 | 295.02 | 138.74 | 259.62 |
+| `add` | 152.81 | 292.08 | 139.66 | 256.19 |
+| `remove` | 154.26 | 284.26 | 138.91 | 255.91 |
+
+Quill 100k RSS was 60,224 kB (export 63,812) vs C 140,204–158,872, Rust
+111,392–117,896 and Go 101,656–111,776 kB.
+
+HTTP medians (rps / p99 ms; 0 errors in every profile):
+
+| Profile | Quill | C | Rust | Go |
+|---|---:|---:|---:|---:|
+| health_c1 | 30,746 / 0.0604 | 31,644 / 0.0500 | 31,891 / 0.0554 | 24,230 / 0.0856 |
+| health_c8 | 131,324 / 0.1016 | 128,090 / 0.0980 | 131,631 / 0.0900 | 83,043 / 0.2435 |
+| health_c32 | 130,551 / 0.6863 | 116,788 / 0.3568 | 113,631 / 0.3675 | 92,011 / 1.0049 |
+| json_c8 | 127,602 / 0.1036 | 128,672 / 0.0913 | 129,405 / 0.0880 | 81,219 / 0.2537 |
+| echo_small_c8 | 125,384 / 0.1035 | 125,230 / 0.0938 | 130,875 / 0.0899 | 81,058 / 0.2458 |
+| echo_4k_c8 | 115,662 / 0.1134 | 116,082 / 0.0976 | 110,193 / 0.0958 | 61,601 / 0.2983 |
+| mixed_c1 | 29,006 / 0.0585 | 31,598 / 0.0423 | 31,458 / 0.0427 | 24,305 / 0.0785 |
+| mixed_c8 | 126,376 / 0.0988 | 129,766 / 0.0916 | 130,388 / 0.0893 | 78,098 / 0.2586 |
+| mixed_c32 | 129,007 / 0.6156 | 117,526 / 0.3356 | 115,715 / 0.3739 | 85,763 / 1.0435 |
+
+Quill led on 2/9 profiles (`health_c32`, `mixed_c32`); Rust led 5/9
+(`health_c1`, `health_c8`, `json_c8`, `echo_small_c8`, `mixed_c8`); C led 2/9
+(`echo_4k_c8`, `mixed_c1`); Go led none. Quill's p99 at concurrency 32 was
+worse than C/Rust (0.686 vs 0.357/0.368 ms on `health_c32`; 0.616 vs
+0.336/0.374 on `mixed_c32`). Server RSS after load: Quill 3,836 kB (idle
+2,968), C 2,184 (idle 2,112), Rust 2,776 (idle 2,720), Go 11,468 (idle 5,412,
+high-water 12,944).
+
+Sustained 15 s mixed load at concurrency 8:
+
+| Server | wall s | rps | p99 ms | errors | RSS start→end kB (growth) |
+|---|---:|---:|---:|---:|---:|
+| Quill | 17.113 | 112,301.8 | 0.1226 | 0 | 3,836→3,836 (0) |
+| C | 19.203 | 102,477.4 | 0.2916 | 0 | 2,184→2,184 (0) |
+| Rust | 17.356 | 114,174.6 | 0.1168 | 0 | 2,776→2,776 (0) |
+| Go | 16.151 | 73,168.4 | 0.2778 | 0 | 11,836→12,064 (+228) |
+
+Server startup (median ms, 95% CI): Quill 0.787 (0.733–8.971; one 8.971 ms
+sample), C 0.763 (0.739–1.506), Rust 0.761 (0.726–0.794), Go 1.951
+(1.371–2.066). Slow-client probe (4 half-sent requests, then one fast request
+with a 1.5 s timeout): Quill answered the fast request in 0.000 s and detected
+idle/trickle stalls in 0.503 s / 2.001 s; Go answered in 0.001 s and detected
+in 0.501 s / 2.103 s; C and Rust timed out at 1.502 s and detected in ~2.0 s;
+all recovered and stayed alive. With 16 slow connections in the mixed load,
+Quill served 29,051.1 rps vs clean 29,227.8 (ratio 0.994, p99 ratio 1.06,
+0 errors); Go served 28,417.2 vs clean 27,567.0 (ratio 1.031, p99 ratio 0.94,
+0 errors); C and Rust collapsed to 4.0 rps with 8 errors (clean 30,424.7 and
+30,016.7 rps, 0 errors).
+
+Generated project (16×24 = 384 functions, 17 files per implementation, 2 reps):
+build/run/binary/build RSS — Quill 199.6 ms / 0.667 ms / 191,272 B / 86,100
+kB; C 1,457.9 / 0.593 / 130,736 B / 40,280 kB; Rust 1,278.2 / 0.714 /
+4,633,704 B / 135,544 kB; Go 209.0 / 0.946 / 2,510,710 B / 82,860 kB. All four
+printed checksum `405181561243`.
+
+Against phase 15, Quill's app medians moved 1.00–1.08× on the processor,
+0.98–1.05× on the CLI and 0.97–1.02× on HTTP throughput, while source compile
+medians were 0.96–0.98×; this is within the noisy run envelope, with 34/34
+equivalence checks and zero HTTP errors. Quill led 2/9 HTTP profiles versus
+3/9 in phase 15 (`health_c8` flipped to a 0.2% Rust lead, 131,631 vs 131,324).
+The generated project build/run medians were 199.6/0.667 ms (phase 15:
+303.5/0.589 ms).
+
+Limits: the same as phase 15 — the load gate cannot isolate the host
+(`powersave`, no pinning/root), the `full` profile is missing (thermal gate),
+the continuous monitor enforces `--max-temp-c` on samples rather than as a
+hardware interrupt, and the 64-worker pool can be exhausted by 64+ concurrent
+slow clients; slow-client probes are loopback only. The published phase-16 app
+JSON was produced by the current harness: local identifiers (`hostname`,
+`boot_id`, `uptime_s`) are omitted and `meta.config.command_line` is relative;
+the legacy stdout of the export test still contains an ephemeral
+`/tmp/quill/qbench_cli_*` input directory from the harness, as in phase 15.
+
+## Observed results — phase 15 clean `medium` run (historical)
+
+Phase-15 results (superseded by phase 16 above). Published evidence:
+`apps/bench/results/bench_phase15.json` (identical to
 `bench_latest.json`), SHA-256
 `73f40568fc7ee4e7c15df7eafafa44aa553c3b3861012648aae0e1d779cf266a`, with
 `.sha256` sidecars. It was measured on a clean tree at HEAD `52f6bf4`

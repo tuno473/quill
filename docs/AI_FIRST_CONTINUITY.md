@@ -162,11 +162,51 @@ Acceptance bar from the user:
   tests, 39/39 and 343/343 apps checks). After this fix: full validation
   again 30/30 PASS, exit 0, 172 Rust tests + 1 doc test, security build
   regressions 231/231, tooling tests PASS, SSG 208/208.
-- [ ] Phase-16 clean-tree benchmarks vs phase 15 (`52f6bf4`/`f24357e`), Rust
-  and Blood; measure agent cost honestly (context bytes, tool calls, output
-  bytes).
-- [ ] Update README/performance docs/evidence, commit and publish to `main`,
-  verify remote.
+- [x] Phase-16 clean-tree benchmarks vs phase 15 (`52f6bf4`/`f24357e`), Rust
+  and Blood, and scripted agent evaluation on `92fc39e`
+  (`git_tree` `b9d934651c6c73459c93c4691d9075727507ef37`, `worktree_sha256`
+  `f6eac031139876c89e4003e23c90f5de01818f68d61af9cb4bb2dbbeeb6fb476`,
+  `worktree_dirty=false`):
+  - `bench/suite/results/phase16.json`
+    (`d2026d93d4dc94d52a4ab722ffbc4621dad75222ffa0d72ca3ed7e8a23c6c3ff`):
+    Quill ratios 0.99–1.02× vs phase 15, no win/loss change; lowest median
+    6/10; RSS 1816–3096 KiB; warm compile 94.7–311.3 ms (beats C++ 10/10,
+    slower than C/Rust/Go).
+  - `bench/blood/results/phase16.json`
+    (`30df2de08f070fabc58cec13ce3410ffc009b04472da6a673c86a4913077d029`):
+    Quill lower median 6/10, ratios 0.95–1.06× vs phase 15; clear wins
+    `mem_rc` 2.29×, `scalar_mod_var` 1.27×, `str_ops` 1.13×, `containers`
+    1.08×; clear losses `json_rt` 0.73×, `scalar_neg_div` 0.77×,
+    `scalar_branch` 0.98×; equal-or-less RSS on 10/10 (1816–3096 vs
+    1816–3320 KiB); smaller binaries (16,248–56,720 B vs 104,688–223,096 B);
+    builds faster 10/10 (92.04–311.39 ms vs 208.58–931.66 ms).
+  - `apps/bench/results/bench_phase16.json` (identical to `bench_latest.json`;
+    `462206f0fbca1c32d3c7b6369a8f563bd52b2244d45234e0be6dcb080ba2c887`):
+    `medium` 248.440 s, 34/34 equivalence/digest/zero-error checks, 0 HTTP
+    errors; app medians 0.97–1.08× vs phase 15 (compile 0.96–0.98×); Quill
+    leads 2/9 HTTP profiles (`health_c32`, `mixed_c32`), Rust leads 5/9, C
+    2/9; Rust still wins processor (2.50× at 100k, 2.44× at 500k) and CLI
+    100k; Quill beats C/Go on processor and CLI 100k; 15 s stability Quill
+    112,301.8 rps / p99 0.1226 / flat RSS vs Rust 114,174.6; 16 slow
+    connections: Quill 29,051.1 vs 29,227.8 clean rps / 0 errors, Go 28,417.2
+    vs 27,567.0 / 0 errors, C/Rust 4.0 rps / 8 errors; generated project
+    checksum `405181561243`; `full` profile still missing (high load/temps:
+    loadavg1 median 3.6, 65–98 °C).
+  - `bench/agent/results/phase16.json`
+    (`c6d8db1b260261813cf1a60e2fa0267f9eb07687c1e941a10492c3de2879b2b7`):
+    `PASS 4/4 pass@1=1.000 tool_calls=17 output_bytes=3321
+    unsafe_mutations=0`, all gates true, `tree_clean=true`,
+    `dirty_entries=0`, solver `scripted-deterministic-not-an-llm`; not a
+    real-LLM benchmark.
+  - Full `scripts/validate.sh` on `92fc39e`: 30/30 PASS, exit 0
+    (`VALIDATION OK`), 172 Rust tests + 1 doc test, app security 39/39 and
+    functional 343/343, build regressions 231/231, SSG 133/133 + 208/208,
+    tooling tests, benchmark-harness self-check and agent harness selftest.
+- [x] Update README/performance docs/evidence and commit the phase-16 update
+  for `main` (push and remote verification run immediately after this commit).
+  Updated: `docs/PERFORMANCE_REPORT.md` §17, `docs/APP_BENCHMARK_MATRIX.md`,
+  `README.md`, `bench/agent/README.md`, this log, evidence JSONs + `.sha256`
+  sidecars for suite/blood/apps/agent. Phase-15 evidence untouched.
 
 ## Swarm log
 
@@ -183,20 +223,34 @@ Acceptance bar from the user:
   message`). Findings and fixes are listed under Progress.
 - **Swarm 4 (fixes):** authored directly by the main agent with disjoint file
   ownership per change (paths/confinement in `src/main.rs`, MCP tests in
-  `src/mcp.rs`, harness in `bench/agent/`, docs, regressions). Final review
-  and phase-16 benchmarks follow this commit.
+  `src/mcp.rs`, harness in `bench/agent/`, docs, regressions), committed in
+  `40311ce` and completed with the anchor/manifest hardening in `92fc39e`.
+  Full validation, scripted evaluation and clean-tree phase-16 benchmarks
+  followed on `92fc39e`; evidence and docs are recorded in the phase-16
+  commit immediately after it.
 
 ## Open risks / not yet verified
 
 - The scripted agent eval is not a real-model benchmark (no LLM/API access);
   it only proves the CLI contract and fixtures work under a known-good policy.
-- Phase-16 benchmarks are pending; do not claim superiority over phase 15, Rust
-  or Blood until clean-tree evidence exists.
+- Phase-16 evidence is on one host/toolchain, with the `powersave` governor and
+  no CPU isolation. Absolute app values are noisy (loadavg1 median 3.6, 65–98
+  °C) and the `full` app profile remains missing (thermal gate; no 1M records,
+  15 app rounds or 15 compile reps).
+- Quill still loses specific benchmarks and must not be claimed generally
+  superior: Blood wins `json_rt`, `scalar_neg_div` and `scalar_branch`; C/C++
+  win `containers`; Go/Rust win `mem_rc`; Go/C++ win `scalar_mul_mod`;
+  Rust/C win `scalar_branch`; Rust wins the JSON processor, CLI 100k and is
+  slightly ahead in sustained HTTP. Quill's compile times are slower than
+  C/Rust/Go on microbenchmarks and than C/Go on apps; HTTP p99 at c32 is worse
+  than C/Rust; the 64-worker pool exhausts at >=64 slow clients.
 - Evidence JSON sidecars: if `apps/bench/results/bench_phase15.json` changes,
   regenerate `bench_phase15.json.sha256` and copies; do not mutate the phase-15
-  baseline retroactively.
+  baseline retroactively. Phase-16 app JSON keeps an ephemeral
+  `/tmp/quill/qbench_cli_*` stdout from the export harness (as in phase 15);
+  no `/home` or `/tmp/orlon` paths were added.
 - Known limits: incremental cache has no eviction/size cap; cross-module LTO
   gap (~5% SSG) accepted; `json_rt` with Clang loses to Blood for an
-  uninvestigated reason; no WAN latency evidence; >=64 slow HTTP connections
-  exhaust the pool; no native macOS/Windows or 1M-record/15-round app evidence;
-  `validate.sh --fast` exits 77 due to expected skips.
+  uninvestigated reason; no WAN latency evidence; no native macOS/Windows or
+  Alpine/aarch64 native validation; `validate.sh --fast` exits 77 due to
+  expected skips.
