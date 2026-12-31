@@ -204,6 +204,32 @@ for cc in "${CCS[@]}"; do
             echo "FAIL $cc json-unicode-${mode} compile"; cat "$work/cc.log"; fail=1
         fi
     done
+
+    # Hardened runtime: embedded-NUL rejection, atomic-write invariants, JSON
+    # depth boundary and TLS pool cleanup in default, release and sanitizer modes.
+    for t in nul_paths atomic_write json_depth tls_pools; do
+        for mode in default release asan; do
+            bin="$work/${cc}_${t}_${mode}"
+            case "$mode" in
+                default) flags=(-std=c11 -g -O2) ;;
+                release) flags=(-std=c11 -g -O2 -DNDEBUG) ;;
+                asan) flags=(-std=c11 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer) ;;
+            esac
+            if $cc "${flags[@]}" -I"$inc" "$rt_src" \
+                "tests/security/runtime_${t}.c" -pthread -lm -o "$bin" \
+                >"$work/cc.log" 2>&1; then
+                if [ "$mode" = "asan" ]; then
+                    run_checked "$cc ${t}-${mode}" env \
+                        ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 \
+                        "$bin" || true
+                else
+                    run_checked "$cc ${t}-${mode}" "$bin" || true
+                fi
+            else
+                echo "FAIL $cc ${t}-${mode} compile"; cat "$work/cc.log"; fail=1
+            fi
+        done
+    done
 done
 
 # Existing concurrency harnesses under TSan (best-effort if the toolchain/runtime

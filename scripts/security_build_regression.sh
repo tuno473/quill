@@ -13,6 +13,11 @@ if [ -n "$QUILL_BIN" ]; then QUILL="$QUILL_BIN"; fi
 if [ ! -x "$QUILL" ]; then
     (cd "$ROOT" && cargo build --release) || { echo "error: cannot build quill" >&2; exit 1; }
 fi
+if ! command -v timeout >/dev/null 2>&1; then
+    echo "SKIP security build regression: timeout(1) is required for bounded FIFO/symlink checks" >&2
+    exit 77
+fi
+run_bounded() { timeout "$@"; }
 
 TMPBASE="$TMPDIR"
 if [ -z "$TMPBASE" ]; then TMPBASE=/tmp/quill; fi
@@ -346,7 +351,7 @@ check_rc "setup build for hardlink runtime c test" 0 run_proj "$T" build
 printf 'ORIGINAL\n' > "$T/outside_target"
 rm -f "$T/.quill/quill_rt.c"
 if ln "$T/outside_target" "$T/.quill/quill_rt.c" 2>/dev/null; then
-    (cd "$T" && timeout 10 "$QUILL" build) >"$WORK/last.out" 2>&1
+    (cd "$T" && run_bounded 10 "$QUILL" build) >"$WORK/last.out" 2>&1
     rc=$?
     if [ "$rc" -eq 124 ]; then
         fail "hard-linked quill_rt.c blocked the build"
@@ -366,7 +371,7 @@ T="$WORK/fifo-runtime-c"; new_proj "$T"
 check_rc "setup build for FIFO runtime c test" 0 run_proj "$T" build
 rm -f "$T/.quill/quill_rt.c"
 if mkfifo "$T/.quill/quill_rt.c" 2>/dev/null; then
-    (cd "$T" && timeout 10 "$QUILL" build) >"$WORK/last.out" 2>&1
+    (cd "$T" && run_bounded 10 "$QUILL" build) >"$WORK/last.out" 2>&1
     rc=$?
     if [ "$rc" -eq 124 ]; then
         fail "FIFO quill_rt.c blocked the build"
@@ -385,7 +390,7 @@ T="$WORK/fmt-hardlink"; new_proj "$T"
 printf 'fn main(){\nlet x=1;\n  println(x);\n}\n' > "$T/outside_target"
 cp "$T/outside_target" "$T/orig.quill"
 if ln "$T/outside_target" "$T/src/hard.quill" 2>/dev/null; then
-    (cd "$T" && timeout 10 "$QUILL" fmt src/hard.quill) >"$WORK/last.out" 2>&1
+    (cd "$T" && run_bounded 10 "$QUILL" fmt src/hard.quill) >"$WORK/last.out" 2>&1
     rc=$?
     if [ "$rc" -eq 124 ]; then
         fail "fmt hard-linked target blocked"
@@ -405,7 +410,7 @@ fi
 
 T="$WORK/fmt-fifo"; new_proj "$T"
 if mkfifo "$T/src/pipe.quill" 2>/dev/null; then
-    (cd "$T" && timeout 10 "$QUILL" fmt src/pipe.quill) >"$WORK/last.out" 2>&1
+    (cd "$T" && run_bounded 10 "$QUILL" fmt src/pipe.quill) >"$WORK/last.out" 2>&1
     rc=$?
     if [ "$rc" -eq 124 ]; then
         fail "fmt blocked on FIFO target"
@@ -520,6 +525,37 @@ check_rc "nested symlinked test dir is refused" 1 run_proj "$T" test
 check_grep "nested symlinked test dir refusal message" "symbolic link"
 check_no_find "nested symlink receives no cache" "$T/outside" "-name '.quill*'"
 check_no_find "symlink test left no private temp" "$TEST_TMP" "-name '.rt_tmp_*'"
+
+echo "== quill test refuses unsafe test sources =="
+T="$WORK/qtest-unsafe"; mkdir -p "$T/tests"
+printf 'OUTSIDE_TEST_SECRET fn test_ok() {}\n' > "$T/outside.quill"
+if ln "$T/outside.quill" "$T/tests/hard_test.quill" 2>/dev/null; then
+    check_rc "hard-linked test source refused" 1 run_proj "$T" test tests/hard_test.quill
+    check_grep "hard-linked test source message" "hard-linked"
+    check_file_grep "hard-linked test source target unchanged" "$T/outside.quill" "OUTSIDE_TEST_SECRET"
+else
+    echo "skip - cannot create hard link on this platform"
+fi
+if mkfifo "$T/tests/fifo_test.quill" 2>/dev/null; then
+    (cd "$T" && TMPDIR="$TEST_TMP" TMP="$TEST_TMP" TEMP="$TEST_TMP" run_bounded 10 "$QUILL" test tests/fifo_test.quill) >"$WORK/last.out" 2>&1
+    rc=$?
+    if [ "$rc" -eq 124 ]; then
+        fail "FIFO test source blocked quill test"
+    elif [ "$rc" -ne 0 ]; then
+        pass "FIFO test source refused without blocking (rc=$rc)"
+    else
+        fail "quill test accepted FIFO test source"
+    fi
+    check_grep "FIFO test source message" "non-regular"
+else
+    echo "skip - mkfifo unavailable"
+fi
+dd if=/dev/zero of="$T/tests/big_test.quill" bs=1 count=0 seek=$((16 * 1024 * 1024 + 1)) 2>/dev/null || true
+if [ -f "$T/tests/big_test.quill" ] && [ "$(wc -c <"$T/tests/big_test.quill")" -gt $((16 * 1024 * 1024)) ]; then
+    check_rc "oversized test source refused" 1 run_proj "$T" test tests/big_test.quill
+    check_grep "oversized test source message" "oversized"
+fi
+rm -f "$T/tests/big_test.quill" "$T/tests/fifo_test.quill" "$T/tests/hard_test.quill"
 
 echo "== BUILD3-02: writable non-sticky temp parent is refused =="
 T="$WORK/b302"; new_proj "$T"; mkdir -p "$WORK/b302tmp"; chmod 0777 "$WORK/b302tmp"
@@ -742,7 +778,7 @@ T="$WORK/b308-fifo"; mkdir -p "$T/fifo"
 mkfifo "$T/fifo/quill.toml" 2>/dev/null || { echo "skip - mkfifo unavailable"; }
 if [ -p "$T/fifo/quill.toml" ]; then
     printf 'fn main(){\nlet z=1;\n  println(z);\n}\n' > "$T/fifo/main.quill"
-    (cd "$T/fifo" && TMPDIR="$TEST_TMP" timeout 10 "$QUILL" context --json) >"$WORK/last.out" 2>&1
+    (cd "$T/fifo" && TMPDIR="$TEST_TMP" run_bounded 10 "$QUILL" context --json) >"$WORK/last.out" 2>&1
     rc=$?
     if [ "$rc" -ne 124 ]; then pass "BUILD3-06 FIFO manifest does not block (rc=$rc)"; else fail "BUILD3-06 FIFO manifest blocked the tool"; fi
 fi

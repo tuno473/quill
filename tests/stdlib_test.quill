@@ -156,8 +156,15 @@ fn test_fs() {
     assert(fs.read("") == "");
     assert(!fs.exists(""));
     assert(fs.read("/definitely/not/here") == "");
-    // Streaming read_file works on /proc pseudo-files.
-    assert(fs.read("/proc/version").len() > 0);
+    // Streaming read_file works on regular files >4096 bytes on every platform.
+    let large = "0123456789abcdef".repeat(2048);
+    assert(fs.write(path, large));
+    assert(fs.read(path) == large);
+    assert(fs.remove(path));
+    // Pseudo-files without a fixed size are Linux-only.
+    if (os.platform() == "linux") {
+        assert(fs.read("/proc/version").len() > 0);
+    }
 }
 
 fn test_time_and_os() {

@@ -183,6 +183,195 @@ else
     bad "cache directory was not created"
 fi
 
+# 9. Strict quota after a cache miss: fill the cache to the entry cap and
+#    leave it 1 byte below the byte cap, then force a fresh object miss.
+quota_xdg="$work/quota-xdg"
+quota_proj="$work/quota-proj"
+mkdir -p "$quota_proj"
+cat > "$quota_proj/main.quill" <<'QEOF'
+fn main() { println(7); }
+QEOF
+( cd "$quota_proj" && XDG_CACHE_HOME="$quota_xdg" run_bounded "$Q" build main.quill ) >"$work/quota-seed.log" 2>&1 \
+    || bad "quota seed build failed"
+quota_cache="$quota_xdg/quill/cc-v1"
+if [ -d "$quota_cache" ]; then
+    cur_entries="$(find "$quota_cache" -maxdepth 1 -name '*.o' | wc -l)"
+    cur_bytes=0
+    for f in "$quota_cache"/*.o; do
+        [ -f "$f" ] || continue
+        cur_bytes=$((cur_bytes + $(stat -c '%s' "$f")))
+    done
+    fill=$((512 - cur_entries - 1))
+    i=1
+    while [ "$i" -le "$fill" ]; do
+        f="$quota_cache/planted-$i.o"
+        : > "$f"
+        chmod 600 "$f"
+        i=$((i + 1))
+    done
+    if [ "$fill" -gt 0 ]; then
+        touch -t 202001010000 "$quota_cache"/planted-*.o 2>/dev/null || true
+    fi
+    sparse="$quota_cache/sparse.o"
+    sparse_size=$((256 * 1024 * 1024 - cur_bytes - 1))
+    if command -v truncate >/dev/null 2>&1; then
+        truncate -s "$sparse_size" "$sparse"
+    else
+        dd if=/dev/zero of="$sparse" bs=1 count=0 seek="$sparse_size" 2>/dev/null
+    fi
+    chmod 600 "$sparse"
+    touch -t 202001010000 "$sparse" 2>/dev/null || true
+    pre_count="$(find "$quota_cache" -maxdepth 1 -name '*.o' | wc -l)"
+    pre_bytes=0
+    for f in "$quota_cache"/*.o; do
+        [ -f "$f" ] || continue
+        pre_bytes=$((pre_bytes + $(stat -c '%s' "$f")))
+    done
+    if [ "$pre_count" -eq 512 ] && [ "$pre_bytes" -lt $((256 * 1024 * 1024)) ]; then
+        pass "quota fixture filled cache (512 entries, under byte cap)"
+    else
+        bad "quota fixture setup: entries=$pre_count bytes=$pre_bytes"
+    fi
+    sed -i 's/println(7)/println(8)/' "$quota_proj/main.quill"
+    ( cd "$quota_proj" && XDG_CACHE_HOME="$quota_xdg" run_bounded "$Q" build main.quill ) >"$work/quota-miss.log" 2>&1 \
+        || bad "quota miss build failed"
+    out="$(run_bounded "$quota_proj/.quill/main" 2>&1)"
+    [ "$out" = "8" ] && pass "quota miss build binary runs" || bad "quota miss binary output '$out'"
+    post_count="$(find "$quota_cache" -maxdepth 1 -name '*.o' | wc -l)"
+    post_bytes=0
+    for f in "$quota_cache"/*.o; do
+        [ -f "$f" ] || continue
+        post_bytes=$((post_bytes + $(stat -c '%s' "$f")))
+    done
+    if [ "$post_count" -le 512 ] && [ "$post_bytes" -le $((256 * 1024 * 1024)) ]; then
+        pass "quota enforced after miss (entries=$post_count, bytes=$post_bytes)"
+    else
+        bad "quota exceeded after miss: entries=$post_count bytes=$post_bytes"
+    fi
+    if [ ! -e "$quota_cache/sparse.o" ]; then
+        pass "quota pruning evicted oldest large entry"
+    else
+        bad "quota pruning kept large entry while over cap"
+    fi
+    if find "$quota_cache" -name '.tmp.*' | grep -q .; then
+        bad "quota test left temporary cache files"
+    else
+        pass "quota test left no temporary cache files"
+    fi
+else
+    bad "quota cache directory was not created"
+fi
+
+# 10. Concurrent misses under a full cache keep the quota strict and all builds work.
+conc_xdg="$work/conc-xdg"
+conc_seed="$work/conc-seed"
+mkdir -p "$conc_seed"
+printf 'fn main() { println(0); }\n' > "$conc_seed/main.quill"
+( cd "$conc_seed" && XDG_CACHE_HOME="$conc_xdg" run_bounded "$Q" build main.quill ) >"$work/conc-seed.log" 2>&1 \
+    || bad "concurrency seed build failed"
+conc_cache="$conc_xdg/quill/cc-v1"
+if [ -d "$conc_cache" ]; then
+    cur_entries="$(find "$conc_cache" -maxdepth 1 -name '*.o' | wc -l)"
+    fill=$((512 - cur_entries))
+    i=1
+    while [ "$i" -le "$fill" ]; do
+        f="$conc_cache/filler-$i.o"
+        : > "$f"
+        chmod 600 "$f"
+        i=$((i + 1))
+    done
+    if [ "$fill" -gt 0 ]; then
+        touch -t 202001010000 "$conc_cache"/filler-*.o 2>/dev/null || true
+    fi
+    pids=""
+    i=1
+    while [ "$i" -le 8 ]; do
+        p="$work/conc-proj-$i"
+        mkdir -p "$p"
+        printf 'fn main() { println(%d); }\n' "$i" > "$p/main.quill"
+        ( cd "$p" && XDG_CACHE_HOME="$conc_xdg" run_bounded "$Q" build main.quill >"$work/conc-$i.log" 2>&1; echo $? >"$work/conc-$i.rc" ) &
+        pids="$pids $!"
+        i=$((i + 1))
+    done
+    for pid in $pids; do wait "$pid"; done
+    conc_ok=1
+    i=1
+    while [ "$i" -le 8 ]; do
+        [ "$(cat "$work/conc-$i.rc" 2>/dev/null)" = "0" ] || { conc_ok=0; echo "---- $work/conc-$i.log"; tail -20 "$work/conc-$i.log"; }
+        got="$(run_bounded "$work/conc-proj-$i/.quill/main" 2>&1 || true)"
+        [ "$got" = "$i" ] || { conc_ok=0; echo "conc $i output '$got'"; }
+        i=$((i + 1))
+    done
+    [ "$conc_ok" -eq 1 ] && pass "8 concurrent cache-miss builds succeed" || bad "concurrent cache-miss builds failed"
+    post_count="$(find "$conc_cache" -maxdepth 1 -name '*.o' | wc -l)"
+    post_bytes=0
+    for f in "$conc_cache"/*.o; do
+        [ -f "$f" ] || continue
+        post_bytes=$((post_bytes + $(stat -c '%s' "$f")))
+    done
+    if [ "$post_count" -le 512 ] && [ "$post_bytes" -le $((256 * 1024 * 1024)) ]; then
+        pass "concurrent cache writes keep strict quota (entries=$post_count)"
+    else
+        bad "concurrent cache writes exceeded quota: entries=$post_count bytes=$post_bytes"
+    fi
+    if find "$conc_cache" -name '.tmp.*' | grep -q .; then
+        bad "concurrent cache writes left temporary files"
+    else
+        pass "concurrent cache writes leave no temporary files"
+    fi
+else
+    bad "concurrency cache directory was not created"
+fi
+
+# 11. Truncated cache entries are rejected and transparently rebuilt.
+corrupt_xdg="$work/corrupt-xdg"
+corrupt_proj="$work/corrupt-proj"
+mkdir -p "$corrupt_proj"
+printf 'fn main() { println(9); }\n' > "$corrupt_proj/main.quill"
+( cd "$corrupt_proj" && XDG_CACHE_HOME="$corrupt_xdg" run_bounded "$Q" build main.quill ) >"$work/corrupt-seed.log" 2>&1 \
+    || bad "corruption seed build failed"
+corrupt_cache="$corrupt_xdg/quill/cc-v1"
+if [ -d "$corrupt_cache" ]; then
+    truncated=0
+    for f in "$corrupt_cache"/*.o; do
+        [ -f "$f" ] || continue
+        size="$(stat -c '%s' "$f")"
+        if [ "$size" -gt 1 ]; then
+            if command -v truncate >/dev/null 2>&1; then
+                truncate -s $((size - 1)) "$f"
+            else
+                dd if="$f" of="$f.tmp" bs=1 count=$((size - 1)) 2>/dev/null && mv "$f.tmp" "$f"
+            fi
+            chmod 600 "$f"
+            truncated=$((truncated + 1))
+        fi
+    done
+    if [ "$truncated" -gt 0 ]; then
+        pass "truncated $truncated non-empty cached objects by one byte"
+    else
+        bad "no non-empty cache entries to truncate"
+    fi
+    ( cd "$corrupt_proj" && XDG_CACHE_HOME="$corrupt_xdg" QUILL_TIME=1 run_bounded "$Q" build main.quill ) >"$work/corrupt-rebuild.log" 2>&1 \
+        || bad "rebuild with truncated cache entries failed"
+    out="$(run_bounded "$corrupt_proj/.quill/main" 2>&1)"
+    [ "$out" = "9" ] && pass "truncated cache entries rebuilt correctly" || bad "corrupt rebuild output '$out'"
+    got_hits="$(hits "$work/corrupt-rebuild.log")"
+    if [ "${got_hits%% *}" = "0" ]; then
+        pass "truncated entries count as cache misses (${got_hits})"
+    else
+        echo "---- $work/corrupt-rebuild.log"; tail -20 "$work/corrupt-rebuild.log"
+        bad "truncated entries were treated as cache hits (${got_hits:-none})"
+    fi
+    nonempty=1
+    for f in "$corrupt_cache"/*.o; do
+        [ -f "$f" ] || continue
+        [ -s "$f" ] || nonempty=0
+    done
+    [ "$nonempty" -eq 1 ] && pass "rebuilt cache entries are non-empty" || bad "rebuilt cache entry still empty"
+else
+    bad "corruption cache directory was not created"
+fi
+
 echo
 if [ "$fail" -eq 0 ]; then
     echo "PASS build cache tests ($ok_count checks)"

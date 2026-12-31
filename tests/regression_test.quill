@@ -62,7 +62,22 @@ fn test_range_for_with_temporary_bound() {
 }
 
 fn test_float_fmt_long_output() {
-    assert((1e300).fmt(2).len() == 127);
+    let big = (1e300).fmt(2);
+    assert(big.len() == 304);
+    assert(big.starts_with("1000"));
+    assert(big.ends_with(".00"));
+
+    let neg = (-1e300).fmt(2);
+    assert(neg.len() == 305);
+    assert(neg.starts_with("-1000"));
+    assert(neg.ends_with(".00"));
+
+    assert((1.0).fmt(0) == "1");
+    let tiny = (0.1).fmt(17);
+    assert(tiny.len() == 19);
+    assert(tiny.ends_with("0001"));
+    assert((1.5).fmt(99) == (1.5).fmt(17));
+    assert((1.5).fmt(-1) == (1.5).fmt(0));
 }
 
 fn test_json_get_or_default_ownership() {

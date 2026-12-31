@@ -34,7 +34,7 @@
 | `trim_start` / `trim_end` distinct behavior | BUG-13 | `tests/stdlib_test.quill` |
 | Module mangling collision `a.foo()` vs `a__foo()` | BUG-14 | `tests/modules/` collision test |
 | `match` wrong pattern type & `Pat::Int(i64::MIN)` | BUG-15 | Negative compile test (`E311`) & `tests/regression_test.quill` |
-| `fs.read("/proc/version")` streaming | IO gap | `tests/stdlib_test.quill` |
+| 32 KiB regular-file streaming + `/proc/version` on Linux only | IO gap | `tests/stdlib_test.quill` |
 | Structural `==`/`!=` on structs & enums | Missing feature | `tests/types_test.quill` |
 
 ---

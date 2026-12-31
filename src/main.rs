@@ -1134,6 +1134,7 @@ fn cc_is_clang(cc: &str) -> bool {
 // runtime object, generated C and the final binary). Serialize builds per
 // project root so concurrent `quill build` invocations cannot link a
 // half-written object or race on the same output file.
+#[derive(Debug)]
 struct BuildLock {
     file: fs::File,
 }
@@ -1157,16 +1158,59 @@ impl BuildLock {
         if is_symlink_path(&path) {
             return Err(format!("refusing symlinked build lock {}", path.display()));
         }
-        let file = fs::OpenOptions::new()
-            .create(true)
-            .read(true)
-            .write(true)
-            .truncate(false)
-            .open(&path)
-            .map_err(|e| format!("cannot open build lock {}: {}", path.display(), e))?;
-        // Detect a symlink raced into place between the lstat check and open.
-        if is_symlink_path(&path) {
-            return Err(format!("refusing symlinked build lock {}", path.display()));
+        let mut opts = fs::OpenOptions::new();
+        opts.create(true).read(true).write(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            // O_NONBLOCK keeps a raced-in FIFO from hanging the open; the fstat
+            // checks below reject any non-regular file.
+            opts.custom_flags(
+                crate::cache::O_NOFOLLOW | crate::cache::O_CLOEXEC | crate::cache::O_NONBLOCK,
+            );
+        }
+        let file = match opts.open(&path) {
+            Ok(f) => f,
+            Err(e) => {
+                if is_symlink_path(&path) {
+                    return Err(format!("refusing symlinked build lock {}", path.display()));
+                }
+                return Err(format!("cannot open build lock {}: {}", path.display(), e));
+            }
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let md = file
+                .metadata()
+                .map_err(|e| format!("cannot inspect build lock {}: {}", path.display(), e))?;
+            if !md.is_file() {
+                return Err(format!("refusing non-regular build lock {}", path.display()));
+            }
+            if md.nlink() != 1 {
+                return Err(format!("refusing hard-linked build lock {}", path.display()));
+            }
+            let pmeta = fs::symlink_metadata(&path)
+                .map_err(|e| format!("cannot inspect build lock {}: {}", path.display(), e))?;
+            if pmeta.file_type().is_symlink() {
+                return Err(format!("refusing symlinked build lock {}", path.display()));
+            }
+            if !pmeta.is_file()
+                || pmeta.nlink() != 1
+                || pmeta.dev() != md.dev()
+                || pmeta.ino() != md.ino()
+            {
+                return Err(format!("refusing changed build lock {}", path.display()));
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            // shortcut: non-Unix BuildLock relies on the lstat pre/post check;
+            // Windows lacks an O_NOFOLLOW-style open flag in std. Update when a
+            // verified Windows reparse-point/identity check is available.
+            if is_symlink_path(&path) {
+                return Err(format!("refusing symlinked build lock {}", path.display()));
+            }
         }
         file.lock().map_err(|e| format!("cannot lock {}: {}", path.display(), e))?;
         Ok(BuildLock { file })
@@ -1429,6 +1473,243 @@ fn check_runtime_symbol_collisions(cc: &str, rt_obj: &Path, names: &[String]) ->
 // leave a file that looks complete. `rename` replaces the destination
 // atomically on POSIX and Windows without following a symlink at the target.
 fn write_atomic_mode(path: &Path, bytes: &[u8], perms: Option<fs::Permissions>) -> Result<(), String> {
+    write_atomic_mode_checked(path, bytes, perms, None)
+}
+
+fn write_atomic_mode_checked(
+    path: &Path,
+    bytes: &[u8],
+    perms: Option<fs::Permissions>,
+    expected: Option<&fs::Metadata>,
+) -> Result<(), String> {
+    #[cfg(all(
+        unix,
+        any(
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "freebsd",
+            target_os = "openbsd",
+            target_os = "netbsd"
+        )
+    ))]
+    {
+        return write_atomic_dirfd(path, bytes, perms, expected);
+    }
+    #[cfg(not(all(
+        unix,
+        any(
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "freebsd",
+            target_os = "openbsd",
+            target_os = "netbsd"
+        )
+    )))]
+    {
+        let _ = expected;
+        write_atomic_generic(path, bytes, perms)
+    }
+}
+
+#[cfg(all(
+    unix,
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd"
+    )
+))]
+mod atomic_ffi {
+    use std::os::raw::{c_char, c_int};
+    unsafe extern "C" {
+        pub fn openat(dirfd: c_int, pathname: *const c_char, flags: c_int, ...) -> c_int;
+        pub fn renameat(
+            olddirfd: c_int,
+            oldpath: *const c_char,
+            newdirfd: c_int,
+            newpath: *const c_char,
+        ) -> c_int;
+        pub fn unlinkat(dirfd: c_int, pathname: *const c_char, flags: c_int) -> c_int;
+    }
+
+    pub const O_WRONLY: c_int = 1;
+    #[cfg(target_os = "linux")]
+    pub const O_CREAT: c_int = 0o100;
+    #[cfg(not(target_os = "linux"))]
+    pub const O_CREAT: c_int = 0x200;
+    #[cfg(target_os = "linux")]
+    pub const O_EXCL: c_int = 0o200;
+    #[cfg(not(target_os = "linux"))]
+    pub const O_EXCL: c_int = 0x800;
+}
+
+#[cfg(all(
+    unix,
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd"
+    )
+))]
+fn write_atomic_dirfd(
+    path: &Path,
+    bytes: &[u8],
+    perms: Option<fs::Permissions>,
+    expected: Option<&fs::Metadata>,
+) -> Result<(), String> {
+    use std::ffi::CString;
+    use std::io::Write;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+    use std::os::unix::io::{AsRawFd, FromRawFd};
+
+    let name = path
+        .file_name()
+        .ok_or_else(|| format!("invalid target path {}", path.display()))?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut popts = fs::OpenOptions::new();
+    popts.read(true);
+    popts.custom_flags(
+        crate::cache::O_NOFOLLOW | crate::cache::O_CLOEXEC | crate::cache::O_DIRECTORY,
+    );
+    let dir = popts.open(parent).map_err(|e| {
+        if is_symlink_path(parent) {
+            format!("refusing symlinked directory {}", parent.display())
+        } else {
+            format!("cannot open directory {}: {}", parent.display(), e)
+        }
+    })?;
+    let dmd = dir
+        .metadata()
+        .map_err(|e| format!("cannot inspect directory {}: {}", parent.display(), e))?;
+    if !dmd.is_dir() {
+        return Err(format!("refusing non-directory {}", parent.display()));
+    }
+    let dirfd = dir.as_raw_fd();
+    let cname = CString::new(name.as_bytes())
+        .map_err(|_| format!("invalid target path {}", path.display()))?;
+
+    // Refuse to replace a symlink or non-regular destination, and (for fmt)
+    // verify the directory entry still names the file we opened for reading.
+    let flags = 0 | crate::cache::O_NOFOLLOW | crate::cache::O_NONBLOCK | crate::cache::O_CLOEXEC;
+    let check_fd = unsafe { atomic_ffi::openat(dirfd, cname.as_ptr(), flags) };
+    if check_fd >= 0 {
+        let f = unsafe { fs::File::from_raw_fd(check_fd) };
+        let md = f
+            .metadata()
+            .map_err(|e| format!("cannot inspect {}: {}", path.display(), e))?;
+        if !md.is_file() {
+            return Err(format!("refusing non-regular destination {}", path.display()));
+        }
+        if md.nlink() != 1 {
+            return Err(format!("refusing hard-linked destination {}", path.display()));
+        }
+        if let Some(exp) = expected {
+            if exp.dev() != md.dev() || exp.ino() != md.ino() {
+                return Err(format!("refusing to replace changed target {}", path.display()));
+            }
+        }
+    } else {
+        let err = std::io::Error::last_os_error();
+        if err.kind() == std::io::ErrorKind::NotFound {
+            if expected.is_some() {
+                return Err(format!("refusing to replace changed target {}", path.display()));
+            }
+        } else if is_symlink_path(path) {
+            return Err(format!("refusing to replace symlink {}", path.display()));
+        } else {
+            return Err(format!("cannot inspect {}: {}", path.display(), err));
+        }
+    }
+
+    let mut last_err = String::new();
+    for _ in 0..32 {
+        let tmp_name = format!(
+            ".{}.tmp.{}",
+            name.to_str().unwrap_or("tmp"),
+            unique_suffix()
+        );
+        let ctmp = CString::new(tmp_name.as_str())
+            .map_err(|_| format!("invalid temporary name for {}", path.display()))?;
+        let tmp_flags = atomic_ffi::O_WRONLY
+            | atomic_ffi::O_CREAT
+            | atomic_ffi::O_EXCL
+            | crate::cache::O_NOFOLLOW
+            | crate::cache::O_CLOEXEC;
+        let fd = unsafe {
+            atomic_ffi::openat(dirfd, ctmp.as_ptr(), tmp_flags, 0o600u32)
+        };
+        if fd < 0 {
+            let e = std::io::Error::last_os_error();
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                last_err = e.to_string();
+                continue;
+            }
+            return Err(format!("cannot create {}: {}", tmp_name, e));
+        }
+        let mut f = unsafe { fs::File::from_raw_fd(fd) };
+        if let Err(e) = f.write_all(bytes) {
+            drop(f);
+            unsafe { atomic_ffi::unlinkat(dirfd, ctmp.as_ptr(), 0) };
+            return Err(format!("cannot write {}: {}", tmp_name, e));
+        }
+        let target_perms = perms
+            .clone()
+            .unwrap_or_else(|| fs::Permissions::from_mode(0o600));
+        if let Err(e) = f.set_permissions(target_perms) {
+            drop(f);
+            unsafe { atomic_ffi::unlinkat(dirfd, ctmp.as_ptr(), 0) };
+            return Err(format!("cannot preserve permissions on {}: {}", tmp_name, e));
+        }
+        drop(f);
+        let rc = unsafe {
+            atomic_ffi::renameat(dirfd, ctmp.as_ptr(), dirfd, cname.as_ptr())
+        };
+        if rc != 0 {
+            let e = std::io::Error::last_os_error();
+            unsafe { atomic_ffi::unlinkat(dirfd, ctmp.as_ptr(), 0) };
+            return Err(format!("cannot replace {}: {}", path.display(), e));
+        }
+        return Ok(());
+    }
+    Err(format!(
+        "cannot create unique temporary for {}: {}",
+        path.display(),
+        last_err
+    ))
+}
+
+#[cfg(not(all(
+    unix,
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd"
+    )
+)))]
+fn write_atomic_generic(
+    path: &Path,
+    bytes: &[u8],
+    perms: Option<fs::Permissions>,
+) -> Result<(), String> {
+    // shortcut: non-Unix and unrecognized Unix platforms use path-based
+    // temp+rename instead of a dirfd; an ancestor swapped between the symlink
+    // check and rename is not bound to a pinned directory. Update when that
+    // platform's O_NOFOLLOW/O_CREAT flags are verified.
     if is_symlink_path(path) {
         return Err(format!("refusing to replace symlink {}", path.display()));
     }
@@ -1520,7 +1801,13 @@ fn make_private_temp_dir() -> Result<PathBuf, String> {
         real
     };
     #[cfg(not(unix))]
-    let base = env::temp_dir();
+    let base = {
+        // shortcut: non-Unix temp dirs skip ancestor ownership, sticky-bit,
+        // permission and symlink validation and rely on std::env::temp_dir's
+        // per-user profile; update when verified Windows ACL/security-
+        // descriptor FFI is available.
+        env::temp_dir()
+    };
     for _ in 0..32 {
         let p = base.join(format!(".rt_tmp_{}", unique_suffix()));
         let mut b = fs::DirBuilder::new();
@@ -2292,10 +2579,12 @@ fn collect_test_files(root: &Path, target: Option<&Path>) -> Vec<PathBuf> {
         }
     };
     if let Some(t) = target {
-        if t.is_file() {
-            files.push(t.to_path_buf());
-        } else {
+        if t.is_dir() {
             add_dir(t);
+        } else if t.exists() {
+            // Explicit non-directory targets (including FIFOs/devices) go
+            // through the safe source reader so it can refuse them.
+            files.push(t.to_path_buf());
         }
         return files;
     }
@@ -2564,7 +2853,9 @@ fn cmd_test(args: &[String]) -> i32 {
             }
             continue;
         }
-        let src = match fs::read_to_string(f) {
+        let src = match open_source_in_root(f, &root)
+            .and_then(|mut opened| read_opened_source(&mut opened.file))
+        {
             Ok(s) => s,
             Err(e) => {
                 failed += 1;
@@ -2859,7 +3150,13 @@ fn cmd_fmt(args: &[String]) -> i32 {
         };
         #[cfg(not(unix))]
         let perms = Some(opened_md.permissions());
-        if let Err(e) = write_atomic_mode(&file, formatted.as_bytes(), perms) {
+        #[cfg(unix)]
+        let write_path = opened.real.as_path();
+        #[cfg(not(unix))]
+        let write_path = file.as_path();
+        if let Err(e) =
+            write_atomic_mode_checked(write_path, formatted.as_bytes(), perms, Some(&opened_md))
+        {
             eprintln!("error: cannot write {}: {}", rel, e);
             return 1;
         }
@@ -4536,6 +4833,116 @@ mod hardening_tests {
         let json = context_json(&entry, &proj, &loaded);
         assert!(!json.contains("leaked_secret_fn"), "{json}");
         assert!(json.contains("\"tests\":[]"), "{json}");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn build_lock_rejects_symlink_hardlink_and_fifo() {
+        let base = mkproj();
+        let cache = base.join("cache");
+        fs::create_dir_all(&cache).unwrap();
+
+        let outside = base.join("outside_lock");
+        fs::write(&outside, "ORIGINAL\n").unwrap();
+        let lock = cache.join("build.lock");
+        std::os::unix::fs::symlink(&outside, &lock).unwrap();
+        let err = BuildLock::acquire(&cache).unwrap_err();
+        assert!(err.contains("symlink"), "{err}");
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "ORIGINAL\n");
+        fs::remove_file(&lock).unwrap();
+
+        let made = Command::new("mkfifo")
+            .arg(&lock)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if made {
+            let err = BuildLock::acquire(&cache).unwrap_err();
+            assert!(err.contains("non-regular"), "{err}");
+            fs::remove_file(&lock).unwrap();
+        }
+
+        let outside2 = base.join("outside_lock2");
+        fs::write(&outside2, "KEEP\n").unwrap();
+        fs::hard_link(&outside2, &lock).unwrap();
+        let err = BuildLock::acquire(&cache).unwrap_err();
+        assert!(err.contains("hard-linked"), "{err}");
+        assert_eq!(fs::read_to_string(&outside2).unwrap(), "KEEP\n");
+        fs::remove_file(&lock).unwrap();
+
+        fs::write(&lock, b"").unwrap();
+        assert!(BuildLock::acquire(&cache).is_ok());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_rejects_swapped_ancestor_and_changed_target() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = mkproj();
+        let proj = base.join("proj");
+        let src = proj.join("src");
+        let target = src.join("out.c");
+        fs::write(&target, "old").unwrap();
+        write_atomic_mode(&target, b"new", None).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "new");
+        assert_eq!(fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o600);
+
+        let outside_file = base.join("outside.c");
+        fs::write(&outside_file, "keep").unwrap();
+        let link = src.join("link.c");
+        std::os::unix::fs::symlink(&outside_file, &link).unwrap();
+        let err = write_atomic_mode(&link, b"pwned", None).unwrap_err();
+        assert!(err.contains("symlink") || err.contains("symbolic link"), "{err}");
+        assert_eq!(fs::read_to_string(&outside_file).unwrap(), "keep");
+
+        // A directory swapped for a symlink before the write must not redirect it.
+        let outside_dir = base.join("outside_dir");
+        fs::create_dir_all(&outside_dir).unwrap();
+        fs::write(outside_dir.join("out.c"), "outside-old").unwrap();
+        let moved = proj.join("src_real");
+        fs::rename(&src, &moved).unwrap();
+        std::os::unix::fs::symlink(&outside_dir, &src).unwrap();
+        let err = write_atomic_mode(&src.join("out.c"), b"pwned", None).unwrap_err();
+        assert!(err.contains("symlink") || err.contains("symbolic link"), "{err}");
+        assert_eq!(fs::read_to_string(outside_dir.join("out.c")).unwrap(), "outside-old");
+
+        // A target replaced after fmt reads it (new inode) is refused.
+        let victim = proj.join("fmt_target.quill");
+        fs::write(&victim, "fn main(){}\n").unwrap();
+        let opened = open_source_in_root(&victim, &proj).unwrap();
+        let opened_md = opened.file.metadata().unwrap();
+        let replacement = proj.join("replacement.quill");
+        fs::write(&replacement, "fn main() {\n}\n").unwrap();
+        fs::rename(&replacement, &victim).unwrap();
+        let err = write_atomic_mode_checked(&opened.real, b"replacement", None, Some(&opened_md))
+            .unwrap_err();
+        assert!(err.contains("changed target"), "{err}");
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "fn main() {\n}\n");
+
+        // Swapping the parent directory for a symlink after fmt opened the file
+        // must not redirect the write through the link.
+        let deep = proj.join("deep");
+        fs::create_dir_all(&deep).unwrap();
+        let deep_file = deep.join("f.quill");
+        fs::write(&deep_file, "fn main(){}\n").unwrap();
+        let opened = open_source_in_root(&deep_file, &proj).unwrap();
+        let opened_md = opened.file.metadata().unwrap();
+        assert!(fmt_target_still_safe(&deep_file, &opened_md).is_ok());
+        let outside_src = base.join("outside_src");
+        fs::create_dir_all(&outside_src).unwrap();
+        fs::write(outside_src.join("f.quill"), "outside").unwrap();
+        fs::rename(&deep, proj.join("deep_real")).unwrap();
+        std::os::unix::fs::symlink(&outside_src, &deep).unwrap();
+        let err = write_atomic_mode_checked(&opened.real, b"pwned", None, Some(&opened_md))
+            .unwrap_err();
+        assert!(err.contains("symlink") || err.contains("symbolic link"), "{err}");
+        assert_eq!(fs::read_to_string(outside_src.join("f.quill")).unwrap(), "outside");
+        assert_eq!(
+            fs::read_to_string(proj.join("deep_real").join("f.quill")).unwrap(),
+            "fn main(){}\n"
+        );
         let _ = fs::remove_dir_all(&base);
     }
 }

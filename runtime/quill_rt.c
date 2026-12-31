@@ -2354,12 +2354,19 @@ QUILL_EXPORT QStr q_float_fmt(double v, int64_t decimals) {
     if (decimals < 0) decimals = 0;
     if (decimals > 17) decimals = 17;
     char fmt[16];
-    snprintf(fmt, sizeof fmt, "%%.%lldf", (long long)decimals);
-    char buf[128];
-    int n = snprintf(buf, sizeof buf, fmt, v);
+    int fn = snprintf(fmt, sizeof fmt, "%%.%lldf", (long long)decimals);
+    if (fn < 0 || (size_t)fn >= sizeof fmt) return q_empty_str;
+    int n = snprintf(NULL, 0, fmt, v);
     if (n < 0) return q_empty_str;
-    if ((size_t)n >= sizeof buf) n = (int)sizeof buf - 1;
-    return q_str_new(buf, n);
+    /* %f can expand 1e308 to ~327 digits; size the buffer from snprintf's
+       own count instead of truncating to a fixed stack buffer. */
+    char *buf = (char *)malloc((size_t)n + 1);
+    if (!buf) oom();
+    int m = snprintf(buf, (size_t)n + 1, fmt, v);
+    if (m != n) { free(buf); return q_empty_str; }
+    QStr s = q_str_new(buf, (int64_t)n);
+    free(buf);
+    return s;
 }
 
 QUILL_EXPORT int64_t q_str_to_int(QStr s, bool *ok) {
@@ -3650,7 +3657,16 @@ QUILL_EXPORT QStr q_read_line(void) {
     return s;
 }
 
+/* Runtime strings may contain embedded NULs (binary data is legal
+   elsewhere), but C path/host APIs would silently stop at the first NUL and
+   operate on a different target. Reject those before calling libc; an empty
+   string remains valid so existing "" semantics are unchanged. */
+static inline bool q_str_cstr_ok(QStr s) {
+    return s != NULL && memchr(s->data, '\0', (size_t)s->len) == NULL;
+}
+
 QUILL_EXPORT QStr q_read_file(QStr path, bool *ok) {
+    if (!q_str_cstr_ok(path)) { if (ok) *ok = false; return q_empty_str; }
     FILE *f = fopen(path->data, "rb");
     if (!f) { if (ok) *ok = false; return q_empty_str; }
     int64_t cap = 4096;
@@ -3694,6 +3710,10 @@ static QStr q_io_error_str(const char *what, int e) {
 
 QUILL_EXPORT QStr q_try_read_file(QStr path, QStr *err) {
     if (err) *err = NULL;
+    if (!q_str_cstr_ok(path)) {
+        if (err) *err = q_io_error_str("invalid path", EINVAL);
+        return q_empty_str;
+    }
     errno = 0;
     FILE *f = fopen(path->data, "rb");
     if (!f) {
@@ -3731,6 +3751,7 @@ QUILL_EXPORT QStr q_try_read_file(QStr path, QStr *err) {
 }
 
 QUILL_EXPORT bool q_write_file(QStr path, QStr data) {
+    if (!q_str_cstr_ok(path)) return false;
     FILE *f = fopen(path->data, "wb");
     if (!f) return false;
     size_t w = fwrite(data->data, 1, (size_t)data->len, f);
@@ -3739,6 +3760,7 @@ QUILL_EXPORT bool q_write_file(QStr path, QStr data) {
 }
 
 QUILL_EXPORT QStr q_getenv(QStr name) {
+    if (!q_str_cstr_ok(name)) return q_empty_str;
     const char *v = getenv(name->data);
     return v ? q_str_new(v, (int64_t)strlen(v)) : q_empty_str;
 }
@@ -5475,10 +5497,12 @@ QUILL_EXPORT QStr q_json_kind_name(QJson *j) {
 #endif
 
 QUILL_EXPORT bool q_fs_exists(QStr path) {
+    if (!q_str_cstr_ok(path)) return false;
     struct stat st;
     return stat(path->data, &st) == 0;
 }
 QUILL_EXPORT bool q_fs_is_dir(QStr path) {
+    if (!q_str_cstr_ok(path)) return false;
     struct stat st;
     if (stat(path->data, &st) != 0) return false;
 #ifdef _WIN32
@@ -5488,6 +5512,7 @@ QUILL_EXPORT bool q_fs_is_dir(QStr path) {
 #endif
 }
 QUILL_EXPORT bool q_fs_is_symlink(QStr path) {
+    if (!q_str_cstr_ok(path)) return false;
 #ifdef _WIN32
     DWORD attr = GetFileAttributesA(path->data);
     return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
@@ -5496,8 +5521,12 @@ QUILL_EXPORT bool q_fs_is_symlink(QStr path) {
     return lstat(path->data, &st) == 0 && S_ISLNK(st.st_mode);
 #endif
 }
-QUILL_EXPORT bool q_fs_remove(QStr path) { return remove(path->data) == 0; }
+QUILL_EXPORT bool q_fs_remove(QStr path) {
+    if (!q_str_cstr_ok(path)) return false;
+    return remove(path->data) == 0;
+}
 QUILL_EXPORT bool q_fs_mkdir(QStr path) {
+    if (!q_str_cstr_ok(path)) return false;
 #ifdef _WIN32
     return _mkdir(path->data) == 0;
 #else
@@ -5506,6 +5535,7 @@ QUILL_EXPORT bool q_fs_mkdir(QStr path) {
 }
 QUILL_EXPORT QArr *q_fs_list_dir(QStr path) {
     QArr *a = q_arr_new(sizeof(QStr), QK_STR);
+    if (!q_str_cstr_ok(path)) return a;
 #ifdef _WIN32
     (void)path;
 #else
@@ -5522,25 +5552,93 @@ QUILL_EXPORT QArr *q_fs_list_dir(QStr path) {
 #endif
     return a;
 }
+#if defined(__linux__)
+/* Snapshot the process umask without calling umask(0)/umask(old), which
+   would briefly clear process-wide protection for other threads.
+   /proc/self/status reports it as an octal value (e.g. "Umask:\t0022"). */
+static bool q_atomic_read_umask(unsigned *out) {
+    FILE *f = fopen("/proc/self/status", "r");
+    if (!f) return false;
+    char line[256];
+    bool found = false;
+    while (fgets(line, sizeof line, f)) {
+        if (strncmp(line, "Umask:", 6) != 0) continue;
+        const char *p = line + 6;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p < '0' || *p > '7') break;
+        unsigned v = 0;
+        while (*p >= '0' && *p <= '7') {
+            if (v > 0777u) { v = 01000u; break; }
+            v = (v << 3) | (unsigned)(*p - '0');
+            p++;
+        }
+        if (v <= 0777u && (*p == '\n' || *p == '\r' || *p == '\0')) {
+            *out = v;
+            found = true;
+        }
+        break;
+    }
+    fclose(f);
+    return found;
+}
+#endif
+
+#if !defined(_WIN32)
+/* Discover the mode a new regular file gets (0666 & ~umask) without
+   toggling the process-wide umask: create a zero-byte probe in the target
+   directory, read its mode, and unlink it immediately. The probe name avoids
+   the ".tmp." prefix so it is never confused with a temp payload file. */
+static bool q_atomic_probe_mode(int dfd, const char *base, int64_t base_len,
+                                unsigned long pid, int64_t seq, mode_t *out) {
+    int pn = snprintf(NULL, 0, ".umask.%lu.%lld", pid, (long long)seq);
+    if (pn < 0) return false;
+    char *probe = (char *)malloc((size_t)base_len + (size_t)pn + 1);
+    if (!probe) oom();
+    memcpy(probe, base, (size_t)base_len);
+    snprintf(probe + (size_t)base_len, (size_t)pn + 1, ".umask.%lu.%lld",
+             pid, (long long)seq);
+    int pflags = O_WRONLY | O_CREAT | O_EXCL;
+#ifdef O_CLOEXEC
+    pflags |= O_CLOEXEC;
+#endif
+#ifdef O_NOFOLLOW
+    pflags |= O_NOFOLLOW;
+#endif
+    int pfd = openat(dfd, probe, pflags, 0666);
+    if (pfd < 0) { free(probe); return false; }
+    struct stat pst;
+    bool ok = fstat(pfd, &pst) == 0;
+    if (close(pfd) != 0) ok = false;
+    if (unlinkat(dfd, probe, 0) != 0) ok = false;
+    free(probe);
+    if (ok) *out = (mode_t)(pst.st_mode & 0777);
+    return ok;
+}
+#endif
+
 QUILL_EXPORT bool q_write_file_atomic(QStr path, QStr data) {
+    if (!q_str_cstr_ok(path) || path->len == 0) return false;
+    if (path->data[path->len - 1] == '/'
+#ifdef _WIN32
+        || path->data[path->len - 1] == '\\'
+#endif
+    ) return false;
     /* Unique sibling temp file: one per process and call, so concurrent
-       writers never share a temp name. Built as path + suffix. */
+       writers never share a temp name. */
     static int64_t q_atomic_seq = 0;
     int64_t seq = q_rc_inc(&q_atomic_seq);
 #ifdef _WIN32
     unsigned long pid = (unsigned long)GetCurrentProcessId();
-#else
-    unsigned long pid = (unsigned long)getpid();
-#endif
-    size_t plen = strlen(path->data);
+    size_t plen = (size_t)path->len;
     int suffix = snprintf(NULL, 0, ".tmp.%lu.%lld", pid, (long long)seq);
     if (suffix < 0) return false;
     char *tmp = (char *)malloc(plen + (size_t)suffix + 1);
     if (!tmp) oom();
     memcpy(tmp, path->data, plen);
     snprintf(tmp + plen, (size_t)suffix + 1, ".tmp.%lu.%lld", pid, (long long)seq);
-
-#ifdef _WIN32
+    /* Replacing a symlink (or reparse point) would silently overwrite its
+       target or the link itself; reject instead. */
+    if (q_fs_is_symlink(path)) { free(tmp); return false; }
     int fd = _open(tmp, _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _S_IREAD | _S_IWRITE);
     if (fd < 0) { free(tmp); return false; }
     bool ok = true;
@@ -5564,24 +5662,67 @@ QUILL_EXPORT bool q_write_file_atomic(QStr path, QStr data) {
         }
     }
     if (!ok) DeleteFileA(tmp);
+    free(tmp);
 #else
+    unsigned long pid = (unsigned long)getpid();
+    /* Split using the QStr's exact length: C string helpers would stop at an
+       embedded NUL, and q_str_cstr_ok rejected those above. */
+    int64_t slash = -1;
+    for (int64_t i = path->len - 1; i >= 0; i--) {
+        if (path->data[i] == '/') { slash = i; break; }
+    }
+    const char *base = slash < 0 ? path->data : path->data + slash + 1;
+    int64_t base_len = path->len - (slash + 1);
+    char *dirbuf = NULL;
+    const char *dirpath;
+    if (slash < 0) {
+        dirpath = ".";
+    } else if (slash == 0) {
+        dirpath = "/";
+    } else {
+        dirbuf = (char *)malloc((size_t)slash + 1);
+        if (!dirbuf) oom();
+        memcpy(dirbuf, path->data, (size_t)slash);
+        dirbuf[slash] = 0;
+        dirpath = dirbuf;
+    }
+    int dflags = O_RDONLY;
+#ifdef O_CLOEXEC
+    dflags |= O_CLOEXEC;
+#endif
+#ifdef O_DIRECTORY
+    dflags |= O_DIRECTORY;
+#endif
+    int dfd = open(dirpath, dflags);
+    free(dirbuf);
+    if (dfd < 0) return false;
+
+    int suffix = snprintf(NULL, 0, ".tmp.%lu.%lld", pid, (long long)seq);
+    if (suffix < 0) { close(dfd); return false; }
+    char *tmp = (char *)malloc((size_t)base_len + (size_t)suffix + 1);
+    if (!tmp) { close(dfd); oom(); }
+    memcpy(tmp, base, (size_t)base_len);
+    snprintf(tmp + (size_t)base_len, (size_t)suffix + 1, ".tmp.%lu.%lld", pid, (long long)seq);
+
+    /* Reject a symlink at the destination itself without following it; all
+       later operations stay relative to the already-open parent dirfd. */
+    struct stat st;
+    int sr = fstatat(dfd, base, &st, AT_SYMLINK_NOFOLLOW);
+    if (sr == 0 && S_ISLNK(st.st_mode)) { free(tmp); close(dfd); return false; }
+    if (sr != 0 && errno != ENOENT) { free(tmp); close(dfd); return false; }
+    bool have_stat = sr == 0;
+
     int oflags = O_WRONLY | O_CREAT | O_EXCL;
 #ifdef O_CLOEXEC
     oflags |= O_CLOEXEC;
 #endif
-    int fd = open(tmp, oflags, 0666);
-    if (fd < 0) { free(tmp); return false; }
-    /* Preserve the existing destination's permission bits and, when
-       permitted, its ownership: replacing a 0600 file must not widen it to
-       0644 through the temp file's creation mode. */
-    struct stat st;
-    bool have_stat = stat(path->data, &st) == 0;
-    if (have_stat) {
-        /* Ownership first: fchown may clear setuid/setgid. The mode is
-           restored after the write, because write() also clears setuid and
-           setgid on a file written by an unprivileged process. */
-        (void)fchown(fd, st.st_uid, st.st_gid);
-    }
+#ifdef O_NOFOLLOW
+    oflags |= O_NOFOLLOW;
+#endif
+    /* Born 0600: the sibling temp name is discoverable while data is being
+       written. The final mode is applied only after the write completes. */
+    int fd = openat(dfd, tmp, oflags, 0600);
+    if (fd < 0) { free(tmp); close(dfd); return false; }
     bool ok = true;
     size_t off = 0;
     while (off < (size_t)data->len) {
@@ -5593,44 +5734,46 @@ QUILL_EXPORT bool q_write_file_atomic(QStr path, QStr data) {
         }
         off += (size_t)w;
     }
-    if (ok && fsync(fd) != 0) ok = false;
+    /* Apply ownership/mode after the write: write() clears setuid/setgid on
+       unprivileged writes and fchown() may clear them as well. */
     if (ok && have_stat) {
-        (void)fchmod(fd, st.st_mode & 07777);
+        (void)fchown(fd, st.st_uid, st.st_gid);
+        if (fchmod(fd, st.st_mode & 07777) != 0) ok = false;
+    } else if (ok) {
+        unsigned um = 0;
+        bool have_um = false;
+#if defined(__linux__)
+        have_um = q_atomic_read_umask(&um);
+#endif
+        if (have_um) {
+            if (fchmod(fd, (mode_t)(0666u & ~um)) != 0) ok = false;
+        } else {
+            mode_t pm = 0;
+            if (q_atomic_probe_mode(dfd, base, base_len, pid, seq, &pm)) {
+                if (fchmod(fd, pm) != 0) ok = false;
+            }
+            /* If /proc and the probe both fail, keep the safe 0600 rather
+               than toggling the process-wide umask. */
+        }
     }
+    if (ok && fsync(fd) != 0) ok = false;
     if (close(fd) != 0) ok = false;
-    if (ok && rename(tmp, path->data) != 0) ok = false;
+    if (ok && renameat(dfd, tmp, dfd, base) != 0) ok = false;
     if (ok) {
         /* Make the rename itself durable: fsync the parent directory. Some
            filesystems refuse fsync on directories, which is safe to ignore. */
-        const char *slash = strrchr(path->data, '/');
-        size_t dlen;
-        const char *dirpath;
-        char *diralloc = NULL;
-        if (slash) {
-            dlen = (size_t)(slash - path->data);
-            if (dlen == 0) { dirpath = "/"; }
-            else {
-                diralloc = (char *)malloc(dlen + 1);
-                if (diralloc) { memcpy(diralloc, path->data, dlen); diralloc[dlen] = 0; }
-                dirpath = diralloc ? diralloc : ".";
-            }
-        } else {
-            dirpath = ".";
-        }
-        int dfd = open(dirpath, O_RDONLY);
-        if (dfd >= 0) {
-            (void)fsync(dfd);
-            close(dfd);
-        }
-        free(diralloc);
+        (void)fsync(dfd);
+    } else {
+        (void)unlinkat(dfd, tmp, 0);
     }
-    if (!ok) unlink(tmp);
-#endif
+    close(dfd);
     free(tmp);
+#endif
     return ok;
 }
 
 QUILL_EXPORT bool q_fs_append(QStr path, QStr data) {
+    if (!q_str_cstr_ok(path)) return false;
     FILE *f = fopen(path->data, "ab");
     if (!f) return false;
     bool ok = fwrite(data->data, 1, (size_t)data->len, f) == (size_t)data->len;
@@ -5917,6 +6060,7 @@ static q_sock_t q_sock_dup(q_sock_t fd) {
 
 static int64_t q_tcp_connect_impl(QStr host, int64_t port, int64_t timeout_ms, bool timed) {
     if (port < 0 || port > 65535) return -1;
+    if (!q_str_cstr_ok(host)) return -1;
     q_net_init();
     char *h = (char *)malloc((size_t)host->len + 1);
     if (!h) return -1;

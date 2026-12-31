@@ -4,6 +4,8 @@
  */
 #include "quill_rt.h"
 #include <assert.h>
+#include <float.h>
+#include <math.h>
 
 static uint64_t g_state = 88172645463325252ULL;
 static uint64_t rnd(void) {
@@ -13,6 +15,121 @@ static uint64_t rnd(void) {
     return g_state;
 }
 static int64_t pick(int64_t n) { return (int64_t)(rnd() % (uint64_t)n); }
+
+static void fuzz_float(void) {
+    static const double specials[] = {
+        0.0, -0.0, 1.0, -1.5, 1e300, -1e300, 1e308, -1e308,
+        DBL_MAX, -DBL_MAX, DBL_MIN, -DBL_MIN, 5e-324, -5e-324,
+        INFINITY, -INFINITY, NAN
+    };
+    double v;
+    if (pick(3) == 0) {
+        v = specials[pick((int64_t)(sizeof specials / sizeof specials[0]))];
+    } else {
+        uint64_t bits = rnd();
+        bits &= ~(0x7ffULL << 52);
+        bits |= (uint64_t)pick(2047) << 52; /* finite exponent only */
+        if (pick(2) != 0) bits |= 1ULL << 63;
+        memcpy(&v, &bits, sizeof v);
+    }
+    int64_t dec = pick(28) - 5;
+    int64_t clamped = dec < 0 ? 0 : (dec > 17 ? 17 : dec);
+    QStr a = q_float_fmt(v, dec);
+    assert(a != NULL && a->len >= 1);
+    assert(memchr(a->data, '\0', (size_t)a->len) == NULL);
+    if (clamped != dec) {
+        QStr b = q_float_fmt(v, clamped);
+        assert(b != NULL && q_str_eq(a, b));
+        q_str_release(b);
+    }
+    if (isfinite(v) && (v >= 1e300 || v <= -1e300)) {
+        assert(a->len >= 300); /* full expanded %f, not the old 128-byte cut */
+    }
+    q_str_release(a);
+}
+
+static void fuzz_nul_path(void) {
+    char raw[128];
+    int n = snprintf(raw, sizeof raw, "/nonexistent-quill-fuzz-%llu",
+                     (unsigned long long)pick(1000000));
+    assert(n > 0 && (size_t)n + 5 < sizeof raw);
+    raw[n++] = '\0';
+    memcpy(raw + n, "tail", 4);
+    n += 4;
+    QStr p = q_str_new(raw, (int64_t)n);
+    QStr one = q_str_new("x", 1);
+    assert(!q_fs_exists(p));
+    assert(!q_fs_is_dir(p));
+    assert(!q_fs_is_symlink(p));
+    bool ok = true;
+    QStr r = q_read_file(p, &ok);
+    assert(!ok && r->len == 0);
+    q_str_release(r);
+    QStr err = NULL;
+    QStr tr = q_try_read_file(p, &err);
+    assert(tr->len == 0 && err != NULL);
+    q_str_release(tr);
+    q_str_release(err);
+    assert(!q_write_file(p, one));
+    assert(!q_write_file_atomic(p, one));
+    assert(!q_fs_append(p, one));
+    assert(!q_fs_remove(p));
+    assert(!q_fs_mkdir(p));
+    QArr *ls = q_fs_list_dir(p);
+    assert(ls->len == 0);
+    q_arr_release(ls);
+    QStr env = q_getenv(p);
+    assert(env->len == 0);
+    q_str_release(env);
+    q_str_release(one);
+    q_str_release(p);
+}
+
+static void fuzz_json_depth_at(int64_t depth, bool object) {
+    char buf[4096];
+    size_t pos = 0;
+    assert(depth >= 0 && depth <= 500);
+    if (!object) {
+        for (int64_t i = 0; i < depth; i++) buf[pos++] = '[';
+        buf[pos++] = '0';
+        for (int64_t i = 0; i < depth; i++) buf[pos++] = ']';
+    } else {
+        for (int64_t i = 0; i < depth; i++) {
+            memcpy(buf + pos, "{\"k\":", 5);
+            pos += 5;
+        }
+        buf[pos++] = '0';
+        for (int64_t i = 0; i < depth; i++) buf[pos++] = '}';
+    }
+    assert(pos < sizeof buf);
+    QStr s = q_str_new(buf, (int64_t)pos);
+    bool want = depth <= 400;
+    assert(q_json_is_valid(s) == want);
+    QStr err = NULL;
+    QJson *j = q_json_try_parse(s, &err);
+    if (want) {
+        assert(j != NULL && err == NULL);
+        QJson *j2 = q_json_parse(s);
+        assert(j2 != NULL);
+        q_json_release(j2);
+        q_json_release(j);
+    } else {
+        assert(j == NULL && err != NULL && err->len > 0);
+        q_str_release(err);
+    }
+    q_str_release(s);
+}
+
+static void fuzz_json_depth(void) {
+    int64_t depth;
+    switch (pick(4)) {
+        case 0: depth = 400; break;
+        case 1: depth = 401; break;
+        case 2: depth = pick(5); break;
+        default: depth = 380 + pick(41); break;
+    }
+    fuzz_json_depth_at(depth, pick(2) == 0);
+}
 
 static void fuzz_str(void) {
     QStr a = q_int_to_str((int64_t)rnd());
@@ -177,13 +294,20 @@ static void fuzz_json(void) {
 int main(int argc, char **argv) {
     int64_t iters = argc > 1 ? atoll(argv[1]) : 100000;
     if (argc > 2) g_state = (uint64_t)atoll(argv[2]) | 1;
+    for (int obj = 0; obj < 2; obj++) {
+        fuzz_json_depth_at(400, obj != 0);
+        fuzz_json_depth_at(401, obj != 0);
+    }
     for (int64_t i = 0; i < iters; i++) {
-        switch (rnd() % 5) {
+        switch (rnd() % 8) {
             case 0: fuzz_str(); break;
             case 1: fuzz_arr(); break;
             case 2: fuzz_map(); break;
             case 3: fuzz_map_ii(); break;
-            default: fuzz_json(); break;
+            case 4: fuzz_json(); break;
+            case 5: fuzz_float(); break;
+            case 6: fuzz_nul_path(); break;
+            default: fuzz_json_depth(); break;
         }
     }
     printf("fuzz ok: %lld iterations, seed end %llu\n", (long long)iters, (unsigned long long)g_state);

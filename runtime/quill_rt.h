@@ -222,11 +222,18 @@ QUILL_EXPORT bool q_write_file(QStr path, QStr data);
    same directory, flushes it and renames it over path. Concurrent readers see
    either the old or the new complete contents, never a partial file. This is
    not a read-modify-write lock: concurrent writers still race and the last
-   rename wins. On POSIX the destination's permission bits (and ownership when
-   allowed) are preserved and the parent directory is fsynced after the
-   rename. On Windows ReplaceFile/MoveFileEx are used: replacement can fail if
-   another handle holds the destination open, so the POSIX durability and
-   always-replace guarantees are not identical there. */
+   rename wins. A path with an embedded NUL, an empty path/basename, or a
+   symbolic link (reparse point on Windows) as the destination is rejected.
+   On POSIX the temporary file is created 0600 in the parent directory and all
+   operations use that directory fd (openat/fstatat/renameat/unlinkat/fsync).
+   An existing destination's permission bits are preserved and its ownership
+   is restored when permitted; a new destination keeps 0600 if the umask
+   cannot be queried without racing, or on Linux is given 0666 & ~umask by
+   reading /proc/self/status. The parent directory is fsynced after rename.
+   On Windows a 0600-equivalent temp file is used and ReplaceFile/MoveFileEx
+   replace the destination: replacement can fail if another handle holds the
+   destination open, so the POSIX durability and always-replace guarantees are
+   not identical there. */
 QUILL_EXPORT bool q_write_file_atomic(QStr path, QStr data);
 QUILL_EXPORT QStr q_getenv(QStr name);
 QUILL_EXPORT void q_exit(int64_t code);
@@ -277,10 +284,11 @@ QUILL_EXPORT QJson *q_json_parse(QStr s);
 /* Recoverable parse: on success returns the owned value and sets *err = NULL;
    on failure returns NULL and sets *err to an owned message. */
 QUILL_EXPORT QJson *q_json_try_parse(QStr s, QStr *err);
-/* Grammar and Unicode validation: it checks JSON grammar, rejects ill-formed
-   UTF-8 and unpaired \u surrogate escapes, but does not enforce the parser's
-   semantic limits (number range, nesting depth). For untrusted input that
-   will be parsed, use q_json_try_parse instead. */
+/* Grammar, Unicode and depth validation: checks JSON grammar, rejects
+   ill-formed UTF-8 and unpaired \u surrogate escapes, and enforces the same
+   400-level nesting limit as q_json_try_parse/q_json_parse. It does not
+   enforce the parser's numeric limits (number length, integer/float range).
+   For untrusted input that will be parsed, use q_json_try_parse instead. */
 QUILL_EXPORT bool q_json_is_valid(QStr s);
 /* Values parsed or validated from text are limited to 400 levels of nesting.
    q_json_stringify applies the same limit and panics on deeper trees (which
