@@ -255,13 +255,14 @@ Acceptance bar from the user:
   Alpine/aarch64 native validation; `validate.sh --fast` exits 77 due to
   expected skips.
 
-## Phase 17 (in progress)
+## Phase 17 (complete)
 
 Fronts: compiler/MCP security, RC/runtime, performance, compiler/codegen,
 AI-first ecosystem with a real DeepSeek model benchmark, test infrastructure,
-concurrency, modules/dependencies, stability, DX and production apps. Work is
+concurrency, modules/dependencies, stability, DX and production apps. Work was
 organised in swarm waves of at most 3 concurrent subagents (5 of 10 new
-subagents used at the time of writing).
+subagents used in the initial waves, followed by direct work and clean-tree
+benchmark runs).
 
 - [x] Phase 17 analysis wave (wave 1): security audit returned 11 findings
   (fmt TOCTOU, import confinement TOCTOU, MCP resolve/read TOCTOU, FIFOs and
@@ -367,9 +368,83 @@ subagents used at the time of writing).
 - [x] Docs updated: `docs/AI_FIRST_CONTRACT.md` §4.9 LSP, §5.1/§6 single-open
   and cache invariants, §8 separate opt-in real-model harness; `AGENTS.md`,
   `bench/agent/README.md`, `skills/quill/references/cli.md`.
-- [ ] Full validation on the phase-17 commit, clean-tree benchmarks (suite,
-  Blood, apps, scripted eval), real DeepSeek evaluation, evidence archival,
-  phase-17 report/README and push to `main`.
+- [x] Full validation, clean-tree benchmarks and real-model evaluation on
+  `30b3e8462aa7e4fdc0ac3921ffe6d6b6e98e5237`:
+  - `scripts/validate.sh` exited 0 (`VALIDATION OK`) with 32 unique PASS
+    stages (no failing stage), `cargo test --release` 179 passed/0 failed,
+    Quill tests 35 passed/0 failed/3 skipped, GCC/Clang
+    ASan+UBSan+LSan, TSan, arithmetic panics, security runtime 133/133, SSG
+    208/208, build 241/241, cache 31 checks, import confinement 35/35, apps
+    security 39/39 and shared 343/343, Windows cross-compile + Wine smoke,
+    tooling tests, agent/LLM self-checks, fuzzing (frontend test + 100,000
+    runtime iterations, seed 12345), mutation 17/17 and 20 validation
+    meta-tests. `validate.sh --fast` exits 77 with three expected skips.
+  - Clean-tree evidence archived with `.sha256` sidecars: suite
+    `bench/suite/results/phase17.json`
+    (`b74a3a2ec44d1b79278370f652520529b3460baec63607a35f3e274b12db56a2`),
+    Blood `bench/blood/results/phase17.json`
+    (`e9dab465b0f164d9697dd1ec77585bb5b7bd1e968e14b3093947f1e929b4ddd0`),
+    apps `apps/bench/results/bench_phase17.json` =
+    `bench_latest.json`
+    (`101456d766fb16fe56fa09d83566d8c707138b8dff2aa1490ceb9f101c9905b3`),
+    scripted `bench/agent/results/phase17.json`
+    (`058841024a036ab50cb194864f4ac720941d3eb5d6d3e11026f9f00688e01e24`)
+    and real LLM
+    `bench/llm/results/phase17-deepseek-v4.1-flash-1214.json`
+    (`077f99760df7d10a10d27459a627337de17fe17c6f5e00e307cae3ca3ed64ddf`).
+    Every benchmark ran with a clean tree at `30b3e84`; the evidence/docs
+    commit is later and does not change the measured code.
+  - Quill vs Blood 0.0.26: Quill wins 6/10 medians (startup, mem_rc 2.22×,
+    containers, str_ops, scalar_mod_var 1.28×, scalar_mul_mod); `scalar` is a
+    tie; Blood wins `json_rt` (0.86×), `scalar_neg_div` (0.77×) and
+    `scalar_branch` (0.98×). Quill RSS is equal or lower on all 10 (1816–3096
+    vs 1816–3320 KiB), binaries are smaller (16,248–56,720 vs
+    104,688–223,096 B) and builds are faster on 9/10 (Blood is marginally
+    faster on `json_rt`). Quill suite ratios p17/p16 are 0.854–1.031×.
+  - Five-language suite: Quill wins 6/10 medians; C/C++ win `containers`,
+    Go/Rust `mem_rc`, Go/C++ `scalar_mul_mod`, Rust/C `scalar_branch`. Quill
+    warm compile is faster than C++ on 10/10 but slower than C/Rust/Go on
+    10/10; it beats Rust on 8/10.
+  - Apps `medium` took 250.746 s with 34/34 equivalence checks, source stable
+    and no HTTP errors; monitor loadavg1 0.99–8.36, 65–97 °C, no thermal
+    violation. Quill processor medians are 0.891–0.953× phase 16, CLI wins
+    9/9 at 10k vs all and 9/9 at 100k vs C/Go (Rust wins 9/9 at 100k), HTTP
+    leads 2/9 profiles (`health_c32`, `mixed_c32`) with worse c32 p99 than
+    C/Rust, server RSS after load 3,848 kB with flat sustained RSS and
+    slow-client recovery; 16 slow clients degrade Go and collapse C/Rust,
+    while 64+ slow clients still exhaust Quill's pool. Source compile is
+    1.025–1.038× slower than phase 16.
+  - Scripted evaluation (`scripted-deterministic-not-an-llm`) passed 4/4
+    tasks (`pass@1=1.000`, 17 calls, 3,321 output bytes, 0 unsafe mutations,
+    11/11 gates true). Real LLM evaluation with
+    `deepseek/deepseek-v4.1-flash-1214` passed 4/4 tasks with all 9 validity
+    gates true, 14 requests, 17 tool calls, 631 output bytes, 12,863 prompt +
+    1,479 completion tokens (3,840 cached), 14.014 s, **$0.00375395** against
+    the $0.25 cap; report schema `quill-agent-llm-result/1`, manifest
+    `quill-agent-llm-eval/1` (`sha256 f90c6116...`). `pass@1` is measured but
+    not gated and the sample is tiny.
+  - `deepseek/deepseek-v4-flash` was not measurable: 4/4 tasks returned
+    `api_auth_403` before any request (0 requests/tokens/USD, only
+    `no_api_errors` false), exit 1. This gateway access failure was **not
+    archived**; OpenRouter also returned 401. No V4 Flash score exists.
+- [x] Docs updated: `docs/PERFORMANCE_REPORT.md` §18, README phase-17 section
+  (phase 16 marked historical), `docs/APP_BENCHMARK_MATRIX.md` phase-17
+  current section (phase 16 historical), this continuity log, evidence
+  sidecars, commit and push to `main`.
+
+Accepted limits at close: no general superiority claim (Blood wins
+`json_rt`, `scalar_neg_div`, `scalar_branch`; C `containers`; Go `mem_rc` and
+`scalar_mul_mod`; Rust `scalar_branch`, JSON processor, CLI 100k and 5/9 HTTP
+profiles); single noisy host, `full` app profile unmeasured, high `json_rt`
+variance, open `scalar_branch` cause; cache pruning is best-effort, not a
+hard quota; cross-module LTO gap (~5% SSG) accepted; 64-worker pool exhausts
+at 64+ slow clients; no WAN or ≥64 slow-client evidence; LLM evidence is 4
+fixtures × 1 sample at temperature 0/1M context and V4 Flash is blocked;
+path-based module identity and packages/lockfile were not adopted
+(semantic/spec changes); structured lint fixes and MCP search remain future
+work; macOS and `full.yml` exist only as YAML (not run on GitHub Actions);
+Windows is cross+Wine only; Alpine/musl and aarch64 are partial; no formal
+safety proof and the RC model is unchanged; RC concurrency model unchanged.
 
 Residual security/runtime limits from wave 1 that were not changed:
 `q_write_file_atomic` still opens its sibling temp with default

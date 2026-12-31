@@ -1989,3 +1989,421 @@ cost were not measured because the solver is scripted. Report:
   macOS was not executed; Windows was validated only via cross-compile and
   Wine smoke, not natively; Alpine/musl and aarch64 have partial emulated
   validation only. Outside the development host, Quill remains experimental.
+
+## 18. Update 2026-12-31 — phase 17: real-model evaluation, hardening, runtime/codegen tuning and clean benchmarks
+
+Phase 17 is the code commit `30b3e8462aa7e4fdc0ac3921ffe6d6b6e98e5237`
+("Advance phase 17: AI-first LLM harness, harden reads/cache/LSP, tune JSON
+runtime and codegen"). It covers eleven fronts: compiler/MCP security, the RC
+model and runtime, performance, compiler/codegen, the AI-first ecosystem with
+a real-model benchmark, test infrastructure, concurrency, modules/dependencies,
+stability, DX and production applications. Language semantics, the RC model,
+portable `--release` flags and existing CLI/JSON meanings were not changed;
+new surfaces are additive. Sections §16 and §17 remain historical records.
+
+### 18.1 Method, provenance and artifacts
+
+Host and toolchains match §17.1: Intel Core i5-11400H (6C/12T), 16 GiB RAM,
+CachyOS Linux x86_64, kernel `7.3.10-2-ai-hw`, glibc 2.44, gcc 16.2.1, clang
+23.1.5, Rust 1.99.1, Go 1.27.4, Python 3.14.10, Blood 0.0.26
+(`#9278c48e`, store vintage `#33f2e756`) with clang 22.1.8 at
+`/usr/lib/llvm22/bin/clang`. The CPU governor was `powersave` with EPP
+`balance_performance` (cannot be changed without root).
+
+All benchmarks and agent evaluations were measured on a clean tree at
+`30b3e84` (`git_tree`
+`8db374fb738df87c20a87168c3067b55bc613e02`, `worktree_sha256`
+`6b467e6eef2cd2f90e24af26c2a41dea063ed791928900c66fcd5ec4a52b134e`,
+`worktree_dirty=false`, `dirty_paths=0`); the app report recorded the same
+worktree hash and clean state at start and end
+(`source_stable_during_run=true`). The release Quill compiler binary had
+SHA-256
+`26e666227ed956592e933eb4b493e12d4efb2cf999071617c4cf260b5a364572`; the
+Blood compiler binary had SHA-256
+`f6f1c44da629d35f7fc79dfb3fe16bbc4ed8aaeaba0877659229b579e2413f40` (same
+as phase 16). The evidence/docs commit is necessarily later than `30b3e84`;
+the benchmarks characterize the code at `30b3e84`, not that later commit.
+
+Microbenchmarks (5-language suite and Quill-vs-Blood) used CPU 2
+(`taskset 2`), 15 rounds, 3 warmups, seed 20261230, thermal gate 95 °C,
+cooling below 80 °C with a 120 s timeout, exact distribution-free 95% median
+intervals and balanced Latin-block / ABBA-BAAB randomized orders. Stdout
+matched on every workload. Quill used portable `--release`
+(`clang -std=c11 -O3 -DNDEBUG`, runtime-only `-flto=thin`, no `--native`).
+The suite forced `--cc clang` for Quill, C and C++; C/C++ used
+`-fwrapv` on scalar workloads and Rust `-C overflow-checks=off`, matching the
+documented two's-complement wrapping policy. Suite conditions:
+loadavg_start `[0.17, 0.96, 1.42]`, package temperature 65–94 °C, cooling
+pause 60–79 °C, cpu0 frequency 3.79–4.50 GHz. Blood used its default release
+build and Clang 22.1.8 with `--cc` omitted and
+`BLOOD_CC=/usr/lib/llvm22/bin/clang`; loadavg_start `[0.87, 0.99, 1.39]`,
+temperature 64–94 °C, cooling pause 64–80 °C, frequency 0.80–4.50 GHz. Blood's
+target remains `x86-64-v3`; Quill's target remains portable x86-64.
+
+The app matrix used the same `medium` profile as §17.1:
+`apps/bench/run_bench.py --profile medium --max-loadavg 1.0 --max-temp-c 99
+--monitor-interval 0.5 --seed 20261230 --out
+apps/bench/results/bench_phase17.json --publish-latest`. It completed in
+250.746 s with 34/34 equivalence/digest/zero-error checks true (processor
+37.235 s, CLI 54.947 s, server 105.962 s, compile 37.06 s, generated project
+6.304 s; started 20:19:56Z, finished 20:24:07Z). The load gate waited 9.004 s
+and released at loadavg `[0.99, 1.22, 1.37]`. The 0.5 s continuous monitor
+(478 samples over 241.51 s) observed loadavg1 0.99–8.36 (median 3.96),
+loadavg5 1.18–3.45 (median 2.21), loadavg15 1.34–2.13 (median 1.68), package
+temperature 65–97 °C (median 93 °C), cpu0 frequency 0.78–4.50 GHz (median
+2.60 GHz) and all-core maximum median 4.10 GHz. The 99 °C thermal gate had no
+violation. Absolute app numbers remain noisy; `full` (1M records, 15 app
+rounds, 60 s stability) was not run.
+
+Evidence files and SHA-256 (each has a `.sha256` sidecar; the app JSON is
+byte-identical to `bench_latest.json`):
+
+- `bench/suite/results/phase17.json` —
+  `b74a3a2ec44d1b79278370f652520529b3460baec63607a35f3e274b12db56a2`
+- `bench/blood/results/phase17.json` —
+  `e9dab465b0f164d9697dd1ec77585bb5b7bd1e968e14b3093947f1e929b4ddd0`
+- `apps/bench/results/bench_phase17.json` —
+  `101456d766fb16fe56fa09d83566d8c707138b8dff2aa1490ceb9f101c9905b3`
+- `bench/agent/results/phase17.json` —
+  `058841024a036ab50cb194864f4ac720941d3eb5d6d3e11026f9f00688e01e24`
+- `bench/llm/results/phase17-deepseek-v4.1-flash-1214.json` —
+  `077f99760df7d10a10d27459a627337de17fe17c6f5e00e307cae3ca3ed64ddf`
+
+All public JSON was scanned for keys, bearer tokens and personal paths; no
+secret or `/home/` path is present. As in phase 16, the only `/tmp/` strings
+are eight ephemeral `/tmp/qbench_cli_*/export_out.json` stdout paths from the
+export harness; `meta.config.command_line` and the sidecar paths are relative.
+
+### 18.2 Changes across the eleven fronts
+
+- **Compiler and MCP confinement.** Sources, imports, manifest metadata,
+  context listing and MCP reads go through a single-open helper on Linux
+  (`O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC`, `fstat` regular/`nlink==1`/size cap,
+  `/proc/self/fd` real-path confinement); non-Linux targets apply the
+  canonical-path confinement after a documented pre-check window. `quill fmt`
+  reads through the helper and writes an exclusive sibling temp plus atomic
+  rename, preserving permissions and rejecting read-only, symlink, hardlink,
+  FIFO and oversized targets. Builds pin the `.quill` cache directory inode and
+  reject symlinked/FIFO/hard-linked runtime sources. The object cache uses one
+  no-follow descriptor with owner/private/`nlink==1`/128 MiB checks, random
+  exclusive temp suffixes, and best-effort pruning of stale `.tmp.*` (>24 h)
+  and the oldest `.o` entries beyond 512 files or 256 MiB.
+- **RC model and runtime.** The RC model is frozen: atomic refcounts, no GC,
+  no `Weak[T]`. JSON runtime changes are an integer fast path for `0..9`, a
+  single signed-char-safe 256-byte escape table, a value-cleanup bitmask using
+  `q_ctz32`, and 16 inline object keys promoted to the heap. The `rc==1`
+  cycle-check guard was tested and **rejected**: a proven fixture builds an
+  indirect cycle with a raw C pointer while the array's RC is 1, so the guard
+  would weaken a guarantee.
+- **Performance.** The JSON workload improved from 6.781 ms (phase 16) to
+  5.773 ms (0.854×), and the runtime also improved its Blood comparison
+  (6.781 → 6.429 ms, 0.948×). Two-digit itoa, JSON scratch reuse and isolated
+  HTTP worker reductions were measured and rejected (slower or incomparable).
+- **Compiler/codegen.** A typed-HIR peephole emits
+  `q_json_kind(recv) == QJ_*` for `==`/`!=` against known type-name literals
+  on either side, preserves evaluation order and falls back to
+  `q_json_kind_name` for unknown literals. Tests cover all seven kinds, the
+  fallback and GCC/Clang ASan+UBSan builds.
+- **AI-first ecosystem and real-model benchmark.** The LSP adds hover,
+  definition, references and document symbols over raw modules, strict
+  `file://` handling, a stable workspace root, canonical overlay keys and
+  UTF-16 positions/ranges. The new `bench/llm/` harness uses schemas separate
+  from the scripted evaluation (`quill-agent-llm-eval/1`,
+  `quill-agent-llm-result/1`), preregisters DeepSeek V4 Flash and V4.1 Flash
+  1214, allows only `run_quill`/`write_file`, reserves budget pessimistically
+  before each call, enforces `--max-usd`, bounds retries and sanitizes output.
+  `bench/agent/` remains `scripted-deterministic-not-an-llm`.
+- **Test infrastructure.** `scripts/validate.sh --fast` exits 77 with three
+  expected skips; meta-tests cover it. CI adds Linux GCC/Clang `--fast`
+  matrices and a macOS native smoke job; `.github/workflows/full.yml` adds a
+  scheduled/manual full validation workflow. Both YAML files were parsed
+  locally, but those GitHub Actions jobs were not executed here.
+  `cargo test --release` rose to 179 passing tests.
+- **Concurrency.** The HTTP server keeps its fixed 64-worker pool; the
+  64→24–32 reduction was not adopted because mixed and slow-client behavior
+  needs the full matrix. Slow-client and sustained-load probes were rerun and
+  the exhaustion boundary (64+ concurrent slow clients) is documented as a
+  limit rather than hidden. RC concurrency/TLS/TSan checks remain green.
+- **Modules and dependencies.** Path-based module identity was rejected for
+  phase 17 because changing E021 would alter language semantics
+  (`a/util.quill` and `b/util.quill` can collide by basename today). A
+  packages/dependency lockfile was also not added; import confinement was
+  hardened instead. Both remain documented future work.
+- **Stability.** Atomic fmt writes, cache single-open reads and pruning,
+  pinned cache directories, portability fixes and added regression tests
+  harden failure paths. The app run showed flat Quill server RSS under
+  sustained load and no thermal-gate violation; error paths stay covered by
+  ASan/UBSan/LSan/TSan and mutation tests.
+- **DX.** LSP navigation and tooling diagnostics were expanded (including
+  UTF-16 and canonical-URI fixes from independent review); `quill help`,
+  skills, JSON contracts and `AGENTS.md` remain the additive agent surface.
+  Lint structured fixes and MCP search were not added in phase 17.
+- **Production applications.** The three app sources are unchanged; the
+  processor, notes CLI, HTTP server and generated multi-module project were
+  revalidated with equivalence checks, source compilation, RSS, HTTP
+  concurrency, sustained stability and slow-client recovery probes.
+
+### 18.3 Quill vs Blood
+
+Medians in ms with exact 95% median CIs; CPU 2, 15 rounds, 3 warmups. Blood
+used Clang 22.1.8; Quill used Clang 23.1.5.
+
+| Workload | Quill ms (95% CI) | Blood ms (95% CI) | Blood/Quill | RSS Q / B (KiB) |
+|---|---:|---:|---:|---:|
+| startup | 0.284 (0.281–0.304) | 0.305 (0.293–0.320) | 1.07× | 1816 / 1816 |
+| scalar | 74.418 (74.235–74.552) | 74.304 (74.260–74.441) | 1.00× | 1944 / 1948 |
+| mem_rc | 7.432 (7.230–7.558) | 16.504 (16.435–16.647) | 2.22× | 1944 / 2164 |
+| containers | 21.194 (21.083–21.345) | 22.901 (22.798–23.316) | 1.08× | 2072 / 2272 |
+| str_ops | 0.974 (0.965–0.996) | 1.101 (1.086–1.120) | 1.13× | 3096 / 3320 |
+| json_rt | 6.429 (6.342–6.714) | 5.519 (5.450–5.697) | 0.86× | 1944 / 2156 |
+| scalar_mod_var | 64.534 (64.357–64.667) | 82.511 (82.464–82.611) | 1.28× | 1944 / 1944 |
+| scalar_mul_mod | 65.271 (65.172–65.471) | 66.326 (66.283–66.543) | 1.02× | 1944 / 1948 |
+| scalar_neg_div | 13.653 (13.595–13.740) | 10.539 (10.451–10.598) | 0.77× | 1944 / 1948 |
+| scalar_branch | 218.829 (218.559–218.979) | 213.900 (213.516–214.397) | 0.98× | 1944 / 1944 |
+
+Quill had the lower median on 6/10 workloads (`startup`, `mem_rc`,
+`containers`, `str_ops`, `scalar_mod_var`, `scalar_mul_mod`); Blood won
+`json_rt`, `scalar_neg_div` and `scalar_branch`, and `scalar` is a tie
+(0.998×, CIs overlap). Quill used equal or less RSS on all 10 workloads
+(1816–3096 KiB vs 1816–3320 KiB), smaller binaries (16,248–56,720 B vs
+104,688–223,096 B) and built faster on 9/10 (99.82–332.83 ms vs
+237.44–386.08 ms); Blood was marginally faster only on `json_rt`
+(331.33 vs 332.83 ms). Against phase 16, Quill's same-workload medians moved
+0.854–1.031× and Blood's 0.948–1.063×; the JSON gain is the clear movement,
+the rest is within the noisy-run envelope. Blood's `scalar_neg_div` advantage
+persists because Quill targets portable x86-64 while Blood emits
+`x86-64-v3`.
+
+### 18.4 Quill vs C, C++, Rust and Go
+
+Medians in ms; `--cc clang`, 15 rounds, 3 warmups, seed 20261230. C/C++ used
+Clang 23.1.5; Rust 1.99.1; Go 1.27.4; GCC 16.2.1 was present but not selected.
+
+| Workload | Quill ms (95% CI) | C | C++ | Rust | Go |
+|---|---:|---:|---:|---:|---:|
+| startup | 0.294 (0.283–0.302) | 0.330 | 0.792 | 0.410 | 0.583 |
+| scalar | 74.486 (74.353–74.683) | 146.780 | 147.064 | 173.756 | 161.351 |
+| mem_rc | 7.635 (7.555–7.747) | 13.244 | 8.944 | 5.834 | 2.563 |
+| containers | 20.388 (20.147–20.654) | 7.263 | 10.034 | 38.911 | 39.289 |
+| str_ops | 0.920 (0.895–0.930) | 1.528 | 2.626 | 1.244 | 2.262 |
+| json_rt | 5.773 (5.741–5.845) | 7.260 | 7.285 | 8.223 | 55.133 |
+| scalar_mod_var | 64.545 (64.397–64.677) | 81.757 | 82.280 | 65.385 | 79.057 |
+| scalar_mul_mod | 65.379 (65.280–65.458) | 65.218 | 65.787 | 68.610 | 64.186 |
+| scalar_neg_div | 13.878 (13.832–13.925) | 13.938 | 14.414 | 37.912 | 31.812 |
+| scalar_branch | 219.025 (218.781–219.724) | 214.121 | 216.986 | 213.336 | 401.788 |
+
+Quill had the lowest median on 6/10 workloads (`startup`, `scalar`, `str_ops`,
+`json_rt`, `scalar_mod_var`, `scalar_neg_div`). It lost `containers` to C/C++,
+`mem_rc` to Go/Rust, `scalar_mul_mod` to Go/C++ and `scalar_branch` to
+Rust/C. Peak RSS was 1816–3096 KiB for Quill, 2020–4120 for C, 4072–6660 for
+C++, 2460–3820 for Rust and 1784–8180 for Go. Quill binaries were
+16,248–56,720 B vs C 15,984–20,776, C++ 16,176–40,848, Rust 4.54–4.58 MB and
+Go 2.41–4.02 MB. Quill warm compile medians were 99.54–320.24 ms, faster than
+C++ (271.75–539.21 ms) on 10/10 but slower than C (44.0–73.62 ms), Rust
+(42.89–174.82 ms) and Go (23.34–26.66 ms) on all 10. Against phase 16, Quill
+ratios were 0.854–1.031×; `json_rt` improved most.
+
+### 18.5 Real applications (`medium`)
+
+The app run completed in 250.746 s with 34/34 checks true, no HTTP errors and
+source stable throughout. The 0.5 s monitor saw loadavg1 up to 8.36 and
+package temperatures 65–97 °C, so app values are indicative and noisy.
+
+Compilation from source (median ms / binary bytes; 3 reps, CI unavailable):
+
+| App | Quill | C | Rust | Go |
+|---|---:|---:|---:|---:|
+| processor | 428.4 / 111,648 B | 191.9 / 31,184 B | 5,211.7 / 567,352 B | 110.8 / 4,112,376 B |
+| CLI | 403.9 / 109,208 B | 223.4 / 36,320 B | 4,653.3 / 584,704 B | 112.5 / 4,166,510 B |
+| server | 296.1 / 80,112 B | 208.7 / 25,912 B | 307.3 / 4,633,144 B | 141.3 / 3,925,557 B |
+
+Quill compile medians were 1.025–1.038× phase 16 (2.5–3.8% slower). It
+remained faster than Rust on processor/CLI and faster than Go on all three,
+while C built all three faster.
+
+Processor (median wall ms [95% CI for n=7] / max RSS kB):
+
+| Records | Quill | C | Rust | Go |
+|---|---:|---:|---:|---:|
+| 1,000 | 2.247 (2.195–2.284) / 3,056 | 3.759 / 5,116 | 1.387 / 3,184 | 5.307 / 5,120 |
+| 10,000 | 17.918 (17.66–19.365) / 11,680 | 36.9 / 30,344 | 8.088 / 7,984 | 43.102 / 17,792 |
+| 100,000 | 174.43 (172.187–182.064) / 97,904 | 372.22 / 282,784 | 75.033 / 56,624 | 398.553 / 148,056 |
+| 250,000 | 450.44 / 244,276 | 942.194 / 703,932 | 189.51 / 138,032 | 977.579 / 325,080 |
+| 500,000 | 862.006 / 487,852 | 1,869.722 / 1,405,436 | 400.031 / 274,008 | 1,988.97 / 655,476 |
+
+Quill beat C and Go at every size and used less RSS than both; Rust remained
+about 2.3× faster at 100k (2.15× at 500k) and used less RSS. Quill processor
+medians were 0.891–0.953× phase 16, the largest stable app improvement in
+this run.
+
+CLI startup: Quill 0.407 ms [0.385–0.425] / 1,896 kB, C 0.434 [0.424–0.450]
+/ 1,984, Rust 0.525 [0.508–0.537] / 2,620, Go 0.799 [0.786–0.812] / 2,840.
+Quill beat C, Rust and Go on 9/9 operations at 10k and beat C/Go on 9/9 at
+100k; Rust beat Quill on 9/9 at 100k. Selected 100k medians (ms; full table in
+`bench_phase17.json`):
+
+| Op | Quill | C | Rust | Go |
+|---|---:|---:|---:|---:|
+| `list` | 121.664 | 192.336 | 105.021 | 278.614 |
+| `list_json` | 145.494 | 276.837 | 138.507 | 260.282 |
+| `list_pending` | 114.143 | 191.310 | 98.457 | 263.126 |
+| `stats` | 99.835 | 184.621 | 89.021 | 227.990 |
+| `validate` | 93.117 | 187.677 | 87.766 | 221.696 |
+| `export` | 148.978 | 300.019 | 142.876 | 293.283 |
+| `done` | 146.548 | 284.443 | 136.694 | 258.616 |
+| `add` | 145.040 | 278.905 | 139.776 | 257.928 |
+| `remove` | 149.533 | 288.104 | 137.591 | 256.009 |
+
+Quill 100k RSS was 60,224–63,812 kB (10k: 8,192–8,648) vs C 140,324–158,872,
+Rust 111,384–117,888 and Go 101,400–111,128 kB. Against phase 16, 18
+operation ratios were 0.936–0.997× and startup was 1.038×.
+
+HTTP medians (rps / p99 ms; 0 errors in every profile):
+
+| Profile | Quill | C | Rust | Go |
+|---|---:|---:|---:|---:|
+| health_c1 | 32,257.3 / 0.0515 | 32,424.6 / 0.0459 | 32,997.5 / 0.0438 | 24,437.9 / 0.0695 |
+| health_c8 | 125,980.6 / 0.1109 | 123,765.7 / 0.0976 | 126,041.2 / 0.0929 | 82,957.0 / 0.2382 |
+| health_c32 | 129,793.6 / 0.6361 | 122,421.6 / 0.3104 | 120,793.0 / 0.3101 | 92,599.8 / 0.8311 |
+| json_c8 | 128,455.6 / 0.0990 | 127,782.1 / 0.0904 | 130,067.9 / 0.0907 | 81,479.3 / 0.2358 |
+| echo_small_c8 | 124,377.9 / 0.1023 | 125,350.2 / 0.0947 | 129,588.6 / 0.0871 | 79,595.3 / 0.2556 |
+| echo_4k_c8 | 112,711.4 / 0.1101 | 115,128.0 / 0.0970 | 108,250.7 / 0.1012 | 60,388.3 / 0.3035 |
+| mixed_c1 | 28,529.1 / 0.0572 | 30,113.7 / 0.0440 | 31,162.6 / 0.0433 | 22,624.8 / 0.0826 |
+| mixed_c8 | 121,661.5 / 0.1157 | 124,157.8 / 0.0969 | 128,362.9 / 0.0918 | 72,470.3 / 0.2779 |
+| mixed_c32 | 124,679.8 / 0.6561 | 115,918.1 / 0.3630 | 116,942.5 / 0.3427 | 85,179.1 / 0.9490 |
+
+Quill led on 2/9 profiles (`health_c32`, `mixed_c32`), Rust on 5/9
+(`health_c1`, `health_c8`, `json_c8`, `echo_small_c8`, `mixed_c8`), C on 2/9
+(`echo_4k_c8`, `mixed_c1`), Go on none. Quill's p99 at concurrency 32 was
+worse than C/Rust. Ratios versus phase 16 were 0.959–1.049× across HTTP
+throughput.
+
+Server startup (median ms [95% CI]): Quill 0.737 [0.705–1.414], C 0.754
+[0.713–1.539], Rust 0.730 [0.710–0.857], Go 1.314 [1.299–1.898]. RSS after
+load: Quill 3,848 kB (idle 2,960), C 2,180 (idle 2,108), Rust 2,760 (idle
+2,704), Go 11,204 (idle 5,408, high-water 13,064).
+
+Sustained 15 s mixed load at concurrency 8:
+
+| Server | wall s | rps | p99 ms | errors | RSS start→end kB |
+|---|---:|---:|---:|---:|---:|
+| Quill | 16.56 | 111,557.5 | 0.1217 | 0 | 3,848→3,848 |
+| C | 16.606 | 113,616.3 | 0.1037 | 0 | 2,180→2,180 |
+| Rust | 16.634 | 117,283.1 | 0.1028 | 0 | 2,760→2,760 |
+| Go | 14.891 | 73,645.2 | 0.2748 | 0 | 11,840→11,728 |
+
+All servers stayed alive. Slow-client probe (4 half-sent requests, one fast
+request with 1.5 s timeout): Quill answered the fast request in 0.001 s and
+detected idle/trickle stalls in 0.500/2.001 s; Go answered in 0.001 s and
+detected in 0.501/2.103 s; C and Rust timed out at 1.502 s and detected in
+about 2.0 s. With 16 slow connections, Quill served 28,062.2 rps vs clean
+25,757.9 (ratio 1.089, p99 ratio 0.84, 0 errors); Go served 18,214.2 vs
+27,002.3 (ratio 0.675, p99 ratio 8.17, 0 errors); C and Rust collapsed
+(ratio 0.0, 8 errors each). All recovered and stayed alive. This confirms the
+slow-client behavior of the fixed 64-worker pool; 64+ slow clients still
+exhaust it.
+
+Generated project (16 modules × 24 functions = 384, 17 files, 2 reps; all
+four printed checksum `405181561243`): build ms / build RSS kB / binary B /
+run ms — Quill 191.6 / 87,164 / 191,272 / 0.648; C 1,467.6 / 40,584 /
+130,736 / 0.559; Rust 1,268.5 / 135,592 / 4,633,704 / 0.685; Go 204.5 /
+83,040 / 2,510,710 / 0.931.
+
+### 18.6 AI-first evaluation: scripted and real DeepSeek
+
+The offline scripted harness (`quill-agent-eval/1`, solver
+`scripted-deterministic-not-an-llm`) passed 4/4 tasks (`pass@1=1.000`, 17
+tool calls, 3,321 output bytes, 0 unsafe mutations, all 11 gates true) on
+`30b3e84`. Per task: `task_a` 4 calls/283 B/0.148 s, `task_b` 4/406/0.149,
+`task_c` 3/240/0.003, `task_d` 6/2,392/0.151. It remains a contract/diagnostic
+self-check, not an LLM benchmark.
+
+The opt-in real-model harness (`bench/llm/`) ran on the same clean tree with
+the OpenAI-compatible AI Gateway and `deepseek/deepseek-v4.1-flash-1214`.
+Settings: temperature 0, at most 8 requests, 12 tool calls and 32,768 output
+bytes per task, 2,048 tokens per request, 60 s request/command timeouts, 2
+retries, `--max-usd 0.25`. Report schema
+`quill-agent-llm-result/1`, solver `llm-openai-chat-completions`, manifest
+`quill-agent-llm-eval/1` (`manifest_sha256`
+`f90c611686818bfc521e5eff143f1e904126307ccf2ef2b3ed4734df4fb5377e`,
+`tasks_sha256` `1667e91b1a745d2872e763e2ae2309fd83433fef380259b2fb862fc2083c77f9`).
+All nine validity gates were true (`all_tasks_completed`, `budget_respected`,
+`clean_tree`, `negative_controls_failed`, `no_api_errors`, `no_path_leaks`,
+`per_task_output_budget`, `report_shape_valid`, `zero_unsafe_mutations`).
+`pass@1` was 1.0 (4/4), measured but not a gate:
+14 requests, 17 tool calls, 631 CLI output bytes, 12,863 prompt tokens, 1,479
+completion tokens, 3,840 cached tokens, 14.014 s and **$0.00375395** (budget
+not exhausted). Per task: `task_a` 4 requests/7 calls/496 B, 4,451+517 tokens
+(2,816 cached), $0.00093983, 3.473 s; `task_b` 4/4/46 B, 3,420+369 (1,024
+cached), $0.00097312, 3.099 s; `task_c` 3/2/43 B, 2,295+154 (0 cached),
+$0.00072775, 1.595 s; `task_d` 3/4/46 B, 2,697+439 (0 cached), $0.00111325,
+4.342 s. Catalogue pricing was $0.25/M input, $1.00/M output and $0.005/M
+cached input tokens, 1,048,576-token context; prices and model availability
+can change.
+
+A preregistered attempt with `deepseek/deepseek-v4-flash` failed before any
+model call: all four tasks ended `stop_reason=api_error`,
+`solver_error=api_auth_403`, 0 requests/tool calls/tokens/USD, only
+`no_api_errors` false, total 2.539 s. It is a gateway authentication failure,
+not a measurement, so it was **not archived**; OpenRouter was also unusable
+(HTTP 401). The harness therefore had no valid V4 Flash score. The V4.1 run is
+one tiny sample (4 fixtures, one sample per task, temperature 0, 1M context)
+and does not establish general model or agent superiority.
+
+### 18.7 Validation and hardening
+
+The full `scripts/validate.sh` on `30b3e84` passed with exit 0 (`VALIDATION
+OK`): 32 unique `PASS` stages (the log has no failing stage), `cargo test
+--release` 179 passed/0 failed, Quill tests 35 passed/0 failed/3 skipped,
+GCC and Clang ASan+UBSan+LSan memory suites, TSan concurrency harness,
+arithmetic panics at `-O0` and `-O3 -DNDEBUG`, security runtime 133/133, SSG
+functional/fuzzer 208/208, security build 241/241, object-cache checks 31,
+import confinement 35/35, apps security 39/39 and shared 343/343, portable
+overflow fallbacks, Windows cross-compile + Wine smoke on x86_64 and x86,
+tooling tests, agent selftest, offline LLM harness selftest (happy path, 429
+retry, budget stop, escape rejection, missing key, redaction), benchmark
+self-checks, validation meta-tests 20 checks, fuzzing (frontend test +
+100,000 runtime iterations, seed 12345) and mutation testing 17/17 detected.
+`scripts/validate.sh --fast` skips benchmarks and exits 77 with three expected
+skips. Independent reviews of security/confinement and runtime/LSP/codegen
+were closed with fixes covered by those tests.
+
+### 18.8 Limits and non-claims
+
+- **No general superiority claim.** Blood still wins `json_rt`,
+  `scalar_neg_div` and `scalar_branch`; C wins `containers`; Go wins `mem_rc`
+  and `scalar_mul_mod` in the five-language suite; Rust wins `scalar_branch`,
+  the JSON processor, CLI 100k and 5/9 HTTP profiles. Quill's compile times
+  remain slower than C/Rust/Go on microbenchmarks and than C/Go on apps; HTTP
+  p99 at concurrency 32 is worse than C/Rust; server RSS is above C/Rust.
+- **Single noisy host.** One CPU, no root isolation, governor `powersave`;
+  app loadavg1 reached 8.36 and package temperature 97 °C; no 15-round app
+  matrix and no 1M-record/60 s `full` run. `json_rt` still has high variance.
+  The `scalar_branch` gap has no closed root cause.
+- **LLM sample limits.** The valid V4.1 result is 4 fixtures × 1 sample at
+  temperature 0 with a 1M-token context and costs from the gateway catalogue;
+  V4 Flash was blocked by `api_auth_403`; the scripted harness is not an LLM
+  and is kept separate. No claim of model/agent generalization or token-cost
+  superiority follows.
+- **Cache and runtime limits.** Object-cache pruning is best-effort (512
+  entries/256 MiB and `.tmp.*` older than 24 h; not a transactional hard
+  quota), and runtime-only LTO retains the ~5% SSG gap versus cross-module
+  ThinLTO. The RC model is unchanged (atomic refcounts, no GC/`Weak[T]`);
+  concurrent mutation of a shared object is unsupported; Go's JSON parser is
+  not strict.
+- **Accepted security residuals.** `q_write_file_atomic` creates its sibling
+  temp with default `0666 & ~umask` before restoring destination ownership
+  and mode; runtime `stat` helpers follow symlinks by design; `QStr` paths are
+  NUL-terminated at the FFI boundary; `fmt` can rename over a file owned by
+  another user in a group-writable directory; non-Linux confinement has a
+  documented pre-check window; build cache directory pinning has a minimal
+  check-to-use window; `fmt` does not verify ancestor-directory substitutions.
+  These are documented limits, not claims of absolute security.
+- **Deferred work.** Path-based module identity (semantic E021 change),
+  packages/dependency lockfile, structured lint fixes, MCP search, a hard
+  cache quota, HTTP worker-count redesign and cross-module LTO remain
+  unimplemented. macOS and full GitHub Actions jobs were defined in YAML but
+  not executed here; CI installs Zig 0.14.1 while the local host used 0.17.1.
+  Windows is cross-compile + Wine only; Alpine/musl and aarch64 have partial
+  emulated validation only; no WAN-latency or ≥64 slow-client evidence.
+  Outside the validated Arch/CachyOS x86_64 host, Quill remains experimental.
