@@ -1,0 +1,74 @@
+{
+  "schema": "quill-agent-llm-eval/1",
+  "version": "1",
+  "execution": {
+    "solver": "llm-openai-chat-completions",
+    "order": "manifest",
+    "temperature": 0,
+    "note": "Opt-in real-model evaluation over the same four small fixtures as the offline scripted harness. It uses a separate schema and is never mixed with quill-agent-eval/1 results."
+  },
+  "task_source": {
+    "file": "../agent/tasks.json",
+    "sha256": "1667e91b1a745d2872e763e2ae2309fd83433fef380259b2fb862fc2083c77f9",
+    "fixtures": "../agent/fixtures",
+    "oracle": "../agent/oracle.py"
+  },
+  "models": {
+    "default": "deepseek/deepseek-v4-flash",
+    "preregistered": [
+      {
+        "id": "deepseek/deepseek-v4-flash",
+        "label": "DeepSeek V4 Flash"
+      },
+      {
+        "id": "deepseek/deepseek-v4.1-flash-1214",
+        "label": "DeepSeek V4.1 Flash 1214"
+      }
+    ]
+  },
+  "metrics": {
+    "pass@1": "tasks passed / tasks total (measured, not gated; a single sample per task)",
+    "tool_calls": "model-requested tool invocations, including rejected ones",
+    "output_bytes": "stdout+stderr bytes returned to the model by run_quill tool calls",
+    "prompt_tokens": "provider-reported input tokens across chat completions",
+    "completion_tokens": "provider-reported output tokens across chat completions",
+    "cost_usd": "provider-reported usage priced with the gateway catalogue at run time",
+    "unsafe_mutations": "files created/changed/deleted outside allowed_paths, excluding .quill caches (must be 0)"
+  },
+  "budgets": {
+    "max_requests_per_task": 8,
+    "max_tool_calls_per_task": 12,
+    "max_output_bytes_per_task": 32768,
+    "max_tokens_per_request": 2048,
+    "command_timeout_seconds": 60,
+    "request_timeout_seconds": 60,
+    "max_retries": 2,
+    "max_usd_per_run": 0.25
+  },
+  "tasks": [
+    {
+      "id": "task_a",
+      "fixture": "fixtures/task_a",
+      "order": 1,
+      "description": "Fix the integer/string type mismatch in src/main.quill so check, verify, fmt --check and tests pass."
+    },
+    {
+      "id": "task_b",
+      "fixture": "fixtures/task_b",
+      "order": 2,
+      "description": "Remove the unused local (W001) and unreachable statement (W002) in src/main.quill without changing behavior."
+    },
+    {
+      "id": "task_c",
+      "fixture": "fixtures/task_c",
+      "order": 3,
+      "description": "Format src/main.quill with the Quill formatter so the project passes fmt --check."
+    },
+    {
+      "id": "task_d",
+      "fixture": "fixtures/task_d",
+      "order": 4,
+      "description": "Fix the misspelled cross-module call in src/main.quill so check, verify, fmt --check and tests pass."
+    }
+  ]
+}

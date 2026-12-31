@@ -203,26 +203,28 @@ fn resolve_file(ws: &Path, raw: &str) -> Result<PathBuf, String> {
         }
     }
     if exists {
-        let canon = fs::canonicalize(&cur).map_err(|_| format!("cannot resolve '{}'", raw))?;
-        if !canon.starts_with(ws) {
-            return Err(format!("path escapes workspace: {}", raw));
+        // Single-open validation on the same kind of handle the reader uses:
+        // rejects symlinks, FIFOs/devices, hard links, oversized files and
+        // (on Linux) any fd whose real path leaves the workspace even if an
+        // ancestor was swapped after the lstat walk above.
+        match crate::open_source_in_root(&cur, ws) {
+            Ok(opened) => return Ok(opened.real),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(cur),
+            Err(e) => return Err(sanitize(ws, &e.to_string())),
         }
-        return Ok(canon);
     }
     Ok(cur)
 }
 
 fn read_source(ws: &Path, entry: &Path) -> Result<String, String> {
     let rel = crate::relative_path(ws, &entry.to_string_lossy());
-    match fs::metadata(entry) {
-        Ok(md) if !md.is_file() => return Err(format!("cannot read '{}': not a regular file", rel)),
+    match crate::read_source_in_root(entry, ws) {
+        Ok((_, src)) => Ok(src),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            return Err(format!("cannot read '{}': file not found", rel))
+            Err(format!("cannot read '{}': file not found", rel))
         }
-        Err(e) => return Err(format!("cannot read '{}': {}", rel, e)),
-        Ok(_) => {}
+        Err(e) => Err(format!("cannot read '{}': {}", rel, sanitize(ws, &e.to_string()))),
     }
-    fs::read_to_string(entry).map_err(|e| format!("cannot read '{}': {}", rel, e))
 }
 
 fn check_obj_keys(obj: &[(String, J)]) -> Result<(), String> {
@@ -1119,6 +1121,78 @@ mod tests {
         // The fixture manifest says 7.3.1; only the ignored-manifest fallback
         // yields 0.1.0, and the symlinked name must not leak either.
         assert_ne!(report.get("project").unwrap().get("name").unwrap().as_str(), Some("mcp-fixture"));
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_hardlink_fifo_and_symlink_sources() {
+        let ws = TempWs::new();
+        let outside = ws.path().parent().unwrap().join(format!(
+            "quill_mcp_outside_{}_{}",
+            std::process::id(),
+            NEXT_TMP.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&outside);
+        fs::write(&outside, "fn leaked_secret_fn() -> int { return 42; }\n").unwrap();
+
+        // Hard link to an external file must be rejected by every read tool.
+        let hard = ws.path().join("src/hard.quill");
+        fs::hard_link(&outside, &hard).unwrap();
+        for name in ["quill_ast", "quill_format", "quill_check", "quill_context"] {
+            let resp = tool(ws.path(), name, "{\"file\":\"src/hard.quill\"}");
+            assert_tool_error(&resp, None, None);
+            assert!(!resp.raw().contains("leaked_secret_fn"), "{}", resp.raw());
+        }
+
+        // Static symlink to an external file.
+        let link = ws.path().join("src/link.quill");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        for name in ["quill_ast", "quill_format", "quill_check", "quill_context"] {
+            let resp = tool(ws.path(), name, "{\"file\":\"src/link.quill\"}");
+            assert_tool_error(&resp, None, None);
+            assert!(!resp.raw().contains("leaked_secret_fn"), "{}", resp.raw());
+        }
+        let msg = sc(&tool(ws.path(), "quill_check", "{\"file\":\"src/link.quill\"}"))
+            .get("stderr")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(msg.contains("symbolic link rejected"), "{msg}");
+
+        // FIFO must be rejected promptly without blocking any tool.
+        let fifo = ws.path().join("src/pipe.quill");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if made {
+            for name in ["quill_ast", "quill_format", "quill_check", "quill_context"] {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let ws_path = ws.path().to_path_buf();
+                let tool_name = name.to_string();
+                let handle = std::thread::spawn(move || {
+                    let args = "{\"file\":\"src/pipe.quill\"}";
+                    let _ = tx.send(tool_raw(&ws_path, &tool_name, args));
+                });
+                let raw = rx
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap_or_else(|_| panic!("{name} blocked on FIFO"));
+                handle.join().unwrap();
+                let resp = parse(&raw);
+                assert_tool_error(&resp, None, None);
+                assert!(!resp.raw().contains("leaked_secret_fn"), "{}", resp.raw());
+            }
+        }
+
+        // context_json must not re-read a loaded path that is now an unsafe
+        // hard link, even if the caller hands it directly.
+        let prog = crate::lex_and_parse("fn main() {}\n", &hard.to_string_lossy()).unwrap();
+        let loaded = vec![(String::new(), prog, hard.to_string_lossy().into_owned())];
+        let json = crate::context_json(&ws.path().join("src/main.quill"), ws.path(), &loaded);
+        assert!(!json.contains("leaked_secret_fn"), "{json}");
         let _ = fs::remove_dir_all(&outside);
     }
 }

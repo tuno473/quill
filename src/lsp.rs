@@ -14,7 +14,7 @@ use crate::codegen::Diagnostic;
 use crate::lint::Lint;
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /* ---------------- tiny JSON parser ---------------- */
 
@@ -429,28 +429,183 @@ fn send_notification<W: Write>(w: &mut W, method: &str, params: &str) {
 struct Doc {
     uri: String,
     path: PathBuf,
+    canon: PathBuf,
     text: String,
 }
 
-fn uri_to_path(uri: &str) -> PathBuf {
-    let rest = uri.strip_prefix("file://").unwrap_or(uri);
-    // Ignore an authority component if present (file://host/path).
-    let p = if let Some(idx) = rest.find('/') { &rest[idx..] } else { rest };
+struct Workspace {
+    root: Option<PathBuf>,
+    explicit: bool,
+}
+
+impl Workspace {
+    fn from_initialize(params: Option<&J>) -> Workspace {
+        let mut root_path: Option<PathBuf> = None;
+        let mut explicit = false;
+        if let Some(p) = params {
+            if let Some(u) = p.get("rootUri").and_then(|x| x.as_str()) {
+                root_path = uri_to_raw_path(u);
+                explicit = true;
+            }
+            if !explicit {
+                if let Some(folders) = p.get("workspaceFolders").and_then(|x| x.as_arr()) {
+                    if let Some(u) = folders
+                        .first()
+                        .and_then(|f| f.get("uri"))
+                        .and_then(|x| x.as_str())
+                    {
+                        root_path = uri_to_raw_path(u);
+                        explicit = true;
+                    }
+                }
+            }
+            if !explicit {
+                if let Some(rp) = p.get("rootPath").and_then(|x| x.as_str()) {
+                    if !rp.is_empty() {
+                        root_path = Some(PathBuf::from(rp));
+                        explicit = true;
+                    }
+                }
+            }
+        }
+        if explicit {
+            let root = root_path
+                .and_then(|p| std::fs::canonicalize(&p).ok())
+                .filter(|p| p.is_dir());
+            Workspace { root, explicit: true }
+        } else {
+            // Legacy clients omit rootUri: anchor once at the first document's
+            // directory (localize_doc) instead of guessing cwd or re-anchoring.
+            Workspace { root: None, explicit: false }
+        }
+    }
+}
+
+/// Parse a `file://` URI into an absolute path without touching the filesystem.
+/// Rejects other schemes, NULs, percent-encoded separators/dots and `..`.
+fn uri_to_raw_path(uri: &str) -> Option<PathBuf> {
+    let rest = uri.strip_prefix("file://")?;
+    if rest.is_empty() || rest.contains('\0') {
+        return None;
+    }
+    let p = if rest.starts_with('/') {
+        rest
+    } else {
+        let idx = rest.find('/')?;
+        let host = &rest[..idx];
+        if !(host.is_empty() || host.eq_ignore_ascii_case("localhost")) {
+            return None;
+        }
+        &rest[idx..]
+    };
     let bytes = p.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(h), Some(l)) = (hexval(bytes[i + 1]), hexval(bytes[i + 2])) {
-                out.push((h << 4) | l);
-                i += 3;
-                continue;
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return None;
             }
+            let h = hexval(bytes[i + 1])?;
+            let l = hexval(bytes[i + 2])?;
+            let v = (h << 4) | l;
+            // Encoded separators/dots/NUL can smuggle traversal past path checks.
+            if v == 0 || v == b'/' || v == b'\\' || v == b'.' || v < 0x20 || v == 0x7f {
+                return None;
+            }
+            out.push(v);
+            i += 3;
+            continue;
         }
         out.push(bytes[i]);
         i += 1;
     }
-    PathBuf::from(String::from_utf8_lossy(&out).into_owned())
+    let s = String::from_utf8(out).ok()?;
+    if s.contains('\0') {
+        return None;
+    }
+    #[cfg(windows)]
+    let s = {
+        let mut s = s;
+        let b = s.as_bytes();
+        // Standard file:///C:/... decodes to /C:/...; drop the URI root slash.
+        if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':' {
+            s.remove(0);
+        }
+        s
+    };
+    let path = PathBuf::from(s);
+    if !path.is_absolute() {
+        return None;
+    }
+    if path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return None;
+    }
+    Some(path)
+}
+
+/// Resolve `raw` to a canonical path, tolerating a missing final component
+/// (unsaved file) while still rejecting dangling symlinks and symlink escapes.
+fn resolve_canonical(raw: &Path) -> Option<PathBuf> {
+    if let Ok(real) = std::fs::canonicalize(raw) {
+        return Some(real);
+    }
+    let mut cur = raw.to_path_buf();
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        match std::fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return None;
+                }
+                if !tail.is_empty() && !meta.is_dir() {
+                    return None;
+                }
+                let mut base = std::fs::canonicalize(&cur).ok()?;
+                for seg in tail.into_iter().rev() {
+                    base.push(seg);
+                }
+                return Some(base);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let name = cur.file_name()?.to_os_string();
+                tail.push(name);
+                if !cur.pop() {
+                    return None;
+                }
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
+fn validate_within(raw: &Path, root: &Path) -> Option<PathBuf> {
+    let resolved = resolve_canonical(raw)?;
+    if resolved.starts_with(root) {
+        Some(resolved)
+    } else {
+        None
+    }
+}
+
+fn localize_doc(ws: &mut Workspace, uri: &str) -> Option<PathBuf> {
+    let raw = uri_to_raw_path(uri)?;
+    if let Some(root) = ws.root.as_ref() {
+        return validate_within(&raw, root);
+    }
+    if ws.explicit {
+        return None;
+    }
+    // Legacy clients that omit rootUri: anchor the workspace once at the
+    // first accepted document's directory; later documents must stay inside.
+    let parent = raw.parent()?;
+    let canon_parent = std::fs::canonicalize(parent).ok()?;
+    if !canon_parent.is_dir() {
+        return None;
+    }
+    let path = validate_within(&raw, &canon_parent)?;
+    ws.root = Some(canon_parent);
+    Some(path)
 }
 
 fn hexval(b: u8) -> Option<u8> {
@@ -462,12 +617,20 @@ fn hexval(b: u8) -> Option<u8> {
     }
 }
 
-fn diag_to_lsp(d: &Diagnostic) -> String {
+fn diag_to_lsp(text: &str, d: &Diagnostic) -> String {
     let l = d.span.line.saturating_sub(1);
-    let c = d.span.col.saturating_sub(1);
+    let line = text.split('\n').nth(l as usize).unwrap_or("");
+    let col = |c1: u32| -> u32 {
+        line.chars()
+            .take(c1.saturating_sub(1) as usize)
+            .map(|c| c.len_utf16() as u32)
+            .sum()
+    };
+    let c = col(d.span.col);
+    let e = col(d.span.col.saturating_add(1));
     let mut s = format!(
         "{{\"range\":{{\"start\":{{\"line\":{},\"character\":{}}},\"end\":{{\"line\":{},\"character\":{}}}}},\"severity\":1,\"code\":\"{}\",\"source\":\"quill\",\"message\":{}",
-        l, c, l, c + 1, d.code, jstr(&d.msg)
+        l, c, l, e, d.code, jstr(&d.msg)
     );
     if let Some(h) = &d.hint {
         s.push_str(&format!(",\"hint\":{}", jstr(h)));
@@ -476,15 +639,14 @@ fn diag_to_lsp(d: &Diagnostic) -> String {
     s
 }
 
-fn lsp_diagnostics_for(doc: &Doc, overlay: &HashMap<PathBuf, String>) -> Vec<String> {
+fn lsp_diagnostics_for(doc: &Doc, root: &Path, overlay: &HashMap<PathBuf, String>) -> Vec<String> {
     let path_str = doc.path.to_string_lossy().to_string();
-    let root = doc.path.parent().unwrap_or_else(|| std::path::Path::new("."));
     let mut diags: Vec<String> = Vec::new();
     match crate::load_programs_overlay(&doc.path, root, overlay) {
         Err(errs) => {
             for e in &errs {
                 if e.file == path_str || e.file.is_empty() {
-                    diags.push(diag_to_lsp(e));
+                    diags.push(diag_to_lsp(&doc.text, e));
                 }
             }
         }
@@ -492,7 +654,7 @@ fn lsp_diagnostics_for(doc: &Doc, overlay: &HashMap<PathBuf, String>) -> Vec<Str
             Err(errs) => {
                 for e in &errs {
                     if e.file == path_str || e.file.is_empty() {
-                        diags.push(diag_to_lsp(e));
+                        diags.push(diag_to_lsp(&doc.text, e));
                     }
                 }
             }
@@ -500,7 +662,7 @@ fn lsp_diagnostics_for(doc: &Doc, overlay: &HashMap<PathBuf, String>) -> Vec<Str
                 if let Some((_, prog, _)) = loaded.iter().find(|(m, _, _)| m.is_empty()) {
                     let lints: Vec<Lint> = crate::lint::lint_program(prog, &path_str);
                     for l in &lints {
-                        diags.push(l.to_lsp_json());
+                        diags.push(l.to_lsp_json(&doc.text));
                     }
                 }
             }
@@ -552,6 +714,21 @@ const TYPES: &[(&str, &str)] = &[
     ("Map", "Built-in hash map `Map[K, V]`."),
 ];
 
+fn char_index_at_utf16(line: &str, character: usize) -> usize {
+    let mut units = 0usize;
+    for (i, c) in line.chars().enumerate() {
+        if units >= character {
+            return i;
+        }
+        let w = c.len_utf16();
+        if units + w > character {
+            return i;
+        }
+        units += w;
+    }
+    line.chars().count()
+}
+
 fn word_at(text: &str, line: usize, character: usize) -> Option<String> {
     let l = text.split('\n').nth(line)?;
     let chars: Vec<char> = l.chars().collect();
@@ -559,7 +736,7 @@ fn word_at(text: &str, line: usize, character: usize) -> Option<String> {
     if chars.is_empty() {
         return None;
     }
-    let mut idx = character.min(chars.len());
+    let mut idx = char_index_at_utf16(l, character).min(chars.len());
     if idx == chars.len() || !is_id(chars[idx]) {
         if idx > 0 && is_id(chars[idx - 1]) {
             idx -= 1;
@@ -643,6 +820,359 @@ fn completion_json(doc: Option<&Doc>) -> String {
     format!("{{\"isIncomplete\":false,\"items\":[{}]}}", items.join(","))
 }
 
+/* ---------------- navigation ---------------- */
+
+struct ModuleText {
+    file: PathBuf,
+    prog: Program,
+    text: String,
+}
+
+fn module_texts(doc: &Doc, root: &Path, overlay: &HashMap<PathBuf, String>) -> Vec<ModuleText> {
+    match crate::load_programs_overlay(&doc.path, root, overlay) {
+        Ok(loaded) => loaded
+            .into_iter()
+            .filter_map(|(_name, _transformed, file)| {
+                let path = PathBuf::from(&file);
+                let canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+                let text = overlay
+                    .get(&canon)
+                    .cloned()
+                    .or_else(|| std::fs::read_to_string(&path).ok())
+                    .unwrap_or_default();
+                // Navigation needs user-facing names/spans; the loaded
+                // programs are monomorphized/closure-converted.
+                let prog = crate::lex_and_parse(&text, &file).ok()?;
+                Some(ModuleText { file: path, prog, text })
+            })
+            .collect(),
+        Err(_) => parse_doc_program(doc)
+            .map(|prog| {
+                vec![ModuleText {
+                    file: doc.path.clone(),
+                    prog,
+                    text: doc.text.clone(),
+                }]
+            })
+            .unwrap_or_default(),
+    }
+}
+
+fn offset_pos(src: &str, mut off: usize) -> (u32, u32) {
+    off = off.min(src.len());
+    while off > 0 && !src.is_char_boundary(off) {
+        off -= 1;
+    }
+    let mut line = 0u32;
+    let mut col = 0u32;
+    for (i, c) in src.char_indices() {
+        if i >= off {
+            break;
+        }
+        if c == '\n' {
+            line += 1;
+            col = 0;
+        } else {
+            col += c.len_utf16() as u32;
+        }
+    }
+    (line, col)
+}
+
+fn range_from_offsets(src: &str, start: usize, end: usize) -> String {
+    let start = start.min(src.len());
+    let end = end.max(start).min(src.len());
+    let (sl, sc) = offset_pos(src, start);
+    let (el, ec) = offset_pos(src, end);
+    format!(
+        "{{\"start\":{{\"line\":{},\"character\":{}}},\"end\":{{\"line\":{},\"character\":{}}}}}",
+        sl, sc, el, ec
+    )
+}
+
+fn item_range(src: &str, prog: &Program, start: usize) -> (usize, usize) {
+    let start = start.min(src.len());
+    let mut starts: Vec<usize> = Vec::new();
+    for f in &prog.fns {
+        starts.push(f.span.start);
+    }
+    for s in &prog.structs {
+        starts.push(s.span.start);
+    }
+    for e in &prog.enums {
+        starts.push(e.span.start);
+    }
+    for t in &prog.traits {
+        starts.push(t.span.start);
+    }
+    for i in &prog.impls {
+        starts.push(i.span.start);
+    }
+    for m in &prog.macros {
+        starts.push(m.span.start);
+    }
+    for (_, _, sp) in &prog.imports {
+        starts.push(sp.start);
+    }
+    starts.sort_unstable();
+    let next = starts
+        .into_iter()
+        .find(|&s| s > start)
+        .unwrap_or(src.len())
+        .min(src.len());
+    let mut end = next;
+    while end > start
+        && src
+            .as_bytes()
+            .get(end - 1)
+            .map(|b| b.is_ascii_whitespace())
+            .unwrap_or(false)
+    {
+        end -= 1;
+    }
+    (start, end.max(start))
+}
+
+fn path_to_uri(path: &Path) -> String {
+    #[cfg(windows)]
+    let raw = {
+        let mut s = path.to_string_lossy().replace('\\', "/");
+        if !s.starts_with('/') {
+            s.insert(0, '/');
+        }
+        s
+    };
+    #[cfg(not(windows))]
+    let raw = path.to_string_lossy().into_owned();
+    let mut out = String::from("file://");
+    for b in raw.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+fn uri_for_path(path: &Path, docs: &HashMap<String, Doc>) -> String {
+    for d in docs.values() {
+        if d.path == path {
+            return d.uri.clone();
+        }
+    }
+    path_to_uri(path)
+}
+
+fn decl_span(prog: &Program, name: &str) -> Option<(u8, crate::lexer::Span)> {
+    if let Some(f) = prog.fns.iter().find(|f| f.name == name) {
+        return Some((12, f.span));
+    }
+    if let Some(s) = prog.structs.iter().find(|s| s.name == name) {
+        return Some((23, s.span));
+    }
+    if let Some(e) = prog.enums.iter().find(|e| e.name == name) {
+        return Some((10, e.span));
+    }
+    None
+}
+
+fn qualifier_at(text: &str, line: usize, character: usize) -> Option<String> {
+    let l = text.split('\n').nth(line)?;
+    let chars: Vec<char> = l.chars().collect();
+    let is_id = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    if chars.is_empty() {
+        return None;
+    }
+    let mut idx = char_index_at_utf16(l, character).min(chars.len());
+    if idx == chars.len() || !is_id(chars[idx]) {
+        if idx > 0 && is_id(chars[idx - 1]) {
+            idx -= 1;
+        } else {
+            return None;
+        }
+    }
+    let mut s = idx;
+    while s > 0 && is_id(chars[s - 1]) {
+        s -= 1;
+    }
+    let mut p = s;
+    while p > 0 && chars[p - 1].is_whitespace() {
+        p -= 1;
+    }
+    if p == 0 || chars[p - 1] != '.' {
+        return None;
+    }
+    p -= 1;
+    while p > 0 && chars[p - 1].is_whitespace() {
+        p -= 1;
+    }
+    let end = p;
+    while p > 0 && is_id(chars[p - 1]) {
+        p -= 1;
+    }
+    if p == end {
+        return None;
+    }
+    Some(chars[p..end].iter().collect())
+}
+
+fn location_json(
+    file: &Path,
+    src: &str,
+    prog: &Program,
+    start: usize,
+    docs: &HashMap<String, Doc>,
+) -> String {
+    let (s, e) = item_range(src, prog, start);
+    let uri_s = uri_for_path(file, docs);
+    format!(
+        "{{\"uri\":{},\"range\":{}}}",
+        jstr(&uri_s),
+        range_from_offsets(src, s, e)
+    )
+}
+
+fn imported_module<'a>(cur: &Program, mods: &'a [ModuleText], alias: &str) -> Option<&'a ModuleText> {
+    let (path, _, _) = cur.imports.iter().find(|(_, a, _)| a == alias)?;
+    let stem = path
+        .rsplit('/')
+        .next()
+        .unwrap_or(path)
+        .trim_end_matches(".quill");
+    mods.iter()
+        .find(|m| m.file.file_stem().and_then(|s| s.to_str()) == Some(stem))
+}
+
+fn definition_json(
+    doc: &Doc,
+    root: &Path,
+    overlay: &HashMap<PathBuf, String>,
+    line: usize,
+    ch: usize,
+    docs: &HashMap<String, Doc>,
+) -> Option<String> {
+    let word = word_at(&doc.text, line, ch)?;
+    let mods = module_texts(doc, root, overlay);
+    let cur = mods.iter().find(|m| m.file == doc.path).or_else(|| mods.first());
+    if let Some(cur) = cur {
+        if let Some(q) = qualifier_at(&doc.text, line, ch) {
+            if let Some(target) = imported_module(&cur.prog, &mods, &q) {
+                if let Some((_, span)) = decl_span(&target.prog, &word) {
+                    return Some(location_json(
+                        &target.file,
+                        &target.text,
+                        &target.prog,
+                        span.start,
+                        docs,
+                    ));
+                }
+            }
+        }
+        if let Some(target) = imported_module(&cur.prog, &mods, &word) {
+            let uri_s = uri_for_path(&target.file, docs);
+            let range = range_from_offsets(&target.text, 0, 0);
+            return Some(format!("{{\"uri\":{},\"range\":{}}}", jstr(&uri_s), range));
+        }
+        if let Some((_, span)) = decl_span(&cur.prog, &word) {
+            return Some(location_json(
+                &cur.file,
+                &cur.text,
+                &cur.prog,
+                span.start,
+                docs,
+            ));
+        }
+    }
+    for m in &mods {
+        if let Some((_, span)) = decl_span(&m.prog, &word) {
+            return Some(location_json(
+                &m.file,
+                &m.text,
+                &m.prog,
+                span.start,
+                docs,
+            ));
+        }
+    }
+    None
+}
+
+fn references_json(
+    doc: &Doc,
+    root: &Path,
+    overlay: &HashMap<PathBuf, String>,
+    line: usize,
+    ch: usize,
+    docs: &HashMap<String, Doc>,
+) -> String {
+    let Some(word) = word_at(&doc.text, line, ch) else {
+        return "[]".to_string();
+    };
+    let mods = module_texts(doc, root, overlay);
+    let mut locs: Vec<String> = Vec::new();
+    for m in &mods {
+        let Ok(toks) = crate::lexer::Lexer::new(&m.text).lex() else {
+            continue;
+        };
+        for t in &toks {
+            if let crate::lexer::Tok::Ident(n) = &t.tok {
+                if n == &word {
+                    let uri_s = uri_for_path(&m.file, docs);
+                    let range = range_from_offsets(&m.text, t.span.start, t.span.end);
+                    locs.push(format!(
+                        "{{\"uri\":{},\"range\":{}}}",
+                        jstr(&uri_s),
+                        range
+                    ));
+                }
+            }
+        }
+    }
+    format!("[{}]", locs.join(","))
+}
+
+fn document_symbols_json(
+    doc: &Doc,
+    root: &Path,
+    overlay: &HashMap<PathBuf, String>,
+) -> String {
+    let mods = module_texts(doc, root, overlay);
+    let Some(cur) = mods.iter().find(|m| m.file == doc.path).or_else(|| mods.first()) else {
+        return "[]".to_string();
+    };
+    let src = if cur.file == doc.path {
+        doc.text.as_str()
+    } else {
+        cur.text.as_str()
+    };
+    let mut items: Vec<(usize, String, u8)> = Vec::new();
+    for f in &cur.prog.fns {
+        items.push((f.span.start, f.name.clone(), 12));
+    }
+    for s in &cur.prog.structs {
+        items.push((s.span.start, s.name.clone(), 23));
+    }
+    for e in &cur.prog.enums {
+        items.push((e.span.start, e.name.clone(), 10));
+    }
+    items.sort_by_key(|x| x.0);
+    let mut out = Vec::new();
+    for (start, name, kind) in items {
+        let (s, e) = item_range(src, &cur.prog, start);
+        let range = range_from_offsets(src, s, e);
+        out.push(format!(
+            "{{\"name\":{},\"kind\":{},\"range\":{},\"selectionRange\":{}}}",
+            jstr(&name),
+            kind,
+            range,
+            range
+        ));
+    }
+    format!("[{}]", out.join(","))
+}
+
 /* ---------------- main loop ---------------- */
 
 pub fn run() -> i32 {
@@ -652,6 +1182,7 @@ pub fn run() -> i32 {
     let mut out = stdout.lock();
     let mut docs: HashMap<String, Doc> = HashMap::new();
     let mut overlay: HashMap<PathBuf, String> = HashMap::new();
+    let mut ws = Workspace { root: None, explicit: false };
     let mut shutdown = false;
 
     loop {
@@ -669,9 +1200,10 @@ pub fn run() -> i32 {
 
         match method {
             "initialize" => {
+                ws = Workspace::from_initialize(params);
                 if let Some(id) = &id {
                     let result = format!(
-                        "{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true,\"completionProvider\":{{\"triggerCharacters\":[\".\",\":\"]}}}},\"serverInfo\":{{\"name\":\"quill-lsp\",\"version\":{}}}}}",
+                        "{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"documentSymbolProvider\":true,\"completionProvider\":{{\"triggerCharacters\":[\".\",\":\"]}}}},\"serverInfo\":{{\"name\":\"quill-lsp\",\"version\":{}}}}}",
                         jstr(crate::VERSION)
                     );
                     send_result(&mut out, id, &result);
@@ -691,12 +1223,15 @@ pub fn run() -> i32 {
                 if let Some(td) = params.and_then(|p| p.get("textDocument")) {
                     let uri = td.get("uri").and_then(|u| u.as_str()).unwrap_or("").to_string();
                     let text = td.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string();
-                    let path = uri_to_path(&uri);
-                    let canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-                    overlay.insert(canon, text.clone());
-                    let doc = Doc { uri: uri.clone(), path, text };
-                    docs.insert(uri.clone(), doc);
-                    publish(&mut out, &docs[&uri], &overlay);
+                    if let Some(path) = localize_doc(&mut ws, &uri) {
+                        let canon = path.clone();
+                        overlay.insert(canon.clone(), text.clone());
+                        let doc = Doc { uri: uri.clone(), path, canon, text };
+                        docs.insert(uri.clone(), doc);
+                        if let Some(root) = ws.root.as_deref() {
+                            publish(&mut out, &docs[&uri], root, &overlay);
+                        }
+                    }
                 }
             }
             "textDocument/didChange" => {
@@ -712,15 +1247,15 @@ pub fn run() -> i32 {
                             if let Some(text) = last.get("text").and_then(|t| t.as_str()) {
                                 if let Some(doc) = docs.get_mut(&uri) {
                                     doc.text = text.to_string();
-                                    let canon = std::fs::canonicalize(&doc.path)
-                                        .unwrap_or_else(|_| doc.path.clone());
-                                    overlay.insert(canon, text.to_string());
+                                    overlay.insert(doc.canon.clone(), text.to_string());
                                 }
                             }
                         }
                     }
                     if let Some(doc) = docs.get(&uri) {
-                        publish(&mut out, doc, &overlay);
+                        if let Some(root) = ws.root.as_deref() {
+                            publish(&mut out, doc, root, &overlay);
+                        }
                     }
                 }
             }
@@ -737,13 +1272,13 @@ pub fn run() -> i32 {
                 {
                     if let Some(doc) = docs.get_mut(&uri) {
                         doc.text = text.to_string();
-                        let canon = std::fs::canonicalize(&doc.path)
-                            .unwrap_or_else(|_| doc.path.clone());
-                        overlay.insert(canon, text.to_string());
+                        overlay.insert(doc.canon.clone(), text.to_string());
                     }
                 }
                 if let Some(doc) = docs.get(&uri) {
-                    publish(&mut out, doc, &overlay);
+                    if let Some(root) = ws.root.as_deref() {
+                        publish(&mut out, doc, root, &overlay);
+                    }
                 }
             }
             "textDocument/didClose" => {
@@ -754,8 +1289,11 @@ pub fn run() -> i32 {
                     .unwrap_or("")
                     .to_string();
                 if let Some(doc) = docs.remove(&uri) {
-                    let canon = std::fs::canonicalize(&doc.path).unwrap_or_else(|_| doc.path.clone());
-                    overlay.remove(&canon);
+                    if let Some(other) = docs.values().find(|d| d.canon == doc.canon) {
+                        overlay.insert(doc.canon.clone(), other.text.clone());
+                    } else {
+                        overlay.remove(&doc.canon);
+                    }
                 }
                 let p = format!(
                     "{{\"uri\":{},\"diagnostics\":[]}}",
@@ -808,6 +1346,63 @@ pub fn run() -> i32 {
                     send_result(&mut out, id, &result);
                 }
             }
+            "textDocument/definition" | "textDocument/references" | "textDocument/documentSymbol" => {
+                let mut result = match method {
+                    "textDocument/definition" => "null".to_string(),
+                    _ => "[]".to_string(),
+                };
+                if let Some(p) = params {
+                    let uri = p
+                        .get("textDocument")
+                        .and_then(|t| t.get("uri"))
+                        .and_then(|u| u.as_str())
+                        .unwrap_or("");
+                    if let (Some(doc), Some(root)) = (docs.get(uri), ws.root.as_deref()) {
+                        match method {
+                            "textDocument/definition" => {
+                                let line = p
+                                    .get("position")
+                                    .and_then(|q| q.get("line"))
+                                    .and_then(|x| x.as_i64())
+                                    .unwrap_or(0)
+                                    .max(0) as usize;
+                                let ch = p
+                                    .get("position")
+                                    .and_then(|q| q.get("character"))
+                                    .and_then(|x| x.as_i64())
+                                    .unwrap_or(0)
+                                    .max(0) as usize;
+                                if let Some(loc) =
+                                    definition_json(doc, root, &overlay, line, ch, &docs)
+                                {
+                                    result = loc;
+                                }
+                            }
+                            "textDocument/references" => {
+                                let line = p
+                                    .get("position")
+                                    .and_then(|q| q.get("line"))
+                                    .and_then(|x| x.as_i64())
+                                    .unwrap_or(0)
+                                    .max(0) as usize;
+                                let ch = p
+                                    .get("position")
+                                    .and_then(|q| q.get("character"))
+                                    .and_then(|x| x.as_i64())
+                                    .unwrap_or(0)
+                                    .max(0) as usize;
+                                result = references_json(doc, root, &overlay, line, ch, &docs);
+                            }
+                            _ => {
+                                result = document_symbols_json(doc, root, &overlay);
+                            }
+                        }
+                    }
+                }
+                if let Some(id) = &id {
+                    send_result(&mut out, id, &result);
+                }
+            }
             _ => {
                 if let Some(id) = &id {
                     send_error(&mut out, id, -32601, &format!("method not found: {}", method));
@@ -818,8 +1413,13 @@ pub fn run() -> i32 {
     if shutdown { 0 } else { 1 }
 }
 
-fn publish<W: Write>(out: &mut W, doc: &Doc, overlay: &HashMap<PathBuf, String>) {
-    let diags = lsp_diagnostics_for(doc, overlay);
+fn publish<W: Write>(
+    out: &mut W,
+    doc: &Doc,
+    root: &Path,
+    overlay: &HashMap<PathBuf, String>,
+) {
+    let diags = lsp_diagnostics_for(doc, root, overlay);
     let params = format!(
         "{{\"uri\":{},\"diagnostics\":[{}]}}",
         jstr(&doc.uri),

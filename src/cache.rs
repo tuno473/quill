@@ -9,8 +9,14 @@
 
 use std::env;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+const MAX_ENTRIES: usize = 512;
+const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_ENTRY_BYTES: u64 = 128 * 1024 * 1024;
+const TMP_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
 pub struct UserCache {
     dir: PathBuf,
@@ -30,22 +36,31 @@ impl UserCache {
         validate_ancestors(&real)?;
         let quill = create_private_dir(&real, "quill")?;
         let dir = create_private_dir(&quill, "cc-v1")?;
+        prune_cache(&dir);
         Some(UserCache { dir })
     }
 
     /// Copy a cached object into `dst` (a fresh file in the private build dir).
     pub fn get(&self, key: &str, dst: &Path) -> bool {
         let path = self.entry_path(key);
-        let meta = match fs::symlink_metadata(&path) {
+        let mut file = match open_entry_nofollow(&path) {
+            Ok(f) => f,
+            Err(_) => return false,
+        };
+        let meta = match file.metadata() {
             Ok(m) => m,
             Err(_) => return false,
         };
-        if !meta.is_file() || !owned_private(&meta) {
+        if !meta.is_file() || !owned_private(&meta) || !single_link(&meta) || meta.len() > MAX_ENTRY_BYTES {
             return false;
         }
-        let Ok(bytes) = fs::read(&path) else {
+        let mut bytes = Vec::new();
+        if (&mut file).take(MAX_ENTRY_BYTES + 1).read_to_end(&mut bytes).is_err() {
             return false;
-        };
+        }
+        if bytes.len() as u64 > MAX_ENTRY_BYTES {
+            return false;
+        }
         write_private(dst, &bytes).is_ok()
     }
 
@@ -58,18 +73,146 @@ impl UserCache {
         if fs::symlink_metadata(&dst).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
             return;
         }
-        let tmp = self.dir.join(format!(".tmp.{}.{}", key, std::process::id()));
-        if fs::symlink_metadata(&tmp).is_ok() {
+        for _ in 0..16 {
+            let tmp = self.dir.join(format!(
+                ".tmp.{}.{}.{}",
+                key,
+                std::process::id(),
+                temp_suffix()
+            ));
+            match write_private(&tmp, &bytes) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(_) => return,
+            }
+            if fs::rename(&tmp, &dst).is_ok() {
+                return;
+            }
             let _ = fs::remove_file(&tmp);
-        }
-        if write_private(&tmp, &bytes).is_err() {
             return;
         }
-        let _ = fs::rename(&tmp, &dst);
     }
 
     fn entry_path(&self, key: &str) -> PathBuf {
         self.dir.join(format!("{}.o", key))
+    }
+}
+
+fn temp_suffix() -> String {
+    let mut b = [0u8; 16];
+    if let Ok(mut f) = fs::File::open("/dev/urandom") {
+        if f.read_exact(&mut b).is_ok() {
+            use std::fmt::Write as _;
+            let mut s = String::with_capacity(32);
+            for x in b {
+                let _ = write!(&mut s, "{:02x}", x);
+            }
+            return s;
+        }
+    }
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let c = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id() as u128;
+    let mut h = Sha256::new();
+    h.update(&now.to_le_bytes());
+    h.update(&pid.to_le_bytes());
+    h.update(&c.to_le_bytes());
+    h.hex()
+}
+
+fn open_entry_nofollow(path: &Path) -> std::io::Result<fs::File> {
+    // Defense in depth for Unix targets where O_NOFOLLOW has no known value.
+    if fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(true)
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "refusing symlink cache entry",
+        ));
+    }
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    }
+    opts.open(path)
+}
+
+#[cfg(all(unix, target_os = "linux"))]
+pub(crate) const O_NOFOLLOW: i32 = 0o400000;
+#[cfg(all(unix, target_os = "linux"))]
+pub(crate) const O_NONBLOCK: i32 = 0o4000;
+#[cfg(all(unix, target_os = "linux"))]
+pub(crate) const O_CLOEXEC: i32 = 0o2000000;
+#[cfg(all(unix, any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd")))]
+pub(crate) const O_NOFOLLOW: i32 = 0x0100;
+#[cfg(all(unix, any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd")))]
+pub(crate) const O_NONBLOCK: i32 = 0x0004;
+#[cfg(all(unix, any(target_os = "macos", target_os = "ios")))]
+pub(crate) const O_CLOEXEC: i32 = 0x1000000;
+#[cfg(all(unix, target_os = "freebsd"))]
+pub(crate) const O_CLOEXEC: i32 = 0x100000;
+#[cfg(all(unix, target_os = "openbsd"))]
+pub(crate) const O_CLOEXEC: i32 = 0x10000;
+#[cfg(all(unix, target_os = "netbsd"))]
+pub(crate) const O_CLOEXEC: i32 = 0x400000;
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))))]
+pub(crate) const O_NOFOLLOW: i32 = 0;
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))))]
+pub(crate) const O_NONBLOCK: i32 = 0;
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))))]
+pub(crate) const O_CLOEXEC: i32 = 0;
+
+fn prune_cache(dir: &Path) {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    let mut objects: Vec<(std::time::SystemTime, PathBuf, u64)> = Vec::new();
+    for ent in rd.flatten() {
+        let name = ent.file_name();
+        let Some(name_s) = name.to_str() else {
+            continue;
+        };
+        let path = ent.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            continue;
+        }
+        if name_s.starts_with(".tmp.") {
+            if let Ok(mtime) = meta.modified() {
+                if now.duration_since(mtime).map(|d| d > TMP_MAX_AGE).unwrap_or(false) {
+                    let _ = fs::remove_file(&path);
+                }
+            }
+            continue;
+        }
+        if !name_s.ends_with(".o") || !owned_by_me(&meta) {
+            continue;
+        }
+        let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+        objects.push((mtime, path, meta.len()));
+    }
+    objects.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    let mut total_bytes: u64 = objects.iter().map(|(_, _, s)| *s).sum();
+    let mut count = objects.len();
+    let mut idx = 0;
+    while (count > MAX_ENTRIES || total_bytes > MAX_TOTAL_BYTES) && idx < objects.len() {
+        let (_, path, size) = &objects[idx];
+        if fs::remove_file(path).is_ok() {
+            count -= 1;
+            total_bytes = total_bytes.saturating_sub(*size);
+        }
+        idx += 1;
     }
 }
 
@@ -159,11 +302,33 @@ fn create_private_dir(parent: &Path, name: &str) -> Option<PathBuf> {
 #[cfg(unix)]
 fn owned_private(meta: &fs::Metadata) -> bool {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    meta.uid() == unsafe { geteuid() } && meta.permissions().mode() & 0o077 == 0
+    meta.uid() == unsafe { geteuid() } && meta.permissions().mode() & 0o777 == 0o600
 }
 
 #[cfg(not(unix))]
 fn owned_private(_meta: &fs::Metadata) -> bool {
+    true
+}
+
+#[cfg(unix)]
+fn single_link(meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    meta.nlink() == 1
+}
+
+#[cfg(not(unix))]
+fn single_link(_meta: &fs::Metadata) -> bool {
+    true
+}
+
+#[cfg(unix)]
+fn owned_by_me(meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    meta.uid() == unsafe { geteuid() }
+}
+
+#[cfg(not(unix))]
+fn owned_by_me(_meta: &fs::Metadata) -> bool {
     true
 }
 
@@ -371,6 +536,13 @@ mod tests {
         assert_eq!(fs::metadata(&dst).unwrap().permissions().mode() & 0o777, 0o600);
         assert!(!cache.get("missing", &base.join("missing.o")));
 
+        // A hard-linked entry is rejected even though it is private and regular.
+        let extra = base.join("extra-link");
+        fs::hard_link(&entry, &extra).unwrap();
+        assert!(!cache.get("abc123", &base.join("dst-nlink.o")));
+        fs::remove_file(&extra).unwrap();
+        assert!(cache.get("abc123", &base.join("dst-ok.o")));
+
         // Loose permissions on an entry are rejected instead of loaded.
         fs::set_permissions(&entry, fs::Permissions::from_mode(0o644)).unwrap();
         assert!(!cache.get("abc123", &base.join("dst2.o")));
@@ -388,6 +560,91 @@ mod tests {
         std::os::unix::fs::symlink(&victim, &link_dst).unwrap();
         assert!(!cache.get("abc123", &link_dst));
         assert_eq!(fs::read(&victim).unwrap(), b"keep");
+
+        // A planted FIFO must not block the build's cache lookup.
+        let fifo = cache.entry_path("fifo");
+        assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let dst = base.join("dst-fifo.o");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let c = UserCache { dir: cache.dir.clone() };
+        std::thread::spawn(move || {
+            let ok = c.get("fifo", &dst);
+            let _ = tx.send(ok);
+        });
+        assert!(!rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("cache.get blocked on FIFO"));
+
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn set_mtime(path: &Path, time: std::time::SystemTime) {
+        let f = fs::OpenOptions::new().write(true).open(path).unwrap();
+        f.set_modified(time).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn cache_prunes_stale_temps_and_excess_entries() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = temp_base("prune");
+        let cache = UserCache::open_at(&base).expect("private base accepted");
+        let dir = cache.dir.clone();
+        let now = std::time::SystemTime::now();
+        let old = now - std::time::Duration::from_secs(26 * 3600);
+
+        let stale_tmp = dir.join(".tmp.stale");
+        fs::write(&stale_tmp, b"x").unwrap();
+        fs::set_permissions(&stale_tmp, fs::Permissions::from_mode(0o600)).unwrap();
+        set_mtime(&stale_tmp, old);
+        let recent_tmp = dir.join(".tmp.recent");
+        fs::write(&recent_tmp, b"x").unwrap();
+        fs::set_permissions(&recent_tmp, fs::Permissions::from_mode(0o600)).unwrap();
+
+        for i in 0..520u64 {
+            let p = dir.join(format!("entry-{}.o", i));
+            fs::write(&p, b"x").unwrap();
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
+            set_mtime(&p, old - std::time::Duration::from_secs(i));
+        }
+        let recent = dir.join("entry-recent.o");
+        fs::write(&recent, b"y").unwrap();
+        fs::set_permissions(&recent, fs::Permissions::from_mode(0o600)).unwrap();
+
+        let active = UserCache::open_at(&base).expect("reopen");
+        assert!(!stale_tmp.exists());
+        assert!(recent_tmp.exists());
+        assert!(recent.exists());
+        let count = fs::read_dir(&active.dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".o"))
+            .count();
+        assert!(count <= MAX_ENTRIES, "pruned entry count {}", count);
+
+        // Total size cap: three old sparse 100 MiB objects exceed 256 MiB.
+        for i in 0..3u64 {
+            let p = dir.join(format!("big-{}.o", i));
+            let f = fs::File::create(&p).unwrap();
+            f.set_len(100 * 1024 * 1024).unwrap();
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
+            drop(f);
+            set_mtime(&p, now - std::time::Duration::from_secs(3600 + i));
+        }
+        let active = UserCache::open_at(&base).expect("reopen after big entries");
+        let mut total = 0u64;
+        let mut count = 0usize;
+        for ent in fs::read_dir(&active.dir).unwrap().flatten() {
+            let name = ent.file_name();
+            let name = name.to_string_lossy();
+            if name.ends_with(".o") {
+                count += 1;
+                total += ent.metadata().unwrap().len();
+            }
+        }
+        assert!(count <= MAX_ENTRIES, "entry count {}", count);
+        assert!(total <= MAX_TOTAL_BYTES, "total bytes {}", total);
 
         fs::remove_dir_all(&base).unwrap();
     }

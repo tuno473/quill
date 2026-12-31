@@ -111,6 +111,13 @@ performed by local validation on the primary validated environment. A workflow
 file may remain in the repository for optional use, but no hosted-CI result is
 required or claimed.
 
+Phase-17 updates the optional workflows: `ci.yml` runs Linux `--fast`
+validation under GCC and Clang plus a macOS native build/test smoke job, and
+`full.yml` is scheduled/manual full validation with read-only permissions and
+SHA-pinned actions. The YAML was parsed locally; the workflows have **not**
+been executed on GitHub, so macOS remains unvalidated and hosted checks are
+not release evidence.
+
 ## License
 
 Quill is licensed under **MIT + NO CLAUDE License (MITNC-1.0)**

@@ -339,6 +339,85 @@ check_grep "symlinked .quill error mentions symlink" "symlink"
 check_no_file "no files written through symlinked .quill" "$T/outside_cache/build.lock"
 check_no_file "no runtime source written through symlinked .quill" "$T/outside_cache/quill_rt.c"
 
+echo "== Hard-linked and FIFO cache/source hardening =="
+# Hard-linked runtime source must be rejected, external target untouched.
+T="$WORK/hard-runtime-c"; new_proj "$T"
+check_rc "setup build for hardlink runtime c test" 0 run_proj "$T" build
+printf 'ORIGINAL\n' > "$T/outside_target"
+rm -f "$T/.quill/quill_rt.c"
+if ln "$T/outside_target" "$T/.quill/quill_rt.c" 2>/dev/null; then
+    (cd "$T" && timeout 10 "$QUILL" build) >"$WORK/last.out" 2>&1
+    rc=$?
+    if [ "$rc" -eq 124 ]; then
+        fail "hard-linked quill_rt.c blocked the build"
+    elif [ "$rc" -ne 0 ]; then
+        pass "build refuses hard-linked quill_rt.c (rc=$rc)"
+    else
+        fail "build accepted hard-linked quill_rt.c"
+    fi
+    check_grep "hard-linked quill_rt.c error mentions hard-linked" "hard-linked"
+    check_file_grep "hard-linked quill_rt.c target unchanged" "$T/outside_target" "ORIGINAL"
+else
+    echo "skip - cannot create hard link on this platform"
+fi
+
+# FIFO runtime source must be rejected without blocking.
+T="$WORK/fifo-runtime-c"; new_proj "$T"
+check_rc "setup build for FIFO runtime c test" 0 run_proj "$T" build
+rm -f "$T/.quill/quill_rt.c"
+if mkfifo "$T/.quill/quill_rt.c" 2>/dev/null; then
+    (cd "$T" && timeout 10 "$QUILL" build) >"$WORK/last.out" 2>&1
+    rc=$?
+    if [ "$rc" -eq 124 ]; then
+        fail "FIFO quill_rt.c blocked the build"
+    elif [ "$rc" -ne 0 ]; then
+        pass "build refuses FIFO quill_rt.c without blocking (rc=$rc)"
+    else
+        fail "build accepted FIFO quill_rt.c"
+    fi
+    check_grep "FIFO quill_rt.c error mentions unsafe runtime source" "unsafe runtime source"
+else
+    echo "skip - mkfifo unavailable"
+fi
+
+# fmt refuses hard-linked targets and FIFOs without touching external files.
+T="$WORK/fmt-hardlink"; new_proj "$T"
+printf 'fn main(){\nlet x=1;\n  println(x);\n}\n' > "$T/outside_target"
+cp "$T/outside_target" "$T/orig.quill"
+if ln "$T/outside_target" "$T/src/hard.quill" 2>/dev/null; then
+    (cd "$T" && timeout 10 "$QUILL" fmt src/hard.quill) >"$WORK/last.out" 2>&1
+    rc=$?
+    if [ "$rc" -eq 124 ]; then
+        fail "fmt hard-linked target blocked"
+    elif [ "$rc" -ne 0 ]; then
+        pass "fmt refuses hard-linked target (rc=$rc)"
+    else
+        fail "fmt rewrote hard-linked target"
+    fi
+    if cmp -s "$T/orig.quill" "$T/outside_target"; then
+        pass "fmt hard-linked external file unchanged"
+    else
+        fail "fmt hard-linked external file was modified"
+    fi
+else
+    echo "skip - cannot create hard link on this platform"
+fi
+
+T="$WORK/fmt-fifo"; new_proj "$T"
+if mkfifo "$T/src/pipe.quill" 2>/dev/null; then
+    (cd "$T" && timeout 10 "$QUILL" fmt src/pipe.quill) >"$WORK/last.out" 2>&1
+    rc=$?
+    if [ "$rc" -eq 124 ]; then
+        fail "fmt blocked on FIFO target"
+    elif [ "$rc" -ne 0 ]; then
+        pass "fmt refuses FIFO target without blocking (rc=$rc)"
+    else
+        fail "fmt accepted FIFO target"
+    fi
+else
+    echo "skip - mkfifo unavailable"
+fi
+
 echo "== Build modes preserve runtime flags =="
 T="$WORK/modes"; new_proj "$T"
 cat > "$T/ccwrap" <<'WRAP'

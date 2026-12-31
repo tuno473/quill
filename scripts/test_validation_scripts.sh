@@ -139,6 +139,41 @@ else
     bad "arith panics missing compile-error exit-code diagnostic"
 fi
 
+# 7. validate.sh --fast must skip benchmarks without invoking bench/run.sh.
+fast="$work/fast-sandbox"
+mkdir -p "$fast/scripts" "$fast/ssg/scripts" "$fast/bench/agent" "$fast/bench/llm" "$fast/target/release" "$fast/bin"
+cp scripts/validate.sh "$fast/scripts/"
+for s in check_memory.sh check_concurrency.sh test_arith_panics.sh test_security_runtime.sh \
+    security_ssg_regression.sh security_build_regression.sh test_build_cache.sh \
+    security_import_regression.sh test_apps.sh test_overflow_fallback.sh \
+    check_windows_cross.sh m5_main_result_probe.sh test_tooling.sh test_features.sh \
+    test_validation_scripts.sh fuzz.sh mutation_check.sh test_bench_harness.py; do
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$fast/scripts/$s"
+    chmod +x "$fast/scripts/$s"
+done
+printf '#!/usr/bin/env bash\nexit 0\n' > "$fast/ssg/scripts/test.sh"
+chmod +x "$fast/ssg/scripts/test.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$fast/bench/agent/selftest.py"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$fast/bench/llm/selftest.py"
+printf '#!/usr/bin/env bash\n: > "$SENTINEL"\nexit 0\n' > "$fast/bench/run.sh"
+chmod +x "$fast/bench/run.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$fast/target/release/quill"
+chmod +x "$fast/target/release/quill"
+for b in cargo python3; do
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$fast/bin/$b"
+    chmod +x "$fast/bin/$b"
+done
+sentinel="$work/bench-was-run"
+expect_rc "validate --fast skips benchmarks" 77 "$work/validate-fast.log" -- \
+    env PATH="$fast/bin:$PATH" SENTINEL="$sentinel" "$fast/scripts/validate.sh" --fast
+if [ ! -e "$sentinel" ] \
+    && grep -q '^== benchmarks (SKIP: --fast does not run this step)' "$work/validate-fast.log" \
+    && grep -q '^VALIDATION INCOMPLETE: 3 step(s) SKIPPED' "$work/validate-fast.log"; then
+    pass "validate --fast does not invoke bench/run.sh"
+else
+    bad "validate --fast benchmark skip or skip count"
+fi
+
 if [ $fail -ne 0 ]; then
     exit 1
 elif [ $skipped -ne 0 ]; then

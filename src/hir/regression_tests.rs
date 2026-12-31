@@ -650,3 +650,41 @@ fn main() {
         }
     }
 }
+
+/* ---------- JSON `.kind()` literal comparison fast path ---------- */
+
+#[test]
+fn json_kind_literal_comparison_uses_direct_enum_gcc_clang() {
+    let src = r#"
+fn main() {
+    assert(json.null().kind() == "null");
+    assert(json.bool(true).kind() == "bool");
+    assert(json.int(7).kind() == "int" && json.int(7).kind() != "str");
+    assert(json.float(1.5).kind() == "float");
+    assert(json.str("x").kind() == "str" && "str" == json.str("y").kind());
+    assert(json.array().kind() == "array");
+    assert(json.object().kind() == "object");
+    println("ok");
+}
+"#;
+    let c_src = generate_c_for(src, "json_kind_cmp");
+    for qj in ["QJ_NULL", "QJ_BOOL", "QJ_INT", "QJ_FLOAT", "QJ_STR", "QJ_ARR", "QJ_OBJ"] {
+        assert!(c_src.contains(&format!("== {}", qj)), "expected direct {} comparison", qj);
+    }
+    assert!(
+        !c_src.contains("q_json_kind_name("),
+        "known literal kind comparisons should not allocate a kind-name temp"
+    );
+    // A literal that is not a JSON kind name must preserve the string path
+    // (and therefore compare false, not fail to compile or go out of bounds).
+    let unknown_src = "fn main() { assert(json.int(1).kind() != \"unknown\"); println(\"ok\"); }";
+    let unknown_c = generate_c_for(unknown_src, "json_kind_unknown");
+    assert!(unknown_c.contains("q_json_kind_name("));
+    let ccs = available_compilers("json_kind_literal_comparison_uses_direct_enum_gcc_clang");
+    for cc in &ccs {
+        let r = compile_and_run(&c_src, "json_kind_cmp", cc, "-O2", true);
+        assert_clean_ok(&r, &format!("json_kind_cmp [{} -O2]", cc), "ok");
+        let r = compile_and_run(&unknown_c, "json_kind_unknown", cc, "-O2", true);
+        assert_clean_ok(&r, &format!("json_kind_unknown [{} -O2]", cc), "ok");
+    }
+}

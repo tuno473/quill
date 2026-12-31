@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Standard validation procedure for the Quill toolchain.
-# usage: scripts/validate.sh [--fast]   (--fast skips fuzzing and mutation testing)
+# usage: scripts/validate.sh [--fast]   (--fast skips fuzzing, mutation testing and benchmarks)
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -53,18 +53,20 @@ step "Windows cross-compile (zig cc, Wine when available)" ./scripts/check_windo
 step "M5 main Result contract probe" ./scripts/m5_main_result_probe.sh
 step "benchmark harness self-check (stats, order, gate)" python3 scripts/test_bench_harness.py
 step "agent evaluation harness self-check" env PYTHONDONTWRITEBYTECODE=1 python3 bench/agent/selftest.py
+step "real-model evaluation harness self-check (offline)" env PYTHONDONTWRITEBYTECODE=1 python3 bench/llm/selftest.py
 step "tooling tests (verify, lsp, dwarf, ffi)" ./scripts/test_tooling.sh
 step "phase-2 feature tests (macros, generics, traits, closures, threads, net)" ./scripts/test_features.sh
 step "validation script meta-tests" ./scripts/test_validation_scripts.sh
 if [ $FAST -eq 0 ]; then
     step "fuzzing" ./scripts/fuzz.sh
     step_with run_bounded_mut "mutation testing" ./scripts/mutation_check.sh
+    step "benchmarks" bash bench/run.sh
 else
     echo "== fuzzing (SKIP: --fast does not run this step)"
     echo "== mutation testing (SKIP: --fast does not run this step)"
-    skipped=$((skipped + 2))
+    echo "== benchmarks (SKIP: --fast does not run this step)"
+    skipped=$((skipped + 3))
 fi
-step "benchmarks" bash bench/run.sh
 echo
 if [ $fail -ne 0 ]; then
     echo "VALIDATION FAILED"

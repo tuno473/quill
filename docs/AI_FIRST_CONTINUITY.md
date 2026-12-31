@@ -254,3 +254,127 @@ Acceptance bar from the user:
   uninvestigated reason; no WAN latency evidence; no native macOS/Windows or
   Alpine/aarch64 native validation; `validate.sh --fast` exits 77 due to
   expected skips.
+
+## Phase 17 (in progress)
+
+Fronts: compiler/MCP security, RC/runtime, performance, compiler/codegen,
+AI-first ecosystem with a real DeepSeek model benchmark, test infrastructure,
+concurrency, modules/dependencies, stability, DX and production apps. Work is
+organised in swarm waves of at most 3 concurrent subagents (5 of 10 new
+subagents used at the time of writing).
+
+- [x] Phase 17 analysis wave (wave 1): security audit returned 11 findings
+  (fmt TOCTOU, import confinement TOCTOU, MCP resolve/read TOCTOU, FIFOs and
+  oversized files, hardlinks, `.quill` race, object-cache TOCTOU/predictable
+  temp names, runtime atomic-write temp permissions, LSP workspace root/URI
+  validation/overlay orphans, runtime `stat` following symlinks, NUL in
+  `QStr` paths). AI-first/tooling analysis listed missing LSP navigation,
+  structured fixes, MCP search, cache pruning, path-based module identity
+  (semantic change, not adopted), packages/dependency lockfile, deeper
+  incremental compilation, `quill test` timeout/filter, CI gaps and the missing
+  real LLM harness. A performance/RC/codegen analysis is still running.
+- [x] Real-model evaluation harness (separate from `quill-agent-eval/1`):
+  `bench/llm/manifest.json` (schema `quill-agent-llm-eval/1`, preregistered
+  `deepseek/deepseek-v4-flash` and `deepseek/deepseek-v4.1-flash-1214`, budgets
+  8 requests / 12 tool calls / 32768 output bytes per task, 2048 tokens per
+  request, 60 s timeouts, 2 retries, 0.25 USD per run),
+  `bench/llm/run_eval.py` (stdlib-only OpenAI-compatible loop, allowlisted
+  `run_quill`/`write_file` tools, no shell, per-request pessimistic USD
+  reservation, sanitized report schema `quill-agent-llm-result/1`, gates for
+  harness validity with measured-not-gated `pass@1`),
+  `bench/llm/selftest.py` (local stub server + stub Quill: happy path, 429
+  retry, pre-request budget stop, path-escape/unknown-tool rejection, missing
+  key, redaction) and `bench/llm/README.md`. Offline selftest passes; free
+  `--dry-run` against the AI Gateway catalogue resolves both DeepSeek models
+  and prices without chat calls. No paid generation has been run yet.
+- [x] Wave 2 (implementation, two subagents plus direct review):
+  - **Security / confinement:** sources, imports, manifest metadata, context
+    listing and MCP reads now go through a single-open helper on Linux
+    (`O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC`, `fstat` regular/`nlink==1`/size cap,
+    `/proc/self/fd` realpath confinement); non-Linux targets keep documented
+    path pre-check TOCTOU windows (`shortcut:` in code). `fmt` reads through
+    the helper and writes an exclusive sibling temp plus atomic rename,
+    preserving permissions and rejecting symlink/hardlink/FIFO/oversize
+    targets. Builds pin the `.quill` cache directory inode and reject
+    symlink/FIFO/hard-linked runtime sources. Object cache `get` uses one
+    no-follow descriptor with owner/private/`nlink==1`/128 MiB checks; `put`
+    uses random-suffix exclusive temps with retries; opening prunes stale
+    `.tmp.*` (>24 h) and oldest `.o` entries beyond 512 files or 256 MiB
+    (best-effort, not a hard quota).
+  - **LSP and tools:** workspace root from `rootUri` /
+    `workspaceFolders[0].uri` / `rootPath` (implicit root anchored once at the
+    first accepted document), strict `file://` parsing, canonical overlay
+    keys, and new hover / definition / references / document symbols
+    navigation over raw modules (re-parsed before monomorphization).
+    Independent review found and the tree fixed: navigation used transformed
+    programs, implicit root re-anchored per request, positions were Unicode
+    scalar values instead of UTF-16 (now UTF-16 in hover/definition/words and
+    diagnostic/lint ranges), Windows `file:///C:/` URIs kept a leading slash,
+    and `didClose` dropped the overlay while a duplicate URI for the same
+    canonical file remained open. Regression tests cover generics, emoji
+    UTF-16 columns, duplicate canonical URIs and deleted-file close.
+    `scripts/validate.sh --fast` now exits 77 with three expected skips and
+    the meta-tests cover it; CI adds Linux GCC/Clang `--fast` matrices and a
+    macOS native smoke job; `.github/workflows/full.yml` adds scheduled/manual
+    full validation (YAML parsed locally; jobs not yet run on GitHub).
+  - **Security regressions:** import confinement 27 checks and build
+    regressions 241 checks passed on the working tree; `cargo test --release`
+    reached 179 passed after the codegen test additions.
+- [x] Wave 3 (performance / codegen, one subagent plus direct A/B):
+  - JSON runtime: `qsb_i64` fast path for 0..9, single 256-byte escape table
+    with signed-char-safe classification, parser value-cleanup bitmask with
+    `q_ctz32`, and 16 inline object keys that promote to heap. Alternating A/B
+    on the JSON workload: base 6.78 ms median / 6.68 p25, table+inline `optK`
+    6.26 / 6.20, final `optL` 6.04 / 5.99 (min 5.89 vs 6.60). Two-digit itoa
+    variant was slower and rejected.
+  - Codegen: HIR peephole emits `q_json_kind(recv) == QJ_*` for
+    `==`/`!=` against known type-name literals (either side), preserving
+    evaluation order and falling back to `q_json_kind_name` for unknown
+    literals; regression test covers all seven kinds, the fallback and
+    GCC/Clang ASan+UBSan builds.
+  - `rc==1` cycle-check guard was tested and **rejected**: the existing
+    `runtime_rt02_cycle_release.c` fixture creates an indirect cycle with a
+    raw C pointer where the array's RC is 1, so the guard would weaken a
+    proven guarantee.
+  - Not adopted after analysis/measurement: HTTP worker pool change 64→24–32
+    (isolated probe looked better but mixed/slow-client cases need a full
+    matrix; keep 64 and document exhaustion limit), JSON `has`+`get` fusion
+    (would alter panic/line for missing keys for ~2% isolated gain),
+    `scalar_branch`/neg-div tweaks and JSON parser scratch reuse (noise),
+    path-based module identity and packages/lockfile (semantic/spec change),
+    lint structured fixes and MCP search (documented future work).
+- [x] Wave 4 (independent review and fixes): two read-only reviewers audited
+  security/confinement and runtime/LSP/codegen. Runtime, JSON optimization and
+  the `.kind()` peephole had no real bugs; both reviews found fixes, applied
+  before commit:
+  - Security/TOCTOU: `open_source_in_root` applies the canonical path
+    confinement on non-Linux targets as well; `open_source_fd` opens sources
+    with `O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC` (per-OS values for Linux/BSD/macOS);
+    the object cache opens entries with `O_NONBLOCK` and has a planted-FIFO
+    test proving `get` does not block; `/proc/self/fd` `(deleted)` detection
+    checks the exact suffix without rejecting real files named `(deleted)`;
+    `quill fmt` rejects read-only targets instead of replacing them via
+    directory permissions. `security_import_regression.sh` now asserts the
+    real hard-link diagnostic and runs the FIFO/hard-link cases through
+    `quill run` without leaking external source (35 checks, 0 failed).
+  - LSP: raw-module navigation, stable implicit root, UTF-16 positions and
+    diagnostic/lint ranges, Windows URI conversion, duplicate-canonical
+    overlay restore on `didClose`; `scripts/test_tooling.sh` covers generics
+    in document symbols/definition, emoji column shifts, implicit-root
+    rejection and duplicate/deleted overlay cleanup (passes).
+  - `tests/stdlib_test.quill` uses 60 distinct short strings so the JSON
+    parser intern-cache spill path is actually exercised (passes).
+- [x] Docs updated: `docs/AI_FIRST_CONTRACT.md` §4.9 LSP, §5.1/§6 single-open
+  and cache invariants, §8 separate opt-in real-model harness; `AGENTS.md`,
+  `bench/agent/README.md`, `skills/quill/references/cli.md`.
+- [ ] Full validation on the phase-17 commit, clean-tree benchmarks (suite,
+  Blood, apps, scripted eval), real DeepSeek evaluation, evidence archival,
+  phase-17 report/README and push to `main`.
+
+Residual security/runtime limits from wave 1 that were not changed:
+`q_write_file_atomic` still opens its sibling temp with default
+`0666 & ~umask` and restores an existing destination's ownership/mode before
+rename (the pre-rename interval can be wider than the destination); runtime
+filesystem `stat` helpers follow symlinks by API design; `QStr` paths are
+NUL-terminated at the runtime FFI boundary. These are documented limits, not
+claims of a fix.

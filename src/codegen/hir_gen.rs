@@ -609,6 +609,38 @@ struct ActiveFusion {
     val_ty: TyId,
 }
 
+// `x.kind() == "int"` is emitted as a direct enum comparison. The method
+// still returns a string everywhere else; a literal comparison is pure and
+// avoids allocating/releasing an immortal kind-name temp in hot JSON loops.
+fn json_kind_literal(body: &HirBody, kind_eid: ExprId, lit_eid: ExprId) -> Option<(ExprId, &'static str)> {
+    let HirExprKind::MethodCall { recv, op: MethodOp::JsonKind, args, .. } =
+        &body.exprs[kind_eid].kind
+    else {
+        return None;
+    };
+    if !args.is_empty() {
+        return None;
+    }
+    let HirExprKind::Str(s) = &body.exprs[lit_eid].kind else {
+        return None;
+    };
+    let qj = match s.as_str() {
+        "null" => "QJ_NULL",
+        "bool" => "QJ_BOOL",
+        "int" => "QJ_INT",
+        "float" => "QJ_FLOAT",
+        "str" => "QJ_STR",
+        "array" => "QJ_ARR",
+        "object" => "QJ_OBJ",
+        _ => return None,
+    };
+    Some((*recv, qj))
+}
+
+fn json_kind_comparison(body: &HirBody, lhs: ExprId, rhs: ExprId) -> Option<(ExprId, &'static str)> {
+    json_kind_literal(body, lhs, rhs).or_else(|| json_kind_literal(body, rhs, lhs))
+}
+
 impl<'a> HirGen<'a> {
     fn new(prog: &'a HirProgram, debug: bool) -> Self {
         HirGen {
@@ -3138,6 +3170,19 @@ static bool q_eq_elem_false(const void *a, const void *b) { (void)a; (void)b; re
             }
             HirExprKind::Binary { op, lhs, rhs, op_span } => {
                 let op_line = op_span.line;
+                if matches!(op, BinOp::Eq | BinOp::NotEq) {
+                    if let Some((recv, qj)) = json_kind_comparison(self.body(), *lhs, *rhs) {
+                        let rv = self.gen_expr(recv);
+                        if rv.ty == self.prog.types.never {
+                            return rv;
+                        }
+                        // No arguments: a local receiver cannot be mutated here.
+                        let rv = if rv.is_local.is_some() { rv } else { self.snapshot_receiver(rv) };
+                        let cmp = format!("(q_json_kind({}) == {})", rv.code, qj);
+                        let code = if *op == BinOp::Eq { cmp } else { format!("(!{})", cmp) };
+                        return ExprVal { code, ty, temp: None, is_local: None };
+                    }
+                }
                 if matches!(op, BinOp::And | BinOp::Or) {
                     let lv = self.gen_expr(*lhs);
                     if lv.ty == self.prog.types.never {

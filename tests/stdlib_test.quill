@@ -45,6 +45,38 @@ fn test_json() {
     assert(json.parse("-123456789012345678").as_int() == -123456789012345678);
     assert(json.parse("9223372036854775807").as_int() == 9223372036854775807);
     assert(json.parse("-9223372036854775808").as_int() == -9223372036854775808);
+    assert(json.parse("-9223372036854775808").stringify() == "-9223372036854775808");
+    // .kind() literal comparisons across all JSON kind names, including a
+    // non-kind literal that must compare false without being special-cased.
+    assert(json.null().kind() == "null" && json.null().kind() != "int");
+    assert(json.bool(true).kind() == "bool");
+    assert(json.int(1).kind() == "int" && json.int(1).kind() != "float");
+    assert(json.float(1.5).kind() == "float");
+    assert(json.str("x").kind() == "str");
+    assert(json.array().kind() == "array");
+    assert(json.object().kind() == "object");
+    assert("int" == json.int(2).kind());
+    assert(json.int(2).kind() != "not_a_kind");
+    // The receiver is still evaluated when the comparison is emitted directly.
+    assert(json.parse("[1]").at(0).kind() == "int");
+    assert(json.parse("9223372036854775807").stringify() == "9223372036854775807");
+    assert(json.parse("\"a\\\"b\\\\c\\nd\\re\\tf\\u0001\"").stringify() == "\"a\\\"b\\\\c\\nd\\re\\tf\\u0001\"");
+    // Key dedup spills from the parser's inline table to the heap after 16 keys.
+    var big = "{";
+    for i in 0..24 {
+        if i > 0 { big += ","; }
+        big += "\"k" + i.to_str() + "\":" + i.to_str();
+    }
+    big += "}";
+    assert(json.stringify(json.parse(big)) == big);
+    // Parser short-string cache spills after 48 unique values and still round-trips.
+    var shorts = "[";
+    for i in 0..60 {
+        if i > 0 { shorts += ","; }
+        shorts += "\"s" + i.to_str() + "\"";
+    }
+    shorts += "]";
+    assert(json.stringify(json.parse(shorts)) == shorts);
     // Valid IEEE-754 subnormal floats must still parse.
     assert(json.parse("1e-320").as_float() > 0.0);
     assert("1e-320".to_float() > 0.0);

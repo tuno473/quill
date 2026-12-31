@@ -88,3 +88,5 @@ because the solver is a deterministic script, not a real model.
 ## Limitations
 
 The scripted solver proves only that these fixtures, diagnostics, oracles, and the agent-facing CLI contract work together under a known-good deterministic policy. It is not evidence that a real LLM can solve these tasks, generalize to unseen code, or produce similar pass rates. No model benchmark claims should be inferred from this harness.
+
+Real-model runs are deliberately separate: see `bench/llm/` for the opt-in harness with its own schemas (`quill-agent-llm-eval/1` / `quill-agent-llm-result/1`), hard USD budget and non-shell tool loop. Its results are never comparable with or mixed into `quill-agent-eval/1` reports.

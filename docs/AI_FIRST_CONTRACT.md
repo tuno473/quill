@@ -179,6 +179,28 @@ Skill content is embedded in the binary at build time from the repository
 files `skills/quill/SKILL.md` and `skills/quill/references/*.md`; those files
 are the single source of truth.
 
+### 4.9 `quill lsp`
+
+`quill lsp` serves the Language Server Protocol over Content-Length stdio
+framing and exits 0 on clean shutdown or 1 on protocol/IO error. Initialize
+takes the workspace root from `rootUri`, then `workspaceFolders[0].uri`, then
+`rootPath`; only canonical `file://` URIs inside that root are accepted (no
+other schemes/hosts, NUL, or traversal). When a client omits all three, the
+workspace anchors once at the directory of the first accepted document and
+later documents outside it are rejected.
+Advertised capabilities are full-document sync (`textDocumentSync:1`), live
+diagnostics, hover, completion, definition, references and document symbols.
+
+- Buffers are overlaid by canonical path; on `didClose` the overlay is
+  dropped or restored from another open URI for the same canonical file.
+  Navigation falls back to the on-disk module only inside the workspace.
+- Hover covers keywords and declared functions; definition/references use a
+  lexical scan over the raw modules (before monomorphization/closure
+  conversion) and the overlay; document symbols list functions with
+  declaration ranges.
+- Positions and diagnostic/lint ranges are UTF-16 code units, as LSP
+  defaults require; non-BMP characters shift columns by two units.
+
 ## 5. MCP server (`quill mcp`)
 
 ### 5.1 Transport and workspace
@@ -191,7 +213,11 @@ are the single source of truth.
   the startup directory containing `quill.toml`, or the startup directory if
   none is found.
 - All tool paths are confined to the workspace. Absolute paths, `..` traversal
-  and symlink escapes are rejected.
+  and symlink escapes are rejected. On Linux each source/import/target path is
+  opened once with `O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC`, checked with `fstat`
+  (regular file, `nlink == 1`, size cap) and resolved through
+  `/proc/self/fd/<fd>`; other Unix/Windows targets keep the path pre-checks
+  plus `fstat`/`canonicalize` and therefore retain a narrow TOCTOU window.
 - The server performs no writes, spawns no subprocesses and uses no network.
 
 ### 5.2 Methods
@@ -294,7 +320,20 @@ forbidden in this phase.
   path escapes are errors. A direct symlinked source/test/build target, or any
   symlinked path component inside the owning project root (or the working
   directory when no `quill.toml` anchors it), is rejected by
-  `source_path_unsafe`, `fmt_target_unsafe` and `build_root_unsafe`.
+  `source_path_unsafe`, `fmt_target_unsafe` and `build_root_unsafe`. On Linux
+  reads use one no-follow/non-blocking descriptor plus `fstat` (regular,
+  `nlink == 1`, size cap) and `/proc/self/fd` realpath validation; non-Linux
+  targets retain documented path pre-check TOCTOU windows.
+- `fmt` reads through that single-open helper, validates syntax before
+  writing, and rewrites through an exclusive sibling temp file plus atomic
+  rename, preserving the existing mode bits and rejecting symlink, hardlink,
+  FIFO or oversized targets.
+- The user object cache is private (`0700` directories, `0600` files), reads
+  entries through one no-follow descriptor (`fstat`: regular, owner-only,
+  `nlink == 1`, at most 128 MiB), and writes via a random-suffix exclusive temp
+  plus rename. Opening the cache performs best-effort pruning: stale `.tmp.*`
+  older than 24 h, and oldest `.o` entries beyond 512 files or 256 MiB. This
+  is not a transactional hard quota; cache validation failure only recompiles.
 - Project-root discovery (CLI and MCP) only honours a regular `quill.toml`
   (a symlinked manifest, directory or FIFO is ignored, and manifest metadata
   is read from that single handle without blocking). An anchor reached through
@@ -324,15 +363,31 @@ forbidden in this phase.
 
 ## 8. Agent evaluation contract
 
-Any published agent evaluation lives in `bench/agent/` and must be:
+The offline scripted evaluation lives in `bench/agent/` (`quill-agent-eval/1`)
+and must be:
 
 - **Offline and scripted.** Deterministic, with no paid LLM calls, no model
   APIs and no network access. The manifest (`schema:"quill-agent-eval/1"`)
   labels the solver as scripted and not a real model, and names the actions,
   budgets and gated thresholds for the scripted agent.
-- **Honestly labelled.** Published claims must state that the evaluation is
-  scripted and not a real-model result. Never present scripted runs as model
-  benchmarks.
+- **Honestly labelled.** Published claims must state that the offline
+  `quill-agent-eval/1` evaluation is scripted and not a real-model result.
+  Never present scripted runs as model benchmarks.
+- **Real-model runs are separate and opt-in.** A real-model run lives in
+  `bench/llm/` with its own schemas (`quill-agent-llm-eval/1` manifest,
+  `quill-agent-llm-result/1` report), solver label
+  `llm-openai-chat-completions` and sanitized report; it must never reuse the
+  `quill-agent-eval/1` schema or be mixed with scripted results. It is run only
+  explicitly, is bounded by a pre-request hard USD budget and per-task
+  request/tool/output/token/timeout limits recorded in its manifest, and
+  exposes only allowlisted, non-shell tools (`run_quill` subcommands and
+  writes to declared project paths). `pass@1` is measured, not gated; the
+  gates check harness validity (clean tree, negative controls, zero unsafe
+  mutations, budget, completion, no API errors, output budget, no leaks,
+  report shape). Reports never store prompts, completions, tool arguments,
+  API keys or absolute host paths. The offline self-check
+  (`bench/llm/selftest.py`) runs in `scripts/validate.sh`; the real run is
+  never part of validation or CI.
 - **Preregistered.** Pass/fail thresholds and the scored tasks are recorded in
   `bench/agent/manifest.json` before the run; report against those thresholds
   without editing them after seeing results.

@@ -68,12 +68,20 @@ impl Lint {
     }
 
     /// LSP diagnostic (severity 2 = warning), 0-based line/column.
-    pub fn to_lsp_json(&self) -> String {
+    pub fn to_lsp_json(&self, text: &str) -> String {
         let l = self.span.line.saturating_sub(1);
-        let c = self.span.col.saturating_sub(1);
+        let line = text.split('\n').nth(l as usize).unwrap_or("");
+        let col = |c1: u32| -> u32 {
+            line.chars()
+                .take(c1.saturating_sub(1) as usize)
+                .map(|c| c.len_utf16() as u32)
+                .sum()
+        };
+        let c = col(self.span.col);
+        let e = col(self.span.col.saturating_add(1));
         format!(
             "{{\"range\":{{\"start\":{{\"line\":{},\"character\":{}}},\"end\":{{\"line\":{},\"character\":{}}}}},\"severity\":2,\"code\":\"{}\",\"source\":\"quill\",\"message\":\"{}\"}}",
-            l, c, l, c + 1, self.code, esc(&self.msg)
+            l, c, l, e, self.code, esc(&self.msg)
         )
     }
 }
@@ -416,6 +424,6 @@ mod tests {
         let l = &lint_program(&parse("fn main() { let x = 1; }"), "t.quill")[0];
         let j = l.to_json();
         assert!(j.contains("\"severity\":\"warning\"") && j.contains("\"code\":\"W001\""), "{}", j);
-        assert!(l.to_lsp_json().contains("\"severity\":2"));
+        assert!(l.to_lsp_json("fn main() { let x = 1; }").contains("\"severity\":2"));
     }
 }

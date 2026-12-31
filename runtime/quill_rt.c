@@ -372,6 +372,7 @@ static inline void qsb_ch(QSB *b, char c) {
     b->buf->data[b->len++] = c;
 }
 static void qsb_i64(QSB *b, int64_t v) {
+    if (v >= 0 && v < 10) { qsb_ch(b, (char)('0' + v)); return; }
     char t[24];
     int i = 0;
     uint64_t u = v < 0 ? (uint64_t)0 - (uint64_t)v : (uint64_t)v;
@@ -4486,25 +4487,37 @@ typedef struct {
        values share one immutable QStr instead of allocating one per token. */
     QStr vals[64];
     int64_t vals_len;
+    uint64_t vals_mask;
+    /* Key dedup table for ordinary documents: keep the first 16 slots on
+       the parser frame so parse/free does not malloc a table per call. */
+    QStr keys_inline[16];
+    bool keys_heap;
 } QJP;
 
 static void qjp_keys_free(QJP *s) {
-    for (int64_t i = 0; i < 64; i++) {
-        if (s->vals[i]) q_str_release(s->vals[i]);
-        s->vals[i] = NULL;
-    }
+    uint32_t lo = (uint32_t)s->vals_mask;
+    uint32_t hi = (uint32_t)(s->vals_mask >> 32);
+    while (lo) { int i = q_ctz32(lo); lo &= lo - 1; if (s->vals[i]) q_str_release(s->vals[i]); s->vals[i] = NULL; }
+    while (hi) { int i = 32 + q_ctz32(hi); hi &= hi - 1; if (s->vals[i]) q_str_release(s->vals[i]); s->vals[i] = NULL; }
+    s->vals_mask = 0;
     s->vals_len = 0;
     if (!s->keys) return;
     for (int64_t i = 0; i < s->keys_cap; i++)
         if (s->keys[i]) q_str_release(s->keys[i]);
-    free(s->keys);
+    if (s->keys_heap) free(s->keys);
     s->keys = NULL;
     s->keys_cap = 0;
     s->keys_len = 0;
+    s->keys_heap = false;
 }
 
 static void qjp_keys_grow(QJP *s) {
-    int64_t ncap = s->keys_cap ? q_mul_checked(s->keys_cap, 2) : 16;
+    if (!s->keys) {
+        s->keys = s->keys_inline;
+        s->keys_cap = 16;
+        return;
+    }
+    int64_t ncap = q_mul_checked(s->keys_cap, 2);
     QStr *nt = (QStr *)calloc((size_t)ncap, sizeof(QStr));
     if (!nt) oom();
     uint64_t mask = (uint64_t)(ncap - 1);
@@ -4515,9 +4528,10 @@ static void qjp_keys_grow(QJP *s) {
         while (nt[h]) h = (h + 1) & mask;
         nt[h] = k;
     }
-    free(s->keys);
+    if (s->keys_heap) free(s->keys);
     s->keys = nt;
     s->keys_cap = ncap;
+    s->keys_heap = true;
 }
 
 static QStr qjp_key_raw(QJP *s, const char *data, int64_t len) {
@@ -4688,6 +4702,7 @@ static QStr qjp_intern_short(QJP *s, QStr v) {
         h = (h + 1) & mask;
     }
     s->vals[h] = v; /* cache owns this reference until parse cleanup */
+    s->vals_mask |= 1ULL << h;
     s->vals_len++;
     return q_str_retain(v);
 }
@@ -4983,7 +4998,7 @@ QUILL_EXPORT bool q_json_is_valid(QStr s) {
 Q_NOINLINE QUILL_EXPORT QJson *q_json_try_parse(QStr s, QStr *err) {
     if (err) *err = NULL;
     if (s == NULL) q_panic_c("json string must not be NULL", 0);
-    QJP p = { s->data, s->data, s->data + s->len, false, {0}, NULL, 0, 0, {0}, 0 };
+    QJP p = { s->data, s->data, s->data + s->len, false, {0}, NULL, 0, 0, {0}, 0, 0, {0}, false };
     QJson *j = qjp_value(&p, 0);
     if (!j) {
         qjp_keys_free(&p);
@@ -5015,44 +5030,55 @@ Q_NOINLINE QUILL_EXPORT QJson *q_json_parse(QStr s) {
     return j;
 }
 
-static void qsb_json_escape(QSB *b, const char *p, int64_t n) {
-    int64_t run = 0;
+static const unsigned char q_json_esc_tbl[256] = {
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
+static inline int q_json_esc_class(unsigned char c) {
+    return (int)q_json_esc_tbl[c] | (int)(c >> 7);
+}
+Q_ALWAYS_INLINE void qsb_json_escape(QSB *b, const char *p, int64_t n) {
+    int64_t start = 0;
     for (int64_t i = 0; i < n;) {
         unsigned char c = (unsigned char)p[i];
+        if (!q_json_esc_class(c)) { i++; continue; }
         if (c < 0x80) {
-            if (c == '"' || c == '\\' || c == '\n' || c == '\r' || c == '\t' || c < 0x20) {
-                if (run) { qsb_put(b, p + i - run, run); run = 0; }
-                switch (c) {
-                    case '"': qsb_put(b, "\\\"", 2); break;
-                    case '\\': qsb_put(b, "\\\\", 2); break;
-                    case '\n': qsb_put(b, "\\n", 2); break;
-                    case '\r': qsb_put(b, "\\r", 2); break;
-                    case '\t': qsb_put(b, "\\t", 2); break;
-                    default: {
-                        char ubuf[8];
-                        int un = snprintf(ubuf, sizeof ubuf, "\\u%04x", c);
-                        qsb_put(b, ubuf, un);
-                        break;
-                    }
+            if (i > start) qsb_put(b, p + start, i - start);
+            switch (c) {
+                case '"': qsb_put(b, "\\\"", 2); break;
+                case '\\': qsb_put(b, "\\\\", 2); break;
+                case '\n': qsb_put(b, "\\n", 2); break;
+                case '\r': qsb_put(b, "\\r", 2); break;
+                case '\t': qsb_put(b, "\\t", 2); break;
+                default: {
+                    char ubuf[8];
+                    int un = snprintf(ubuf, sizeof ubuf, "\\u%04x", c);
+                    qsb_put(b, ubuf, un);
+                    break;
                 }
-            } else {
-                run++;
             }
             i++;
+            start = i;
         } else {
             uint32_t cp = 0;
             int k = q_utf8_decode_one((const unsigned char *)p + i, n - i, &cp);
             if (k <= 0) {
-                if (run) { qsb_put(b, p + i - run, run); run = 0; }
+                if (i > start) qsb_put(b, p + start, i - start);
                 qsb_put(b, "\\ufffd", 6);
                 i++;
+                start = i;
             } else {
-                run += k;
                 i += k;
             }
         }
     }
-    if (run) qsb_put(b, p + n - run, run);
+    if (n > start) qsb_put(b, p + start, n - start);
 }
 
 static void qsb_indent(QSB *b, int depth) {

@@ -122,6 +122,60 @@ check_rc "legitimate imports binary runs" 0 run_proj "$T" run
 check_grep "legitimate imports output is correct" "legit=18"
 check_no_grep "legitimate imports are not a panic" "panicked"
 
+echo "== Hard-linked and FIFO imports are refused without blocking =="
+T="$WORK/hardlink"; new_project "$T"
+if ln "$OUTSIDE" "$T/src/hard.quill" 2>/dev/null; then
+    printf '%s\n' 'import "hard" as o;' 'fn main() { println("out=", o.secret()); }' > "$T/src/main.quill"
+    check_nonzero "hard-linked import build is refused" run_proj "$T" build
+    check_grep "hard-linked import diagnostic mentions project root" "project root"
+    check_grep "hard-linked import diagnostic names the import" "import 'hard'"
+    check_no_grep "hard-linked import is not a panic" "panicked"
+    check_nonzero "hard-linked import run is refused" run_proj "$T" run
+    check_no_grep "hard-linked import does not leak external source" "out="
+    check_no_grep "hard-linked import run is not a panic" "panicked"
+else
+    echo "skip - cannot create hard link on this platform"
+fi
+
+T="$WORK/hardlink-entry"; new_project "$T"
+if ln "$OUTSIDE" "$T/src/main.quill" 2>/dev/null; then
+    printf 'fn main() {}\n' > "$T/src/unused.quill"
+    check_nonzero "hard-linked source entry build is refused" run_proj "$T" build src/main.quill
+    check_grep "hard-linked source entry diagnostic mentions hard-linked" "refusing hard-linked file"
+    check_no_grep "hard-linked source entry is not a panic" "panicked"
+else
+    echo "skip - cannot create hard link on this platform"
+fi
+
+T="$WORK/fifo-import"; new_project "$T"
+if mkfifo "$T/src/pipe.quill" 2>/dev/null; then
+    printf '%s\n' 'import "pipe" as o;' 'fn main() { println("out=", o.secret()); }' > "$T/src/main.quill"
+    (cd "$T" && timeout 10 "$QUILL" build) >"$WORK/last.out" 2>&1
+    rc=$?
+    if [ "$rc" -eq 124 ]; then
+        fail "FIFO import blocked the build"
+    elif [ "$rc" -ne 0 ]; then
+        pass "FIFO import is refused without blocking (rc=$rc)"
+    else
+        fail "FIFO import was accepted"
+    fi
+    check_grep "FIFO import diagnostic rejects the import" "project root"
+    check_no_grep "FIFO import is not a panic" "panicked"
+    (cd "$T" && timeout 10 "$QUILL" run) >"$WORK/last.out" 2>&1
+    rrc=$?
+    if [ "$rrc" -eq 124 ]; then
+        fail "FIFO import run blocked"
+    elif [ "$rrc" -ne 0 ]; then
+        pass "FIFO import run is refused without blocking (rc=$rrc)"
+    else
+        fail "FIFO import run was accepted"
+    fi
+    check_no_grep "FIFO import does not leak external source" "out="
+    check_no_grep "FIFO import run is not a panic" "panicked"
+else
+    echo "skip - mkfifo unavailable"
+fi
+
 echo "== CMP2-03 PoC is blocked =="
 POC="$ROOT/redteam/post/compiler/pocs/cmp2-03-import-path-traversal/repro.py"
 if [ -f "$POC" ]; then

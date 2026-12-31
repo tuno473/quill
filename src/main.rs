@@ -479,6 +479,173 @@ fn canonical_root(root: &Path) -> PathBuf {
     fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())
 }
 
+pub(crate) const MAX_SOURCE_BYTES: u64 = 16 * 1024 * 1024;
+
+fn source_io_err(kind: std::io::ErrorKind, msg: String) -> std::io::Error {
+    std::io::Error::new(kind, msg)
+}
+
+// Single-open read path for source files: reject a final symlink, a
+// non-regular file (FIFO/device/directory), extra hard links on Unix, and
+// oversized inputs before any bytes are read.
+fn open_source_fd(path: &Path) -> std::io::Result<fs::File> {
+    if is_symlink_path(path) {
+        return Err(source_io_err(
+            std::io::ErrorKind::InvalidData,
+            format!("refusing symbolic link '{}'", display_rel(path)),
+        ));
+    }
+    #[cfg(unix)]
+    let file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        // O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC. Platforms without known
+        // flag values fall back to the lstat precheck above and fstat below.
+        // shortcut: non-Linux ancestor-swap race relies on walk_path/canonicalize
+        // and the post-open fd check in fd_real_path.
+        fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(
+                crate::cache::O_NOFOLLOW | crate::cache::O_NONBLOCK | crate::cache::O_CLOEXEC,
+            )
+            .open(path)?
+    };
+    #[cfg(not(unix))]
+    let file = {
+        // shortcut: non-Unix keeps the existing lstat check and fstat below;
+        // there is no O_NOFOLLOW equivalent to close the final-component race.
+        let md = fs::symlink_metadata(path)?;
+        if md.file_type().is_symlink() {
+            return Err(source_io_err(
+                std::io::ErrorKind::InvalidData,
+                format!("refusing symbolic link '{}'", display_rel(path)),
+            ));
+        }
+        if !md.is_file() {
+            return Err(source_io_err(
+                std::io::ErrorKind::InvalidData,
+                format!("refusing non-regular file '{}'", display_rel(path)),
+            ));
+        }
+        fs::File::open(path)?
+    };
+    let md = file.metadata()?;
+    if !md.is_file() {
+        return Err(source_io_err(
+            std::io::ErrorKind::InvalidData,
+            format!("refusing non-regular file '{}'", display_rel(path)),
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if md.nlink() != 1 {
+            return Err(source_io_err(
+                std::io::ErrorKind::InvalidData,
+                format!("refusing hard-linked file '{}'", display_rel(path)),
+            ));
+        }
+    }
+    if md.len() > MAX_SOURCE_BYTES {
+        return Err(source_io_err(
+            std::io::ErrorKind::InvalidData,
+            format!("refusing oversized source '{}'", display_rel(path)),
+        ));
+    }
+    Ok(file)
+}
+
+// Resolve the physical path of an already-open fd. Linux uses /proc so an
+// ancestor swapped after path checks cannot redirect the read; other
+// platforms fall back to canonicalize(path) (see shortcut in open_source_fd).
+fn fd_real_path(file: &fs::File, path: &Path) -> std::io::Result<PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        use std::os::unix::io::AsRawFd;
+        let link = format!("/proc/self/fd/{}", file.as_raw_fd());
+        if let Ok(real) = fs::read_link(&link) {
+            let fmd = file.metadata().ok();
+            let live_here = match (fmd.as_ref(), fs::metadata(&real).ok().as_ref()) {
+                (Some(a), Some(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+                _ => false,
+            };
+            // The kernel appends " (deleted)" to unlinked entries; a live file
+            // legitimately named that way still matches its own dev/ino.
+            if !live_here && real.to_string_lossy().ends_with(" (deleted)") {
+                return Err(source_io_err(
+                    std::io::ErrorKind::NotFound,
+                    format!("refusing deleted source '{}'", display_rel(path)),
+                ));
+            }
+            return Ok(fs::canonicalize(&real).unwrap_or(real));
+        }
+        // Fallback when /proc is unavailable: compare the fd identity with
+        // the canonicalized path before trusting it.
+        let canon = fs::canonicalize(path)?;
+        let pmd = fs::metadata(&canon)?;
+        let fmd = file.metadata()?;
+        if pmd.dev() != fmd.dev() || pmd.ino() != fmd.ino() {
+            return Err(source_io_err(
+                std::io::ErrorKind::PermissionDenied,
+                format!("refusing changed source '{}'", display_rel(path)),
+            ));
+        }
+        Ok(canon)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = file;
+        Ok(fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()))
+    }
+}
+
+pub(crate) struct OpenedSource {
+    pub(crate) file: fs::File,
+    pub(crate) real: PathBuf,
+}
+
+fn open_source_in_root(path: &Path, root: &Path) -> std::io::Result<OpenedSource> {
+    let file = open_source_fd(path)?;
+    let real = fd_real_path(&file, path)?;
+    let canon_root = canonical_root(root);
+    // Linux verifies the open fd's real path; other platforms verify the
+    // canonicalized path (with the documented ancestor-swap residual).
+    if !path_within_root(&canon_root, &real) {
+        return Err(source_io_err(
+            std::io::ErrorKind::PermissionDenied,
+            format!("refusing to read '{}' outside project root", display_rel(path)),
+        ));
+    }
+    Ok(OpenedSource { file, real })
+}
+
+fn read_opened_source(file: &mut fs::File) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut buf = Vec::new();
+    file.take(MAX_SOURCE_BYTES + 1).read_to_end(&mut buf)?;
+    if buf.len() as u64 > MAX_SOURCE_BYTES {
+        return Err(source_io_err(
+            std::io::ErrorKind::InvalidData,
+            "refusing oversized source".to_string(),
+        ));
+    }
+    String::from_utf8(buf).map_err(|_| {
+        source_io_err(
+            std::io::ErrorKind::InvalidData,
+            "refusing non-UTF-8 source".to_string(),
+        )
+    })
+}
+
+pub(crate) fn read_source_in_root(
+    path: &Path,
+    root: &Path,
+) -> std::io::Result<(PathBuf, String)> {
+    let mut opened = open_source_in_root(path, root)?;
+    let src = read_opened_source(&mut opened.file)?;
+    Ok((opened.real, src))
+}
+
 // Absolutize `path` against the current directory WITHOUT collapsing `..`.
 // The OS resolves a symlink component before a following `..`, so lexical
 // normalization inspects a different path than the kernel does.
@@ -669,9 +836,10 @@ pub(crate) fn load_programs_overlay(
 ) -> Result<Vec<(String, Program, String)>, Vec<Diagnostic>> {
     let mut out: Vec<(String, Program, String)> = Vec::new();
     let mut seen: HashMap<String, PathBuf> = HashMap::new();
-    let mut stack = vec![(entry.to_path_buf(), String::new())];
+    let mut stack: Vec<(PathBuf, String, Option<String>)> =
+        vec![(entry.to_path_buf(), String::new(), None)];
     let canon_root = canonical_root(root);
-    while let Some((file, module)) = stack.pop() {
+    while let Some((file, module, preloaded)) = stack.pop() {
         if let Some(prev) = seen.get(&module) {
             if prev != &file {
                 return Err(vec![Diagnostic {
@@ -690,25 +858,63 @@ pub(crate) fn load_programs_overlay(
             continue;
         }
         seen.insert(module.clone(), file.clone());
-        let canon = fs::canonicalize(&file).unwrap_or_else(|_| file.clone());
         let t_read = std::time::Instant::now();
-        let src = if let Some(buf) = overlay.get(&canon) {
-            buf.clone()
+        let (file, src) = if let Some(src) = preloaded {
+            (file, src)
         } else {
-            match fs::read_to_string(&file) {
-                Ok(s) => s,
-                Err(e) => {
-                    return Err(vec![Diagnostic {
-                        code: "E000",
-                        msg: format!(
-                            "cannot read '{}': {}",
-                            relative_path(&canon_root, &file.to_string_lossy()),
-                            e
-                        ),
-                        span: lexer::Span { start: 0, end: 0, line: 1, col: 1 },
-                        hint: None,
-                        file: file.to_string_lossy().to_string(),
-                    }]);
+            let canon_hint = fs::canonicalize(&file).ok();
+            let overlay_buf = canon_hint
+                .as_ref()
+                .and_then(|c| overlay.get(c))
+                .or_else(|| overlay.get(&file));
+            if let Some(buf) = overlay_buf {
+                // Unsaved editor buffer: still verify the on-disk entry (if
+                // any) stays inside the root before trusting the path.
+                if file.exists() {
+                    if let Err(e) = open_source_in_root(&file, &canon_root) {
+                        return Err(vec![Diagnostic {
+                            code: "E000",
+                            msg: format!(
+                                "cannot read '{}': {}",
+                                relative_path(&canon_root, &file.to_string_lossy()),
+                                e
+                            ),
+                            span: lexer::Span { start: 0, end: 0, line: 1, col: 1 },
+                            hint: None,
+                            file: file.to_string_lossy().to_string(),
+                        }]);
+                    }
+                } else {
+                    let raw = raw_abs(&file);
+                    if !path_within_root(&canon_root, &raw)
+                        && !path_within_root(&canon_root, &lexical_normalize(&raw))
+                    {
+                        return Err(vec![Diagnostic {
+                            code: "E020",
+                            msg: format!("refusing to read '{}' outside project root", relative_path(&canon_root, &file.to_string_lossy())),
+                            span: lexer::Span { start: 0, end: 0, line: 1, col: 1 },
+                            hint: Some("sources must stay within the project root".to_string()),
+                            file: file.to_string_lossy().to_string(),
+                        }]);
+                    }
+                }
+                (canon_hint.unwrap_or(file), buf.clone())
+            } else {
+                match read_source_in_root(&file, &canon_root) {
+                    Ok((real, s)) => (real, s),
+                    Err(e) => {
+                        return Err(vec![Diagnostic {
+                            code: "E000",
+                            msg: format!(
+                                "cannot read '{}': {}",
+                                relative_path(&canon_root, &file.to_string_lossy()),
+                                e
+                            ),
+                            span: lexer::Span { start: 0, end: 0, line: 1, col: 1 },
+                            hint: None,
+                            file: file.to_string_lossy().to_string(),
+                        }]);
+                    }
                 }
             }
         };
@@ -721,7 +927,7 @@ pub(crate) fn load_programs_overlay(
         if !tdiags.is_empty() {
             return Err(tdiags);
         }
-        let dir = file.parent().unwrap_or(root).to_path_buf();
+        let dir = file.parent().unwrap_or(&canon_root).to_path_buf();
         for (path, _alias, isp) in &prog.imports {
             if BUILTIN_MODULES.contains(&path.as_str()) {
                 continue;
@@ -740,32 +946,40 @@ pub(crate) fn load_programs_overlay(
             let candidates = [
                 dir.join(format!("{}.quill", path)),
                 dir.join(path).join("mod.quill"),
-                root.join("src").join(format!("{}.quill", path)),
+                canon_root.join("src").join(format!("{}.quill", path)),
             ];
-            let mut cand: Option<PathBuf> = None;
+            let mut cand: Option<(PathBuf, String)> = None;
             for c in candidates {
-                if !c.exists() {
-                    continue;
-                }
-                let real = match fs::canonicalize(&c) {
-                    Ok(r) => r,
-                    Err(e) => {
-                        return Err(vec![Diagnostic {
-                            code: "E020",
-                            msg: format!("cannot resolve module '{}': {}", path, e),
-                            span: *isp,
-                            hint: None,
-                            file: file_str.clone(),
-                        }]);
+                match open_source_in_root(&c, &canon_root) {
+                    Ok(mut opened) => {
+                        let real = opened.real.clone();
+                        if !path_within_root(&canon_root, &real) {
+                            return Err(vec![escape_diag()]);
+                        }
+                        let src = if let Some(buf) = overlay.get(&real) {
+                            buf.clone()
+                        } else {
+                            match read_opened_source(&mut opened.file) {
+                                Ok(s) => s,
+                                Err(e) => {
+                                    return Err(vec![Diagnostic {
+                                        code: "E000",
+                                        msg: format!("cannot read module '{}': {}", path, e),
+                                        span: *isp,
+                                        hint: None,
+                                        file: file_str.clone(),
+                                    }]);
+                                }
+                            }
+                        };
+                        cand = Some((real, src));
+                        break;
                     }
-                };
-                if !path_within_root(&canon_root, &real) {
-                    return Err(vec![escape_diag()]);
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(_) => return Err(vec![escape_diag()]),
                 }
-                cand = Some(c);
-                break;
             }
-            let Some(cand) = cand else {
+            let Some((real, src)) = cand else {
                 return Err(vec![Diagnostic {
                     code: "E020",
                     msg: format!("cannot find module '{}'", path),
@@ -775,7 +989,7 @@ pub(crate) fn load_programs_overlay(
                 }]);
             };
             let stem = path.rsplit('/').next().unwrap_or(path).trim_end_matches(".quill").to_string();
-            stack.push((cand, stem));
+            stack.push((real, stem, Some(src)));
         }
         out.push((module, prog, file.to_string_lossy().to_string()));
     }
@@ -995,6 +1209,11 @@ fn create_new_private(path: &Path) -> std::io::Result<fs::File> {
     {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
+        #[cfg(target_os = "linux")]
+        {
+            // O_CREAT|O_EXCL from create_new plus O_NOFOLLOW|O_CLOEXEC.
+            opts.custom_flags(0o2400000);
+        }
     }
     let f = opts.open(path)?;
     #[cfg(unix)]
@@ -1209,7 +1428,7 @@ fn check_runtime_symbol_collisions(cc: &str, rt_obj: &Path, names: &[String]) ->
 // place, so readers never observe a truncated file and a crashed build cannot
 // leave a file that looks complete. `rename` replaces the destination
 // atomically on POSIX and Windows without following a symlink at the target.
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+fn write_atomic_mode(path: &Path, bytes: &[u8], perms: Option<fs::Permissions>) -> Result<(), String> {
     if is_symlink_path(path) {
         return Err(format!("refusing to replace symlink {}", path.display()));
     }
@@ -1223,6 +1442,13 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
                     drop(f);
                     let _ = fs::remove_file(&tmp);
                     return Err(format!("cannot write {}: {}", tmp.display(), e));
+                }
+                if let Some(p) = &perms {
+                    if let Err(e) = f.set_permissions(p.clone()) {
+                        drop(f);
+                        let _ = fs::remove_file(&tmp);
+                        return Err(format!("cannot preserve permissions on {}: {}", tmp.display(), e));
+                    }
                 }
                 drop(f);
                 if let Err(e) = fs::rename(&tmp, path) {
@@ -1239,6 +1465,10 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         }
     }
     Err(format!("cannot create unique temporary for {}: {}", path.display(), last_err))
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    write_atomic_mode(path, bytes, None)
 }
 
 #[cfg(unix)]
@@ -1329,26 +1559,90 @@ impl Drop for TempDirGuard {
     }
 }
 
-fn ensure_runtime(cache: &Path) -> Result<PathBuf, String> {
+#[derive(Clone, Copy)]
+struct CacheDirId {
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+fn pin_cache_dir(cache: &Path) -> Result<CacheDirId, String> {
     if is_symlink_path(cache) {
         return Err(format!("refusing symlinked cache directory {}", cache.display()));
     }
     fs::create_dir_all(cache).map_err(|e| format!("cannot create {}: {}", cache.display(), e))?;
+    let md = fs::symlink_metadata(cache)
+        .map_err(|e| format!("cannot inspect {}: {}", cache.display(), e))?;
+    if md.file_type().is_symlink() || !md.is_dir() {
+        return Err(format!("refusing non-directory cache {}", cache.display()));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(CacheDirId { dev: md.dev(), ino: md.ino() })
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(CacheDirId {})
+    }
+}
+
+fn verify_cache_dir(cache: &Path, id: &CacheDirId) -> Result<(), String> {
+    // shortcut: check-before-write leaves a tiny TOCTOU window between the
+    // inode check and rename; a full dirfd/openat/renameat rewrite would close
+    // it. A swapped symlink still never makes rename follow the destination
+    // symlink, and the check rejects directory replacement before each write.
+    let md = fs::symlink_metadata(cache)
+        .map_err(|e| format!("cannot inspect {}: {}", cache.display(), e))?;
+    if md.file_type().is_symlink() || !md.is_dir() {
+        return Err(format!("refusing changed cache directory {}", cache.display()));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if md.dev() != id.dev || md.ino() != id.ino {
+            return Err(format!("refusing changed cache directory {}", cache.display()));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = id;
+    Ok(())
+}
+
+fn read_runtime_source(p: &Path, cache: &Path) -> Result<Option<String>, String> {
+    if is_symlink_path(p) {
+        return Err(format!("refusing symlinked runtime source in {}", cache.display()));
+    }
+    match open_source_in_root(p, cache) {
+        Ok(mut opened) => match read_opened_source(&mut opened.file) {
+            Ok(s) => Ok(Some(s)),
+            Err(e) => Err(format!("refusing unsafe runtime source in {}: {}", cache.display(), e)),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("refusing unsafe runtime source in {}: {}", cache.display(), e)),
+    }
+}
+
+fn ensure_runtime(cache: &Path, id: &CacheDirId) -> Result<PathBuf, String> {
+    verify_cache_dir(cache, id)?;
     let h = cache.join("quill_rt.h");
     let c = cache.join("quill_rt.c");
     if is_symlink_path(&h) || is_symlink_path(&c) {
         return Err(format!("refusing symlinked runtime source in {}", cache.display()));
     }
-    let need = |p: &Path, content: &str| -> bool {
-        match fs::read_to_string(p) {
-            Ok(old) => old != content,
-            Err(_) => true,
+    let need = |p: &Path, content: &str| -> Result<bool, String> {
+        match read_runtime_source(p, cache)? {
+            Some(old) => Ok(old != content),
+            None => Ok(true),
         }
     };
-    if need(&h, RT_H) {
+    if need(&h, RT_H)? {
+        verify_cache_dir(cache, id)?;
         write_atomic(&h, RT_H.as_bytes())?;
     }
-    if need(&c, RT_C) {
+    if need(&c, RT_C)? {
+        verify_cache_dir(cache, id)?;
         write_atomic(&c, RT_C.as_bytes())?;
     }
     Ok(cache.to_path_buf())
@@ -1450,12 +1744,23 @@ fn build_binary(entry: &Path, root: &Path, flags: &Flags, quiet: bool) -> Result
             return Err(1);
         }
     };
-    if let Err(e) = ensure_runtime(&cache) {
+    let cache_id = match pin_cache_dir(&cache) {
+        Ok(id) => id,
+        Err(e) => {
+            eprintln!("error: {}", e);
+            return Err(1);
+        }
+    };
+    if let Err(e) = ensure_runtime(&cache, &cache_id) {
         eprintln!("error: {}", e);
         return Err(1);
     }
     let stem = entry.file_stem().and_then(|s| s.to_str()).unwrap_or("main");
     let gen_c = cache.join(format!("{}.c", stem));
+    if let Err(e) = verify_cache_dir(&cache, &cache_id) {
+        eprintln!("error: {}", e);
+        return Err(1);
+    }
     if let Err(e) = write_atomic(&gen_c, c_src.as_bytes()) {
         eprintln!("error: {}", e);
         return Err(1);
@@ -1790,6 +2095,10 @@ fn build_binary(entry: &Path, root: &Path, flags: &Flags, quiet: bool) -> Result
     }
     // Link into a temporary and rename so a concurrent reader never sees a
     // partially linked executable at the final path.
+    if let Err(e) = verify_cache_dir(&cache, &cache_id) {
+        eprintln!("error: {}", e);
+        return Err(1);
+    }
     let bin_tmp = tmp_path_for(&bin);
     cmd.arg("-o").arg(&bin_tmp);
     if !cfg!(windows) {
@@ -1818,13 +2127,20 @@ fn build_binary(entry: &Path, root: &Path, flags: &Flags, quiet: bool) -> Result
         eprintln!("error: refusing symlinked build output {}", bin_tmp.display());
         return Err(1);
     }
+    if let Err(e) = verify_cache_dir(&cache, &cache_id) {
+        let _ = fs::remove_file(&bin_tmp);
+        eprintln!("error: {}", e);
+        return Err(1);
+    }
     if let Err(e) = fs::rename(&bin_tmp, &bin) {
         let _ = fs::remove_file(&bin_tmp);
         eprintln!("error: cannot write binary {}: {}", bin.display(), e);
         return Err(1);
     }
     if !flags.emit_c {
+        if verify_cache_dir(&cache, &cache_id).is_ok() {
         let _ = fs::remove_file(&gen_c);
+        }
     }
     prof::report("cc_compile_link", t_cc_link);
     prof::report("BUILD_TOTAL", t_total);
@@ -2431,6 +2747,29 @@ fn cmd_test(args: &[String]) -> i32 {
     if failed > 0 { 1 } else { 0 }
 }
 
+fn fmt_target_still_safe(file: &Path, opened_md: &fs::Metadata) -> Result<(), String> {
+    let rel = display_rel(file);
+    let md = fs::symlink_metadata(file)
+        .map_err(|e| format!("cannot inspect '{}': {}", rel, e))?;
+    if md.file_type().is_symlink() {
+        return Err(format!("refusing to format symbolic link '{}'", rel));
+    }
+    if !md.is_file() {
+        return Err(format!("refusing to format non-regular file '{}'", rel));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if md.nlink() != 1 {
+            return Err(format!("refusing to format hard-linked file '{}'", rel));
+        }
+        if md.dev() != opened_md.dev() || md.ino() != opened_md.ino() {
+            return Err(format!("refusing to format changed target '{}'", rel));
+        }
+    }
+    Ok(())
+}
+
 fn cmd_fmt(args: &[String]) -> i32 {
     let flags = match parse_flags(args, false, &["--json", "--check"]) {
         Ok(f) => f,
@@ -2453,9 +2792,26 @@ fn cmd_fmt(args: &[String]) -> i32 {
         eprintln!("error: {}", msg);
         return 1;
     }
-    let Ok(src) = fs::read_to_string(&file) else {
-        eprintln!("error: cannot read {}", rel);
-        return 1;
+    let mut opened = match open_source_in_root(&file, &proj) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("error: cannot read {}: {}", rel, e);
+            return 1;
+        }
+    };
+    let opened_md = match opened.file.metadata() {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("error: cannot read {}: {}", rel, e);
+            return 1;
+        }
+    };
+    let src = match read_opened_source(&mut opened.file) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("error: cannot read {}: {}", rel, e);
+            return 1;
+        }
     };
     if let Err(errs) = lex_and_parse(&src, &file.to_string_lossy()) {
         report_errors(&errs, &file.to_string_lossy(), flags.json);
@@ -2479,7 +2835,31 @@ fn cmd_fmt(args: &[String]) -> i32 {
         return if changed { 1 } else { 0 };
     }
     if changed {
-        if let Err(e) = fs::write(&file, &formatted) {
+        if let Err(e) = fmt_target_still_safe(&file, &opened_md) {
+            eprintln!("error: {}", e);
+            return 1;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if opened_md.permissions().mode() & 0o200 == 0 {
+                eprintln!("error: cannot write {}: permission denied", rel);
+                return 1;
+            }
+        }
+        #[cfg(not(unix))]
+        if opened_md.permissions().readonly() {
+            eprintln!("error: cannot write {}: permission denied", rel);
+            return 1;
+        }
+        #[cfg(unix)]
+        let perms = {
+            use std::os::unix::fs::PermissionsExt;
+            Some(fs::Permissions::from_mode(opened_md.permissions().mode() & 0o7777))
+        };
+        #[cfg(not(unix))]
+        let perms = Some(opened_md.permissions());
+        if let Err(e) = write_atomic_mode(&file, formatted.as_bytes(), perms) {
             eprintln!("error: cannot write {}: {}", rel, e);
             return 1;
         }
@@ -2544,8 +2924,8 @@ fn cmd_ast(args: &[String]) -> i32 {
         eprintln!("error: {}", msg);
         return 1;
     }
-    let Ok(src) = fs::read_to_string(&file) else {
-        let proj = entry_project_root(&file, &root);
+    let proj = entry_project_root(&file, &root);
+    let Ok((_real, src)) = read_source_in_root(&file, &proj) else {
         eprintln!("error: cannot read {}", relative_path(&proj, &file.to_string_lossy()));
         return 1;
     };
@@ -2776,29 +3156,11 @@ pub(crate) fn diagnostics_report_json(
     )
 }
 
-// Open the manifest once and read it from that handle: no symlink follow, no
-// blocking on a FIFO, and no TOCTOU between the type check and the read.
-// shortcut: O_NOFOLLOW|O_NONBLOCK are per-OS constants (Linux vs BSD/macOS);
-// other Unixes fall back to the lstat gate plus a handle type check, which
-// keeps only a tiny residual race. Windows uses the lstat gate alone.
-fn open_manifest(path: &Path) -> Option<fs::File> {
-    #[cfg(unix)]
-    let file = {
-        use std::os::unix::fs::OpenOptionsExt;
-        let flags: i32 = if cfg!(target_os = "linux") { 0o400000 | 0o4000 } else { 0x0100 | 0x0004 };
-        fs::OpenOptions::new().read(true).custom_flags(flags).open(path).ok()?
-    };
-    #[cfg(not(unix))]
-    let file = {
-        if !fs::symlink_metadata(path).map(|m| m.file_type().is_file()).unwrap_or(false) {
-            return None;
-        }
-        fs::File::open(path).ok()?
-    };
-    if !file.metadata().ok()?.is_file() {
-        return None;
-    }
-    Some(file)
+// Open the manifest through the shared single-open source helper: rejects
+// symlinks, FIFOs/devices, hard links and oversized files, and on Linux
+// verifies the open fd stays inside the project root.
+fn open_manifest(path: &Path, root: &Path) -> Option<fs::File> {
+    open_source_in_root(path, root).ok().map(|o| o.file)
 }
 
 pub(crate) fn manifest_meta(root: &Path) -> (String, String) {
@@ -2811,9 +3173,8 @@ pub(crate) fn manifest_meta(root: &Path) -> (String, String) {
     let manifest = root.join("quill.toml");
     // Manifest metadata is optional, but a symlinked or non-regular manifest
     // must never make a tool read outside the workspace (or block on a FIFO).
-    if let Some(mut handle) = open_manifest(&manifest) {
-        let mut toml = String::new();
-        if std::io::Read::read_to_string(&mut handle, &mut toml).is_ok() {
+    if let Some(mut handle) = open_manifest(&manifest, root) {
+        if let Ok(toml) = read_opened_source(&mut handle) {
             let mut in_pkg = false;
             for line in toml.lines() {
                 let t = line.trim();
@@ -2856,7 +3217,11 @@ fn list_project_quill_files(root: &Path, sub: &str) -> Vec<String> {
             if p.is_dir() {
                 stack.push(p);
             } else if p.extension().and_then(|s| s.to_str()) == Some("quill") {
-                out.push(relative_path(root, &p.to_string_lossy()));
+                // Never list a source that the single-open reader rejects
+                // (symlink/hard link/FIFO/outside the project root).
+                if open_source_in_root(&p, root).is_ok() {
+                    out.push(relative_path(root, &p.to_string_lossy()));
+                }
             }
         }
     }
@@ -2949,7 +3314,15 @@ pub(crate) fn context_json(entry: &Path, root: &Path, loaded: &[(String, Program
     let mut mods: Vec<String> = Vec::new();
     let (mut nf, mut ns, mut ne) = (0usize, 0usize, 0usize);
     for (m, prog, file) in loaded {
-        let raw_text = fs::read_to_string(file).unwrap_or_default();
+        // Re-open each module through the confined single-open helper; never
+        // follow a path string that may have been swapped after loading.
+        let raw_text = if file.is_empty() {
+            String::new()
+        } else {
+            read_source_in_root(Path::new(file), root)
+                .map(|(_, s)| s)
+                .unwrap_or_default()
+        };
         let lines = raw_text.lines().count();
         let raw_prog = lex_and_parse(&raw_text, file).ok();
         let p = raw_prog.as_ref().unwrap_or(prog);
@@ -3991,6 +4364,178 @@ mod import_security_tests {
         let trav_err = load_programs(&trav, &proj).expect_err("traversal import must fail");
         assert_eq!(trav_err[0].code, "E020");
 
+        let _ = fs::remove_dir_all(&base);
+    }
+}
+
+#[cfg(test)]
+mod hardening_tests {
+    use super::*;
+
+    fn mkproj() -> PathBuf {
+        let base = env::temp_dir().join(format!("quill_hardening_{}", unique_suffix()));
+        let proj = base.join("proj");
+        fs::create_dir_all(proj.join("src")).unwrap();
+        fs::write(
+            proj.join("quill.toml"),
+            "[package]\nname = \"hardening\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        base
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fmt_rejects_symlink_and_hardlink_targets() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = mkproj();
+        let proj = base.join("proj");
+        let unformatted = "fn main(){\nlet x=1;\n  println(x);\n}\n";
+
+        let ext_sym = base.join("outside_sym.quill");
+        fs::write(&ext_sym, unformatted).unwrap();
+        let link = proj.join("src/link.quill");
+        std::os::unix::fs::symlink(&ext_sym, &link).unwrap();
+        assert_eq!(cmd_fmt(&[link.to_string_lossy().into_owned()]), 1);
+        assert_eq!(fs::read_to_string(&ext_sym).unwrap(), unformatted);
+
+        let ext_hard = base.join("outside_hard.quill");
+        fs::write(&ext_hard, unformatted).unwrap();
+        let hard = proj.join("src/hard.quill");
+        fs::hard_link(&ext_hard, &hard).unwrap();
+        assert_eq!(cmd_fmt(&[hard.to_string_lossy().into_owned()]), 1);
+        assert_eq!(fs::read_to_string(&ext_hard).unwrap(), unformatted);
+
+        // A swap to a symlink after opening must be rejected before writing.
+        let normal = proj.join("src/normal.quill");
+        fs::write(&normal, unformatted).unwrap();
+        fs::set_permissions(&normal, fs::Permissions::from_mode(0o640)).unwrap();
+        let opened = open_source_in_root(&normal, &proj).unwrap();
+        let opened_md = opened.file.metadata().unwrap();
+        assert!(fmt_target_still_safe(&normal, &opened_md).is_ok());
+        fs::remove_file(&normal).unwrap();
+        std::os::unix::fs::symlink(&ext_sym, &normal).unwrap();
+        let err = fmt_target_still_safe(&normal, &opened_md).unwrap_err();
+        assert!(err.contains("symbolic link"), "{err}");
+        assert_eq!(fs::read_to_string(&ext_sym).unwrap(), unformatted);
+
+        // Regular formatting still writes atomically and preserves mode, but a
+        // read-only file is not replaced via directory rename permission.
+        fs::remove_file(&normal).unwrap();
+        fs::write(&normal, unformatted).unwrap();
+        fs::set_permissions(&normal, fs::Permissions::from_mode(0o444)).unwrap();
+        assert_eq!(cmd_fmt(&[normal.to_string_lossy().into_owned()]), 1);
+        assert_eq!(fs::read_to_string(&normal).unwrap(), unformatted);
+        fs::set_permissions(&normal, fs::Permissions::from_mode(0o640)).unwrap();
+        assert_eq!(cmd_fmt(&[normal.to_string_lossy().into_owned()]), 0);
+        assert_eq!(fs::metadata(&normal).unwrap().permissions().mode() & 0o777, 0o640);
+        assert_ne!(fs::read_to_string(&normal).unwrap(), unformatted);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn safe_reader_rejects_hardlink_fifo_symlink_and_oversize() {
+        let base = mkproj();
+        let proj = base.join("proj");
+        let outside = base.join("outside.quill");
+        fs::write(&outside, "fn secret() -> int { return 123; }\n").unwrap();
+
+        let hard = proj.join("src/hard.quill");
+        fs::hard_link(&outside, &hard).unwrap();
+        let err = read_source_in_root(&hard, &proj).unwrap_err();
+        assert!(err.to_string().contains("hard"), "{err}");
+
+        let link = proj.join("src/link.quill");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let err = read_source_in_root(&link, &proj).unwrap_err();
+        assert!(err.to_string().contains("symbolic link"), "{err}");
+
+        let fifo = proj.join("src/pipe.quill");
+        let made = Command::new("mkfifo").arg(&fifo).status().map(|s| s.success()).unwrap_or(false);
+        if made {
+            let err = read_source_in_root(&fifo, &proj).unwrap_err();
+            assert!(err.to_string().contains("non-regular"), "{err}");
+            assert!(!fs::symlink_metadata(&fifo).unwrap().is_file());
+        }
+
+        // A live file whose name ends in " (deleted)" is not mistaken for an
+        // unlinked /proc entry.
+        let named = proj.join("src/notes (deleted)");
+        fs::write(&named, "fn main() {}\n").unwrap();
+        assert_eq!(read_source_in_root(&named, &proj).unwrap().1, "fn main() {}\n");
+
+        let big = proj.join("src/big.quill");
+        let f = fs::File::create(&big).unwrap();
+        f.set_len(MAX_SOURCE_BYTES + 1).unwrap();
+        drop(f);
+        let err = read_source_in_root(&big, &proj).unwrap_err();
+        assert!(err.to_string().contains("oversized"), "{err}");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ensure_runtime_rejects_unsafe_cache_sources() {
+        let base = mkproj();
+        let ext = base.join("outside_rt.c");
+        fs::write(&ext, "int leaked = 1;\n").unwrap();
+
+        // FIFO runtime source: must return an error without blocking.
+        let fifo_cache = base.join("fifo_cache");
+        fs::create_dir_all(&fifo_cache).unwrap();
+        let made = Command::new("mkfifo")
+            .arg(fifo_cache.join("quill_rt.c"))
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        assert!(made, "mkfifo unavailable");
+        let id = pin_cache_dir(&fifo_cache).unwrap();
+        let err = ensure_runtime(&fifo_cache, &id).unwrap_err();
+        assert!(err.contains("unsafe runtime source"), "{err}");
+
+        // Hard-linked runtime source: rejected, external file untouched.
+        let hard_cache = base.join("hard_cache");
+        fs::create_dir_all(&hard_cache).unwrap();
+        fs::hard_link(&ext, hard_cache.join("quill_rt.c")).unwrap();
+        let id = pin_cache_dir(&hard_cache).unwrap();
+        assert!(ensure_runtime(&hard_cache, &id).is_err());
+        assert_eq!(fs::read_to_string(&ext).unwrap(), "int leaked = 1;\n");
+
+        // Symlinked runtime source: rejected with the legacy message.
+        let sym_cache = base.join("sym_cache");
+        fs::create_dir_all(&sym_cache).unwrap();
+        std::os::unix::fs::symlink(&ext, sym_cache.join("quill_rt.h")).unwrap();
+        let id = pin_cache_dir(&sym_cache).unwrap();
+        let err = ensure_runtime(&sym_cache, &id).unwrap_err();
+        assert!(err.contains("symlink"), "{err}");
+        assert_eq!(fs::read_to_string(&ext).unwrap(), "int leaked = 1;\n");
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn context_json_does_not_reread_unsafe_module_paths() {
+        let base = mkproj();
+        let proj = base.join("proj");
+        let entry = proj.join("src/main.quill");
+        fs::write(&entry, "fn main() {}\n").unwrap();
+
+        let outside = base.join("outside.quill");
+        fs::write(&outside, "fn leaked_secret_fn() -> int { return 42; }\n").unwrap();
+        let hard = proj.join("src/hard.quill");
+        fs::hard_link(&outside, &hard).unwrap();
+        let tests_dir = proj.join("tests");
+        fs::create_dir_all(&tests_dir).unwrap();
+        fs::hard_link(&outside, tests_dir.join("hard_test.quill")).unwrap();
+        std::os::unix::fs::symlink(&outside, tests_dir.join("link_test.quill")).unwrap();
+
+        let prog = lex_and_parse("fn main() {}\n", &hard.to_string_lossy()).unwrap();
+        let loaded = vec![(String::new(), prog, hard.to_string_lossy().into_owned())];
+        let json = context_json(&entry, &proj, &loaded);
+        assert!(!json.contains("leaked_secret_fn"), "{json}");
+        assert!(json.contains("\"tests\":[]"), "{json}");
         let _ = fs::remove_dir_all(&base);
     }
 }

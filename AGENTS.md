@@ -20,6 +20,11 @@ reference-counted runtime; the compiler is zero-dependency Rust.
   harness self-check runs as a step in `scripts/validate.sh`
   (`python3 bench/agent/selftest.py`). The scripted evaluation itself
   (`bench/agent/run_eval.py`) requires a clean tree and is run separately.
+- Real-model agent evaluation is a separate opt-in harness in `bench/llm/`
+  (schemas `quill-agent-llm-eval/1` / `quill-agent-llm-result/1`). Its offline
+  self-check runs as a validation step; the real run makes paid API calls and
+  is never part of validation or CI. Never mix its results with
+  `quill-agent-eval/1` scripted results.
 - Run the smallest relevant check after each change; run full validation
   before claiming release readiness.
 
@@ -49,7 +54,9 @@ reference-counted runtime; the compiler is zero-dependency Rust.
   need a clean tree and provenance (commit, compiler flags, sanitized host
   facts). Agent evaluations are offline and scripted: label them scripted, not
   real-model, and keep pass/fail thresholds preregistered in
-  `bench/agent/manifest.json`.
+  `bench/agent/manifest.json`. Real-model runs are kept separate in
+  `bench/llm/` (own schemas and `llm-openai-chat-completions` solver label,
+  never mixed with scripted results, budgeted before every request).
 - Describe Quill on its own terms (Rust-like source compiled to C11 with an RC
   runtime); do not copy Zero's code or artifact-specific wording.
 
@@ -67,7 +74,8 @@ reference-counted runtime; the compiler is zero-dependency Rust.
   tooling checks (including AI-first CLI regressions in `test_tooling.sh`).
 - `tests/` — Quill language, stdlib, security and regression tests.
 - `bench/` — benchmark suites and scripts (clean tree + provenance required),
-  plus `bench/agent/` for offline scripted agent evaluation.
+  plus `bench/agent/` for offline scripted agent evaluation and `bench/llm/`
+  for the separate opt-in real-model evaluation.
 - `apps/` — example applications used by app tests and benchmarks.
 - `skills/quill/` — bundled agent skill (`SKILL.md` and
   `references/{cli,mcp,errors,testing,projects}.md`), embedded in the binary at

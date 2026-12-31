@@ -179,6 +179,239 @@ else
     bad "lsp client: $(tail -5 "$work/lsp.out")"
 fi
 
+# Navigation, workspace confinement and overlay cleanup with an import.
+cat > "$work/lsp_nav_client.py" <<'PYEOF'
+import json, os, subprocess, sys, urllib.parse
+
+q = sys.argv[1]
+ws = os.path.realpath(os.path.join(os.getcwd(), "lsp_nav_ws"))
+outside_dir = os.path.join(os.getcwd(), "lsp_nav_outside")
+os.makedirs(ws, exist_ok=True)
+os.makedirs(outside_dir, exist_ok=True)
+
+helper_src = (
+    "fn add(x: int) -> int {\n"
+    "    return x + 1;\n"
+    "}\n"
+    "fn ident[T](x: T) -> T {\n"
+    "    return x;\n"
+    "}\n"
+    "/* 😀 */ fn emoji_fn(x: int) -> int { return x; }\n"
+)
+helper_path = os.path.join(ws, "helper.quill")
+with open(helper_path, "w") as f:
+    f.write(helper_src)
+main_src = (
+    "import helper;\n"
+    "fn main() {\n"
+    "    let x = helper.add(1);\n"
+    "    println(helper.ident(x));\n"
+    "}\n"
+)
+main_path = os.path.join(ws, "main.quill")
+with open(main_path, "w") as f:
+    f.write(main_src)
+outside_path = os.path.join(outside_dir, "outside.quill")
+with open(outside_path, "w") as f:
+    f.write("fn secret() -> int { return 1; }\n")
+escape_path = os.path.join(ws, "escape.quill")
+os.symlink(outside_path, escape_path)
+
+def uri_of(path):
+    return "file://" + urllib.parse.quote(path)
+
+helper_uri = uri_of(helper_path)
+main_uri = uri_of(main_path)
+ws_uri = uri_of(ws + "/")
+
+p = subprocess.Popen([q, "lsp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+next_id = 1
+
+def send(obj):
+    data = json.dumps(obj).encode()
+    p.stdin.write(b"Content-Length: %d\r\n\r\n" % len(data) + data)
+    p.stdin.flush()
+
+def recv():
+    headers = {}
+    while True:
+        line = p.stdout.readline()
+        if not line:
+            raise RuntimeError("unexpected EOF from quill lsp")
+        line = line.decode().strip()
+        if line == "":
+            break
+        k, v = line.split(":", 1)
+        headers[k.lower()] = v.strip()
+    return json.loads(p.stdout.read(int(headers["content-length"])).decode())
+
+def request(method, params):
+    global next_id
+    rid = next_id
+    next_id += 1
+    send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
+    r = recv()
+    assert r.get("id") == rid, (method, r)
+    return r.get("result")
+
+def open_doc(uri, text):
+    send({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+        "textDocument": {"uri": uri, "languageId": "quill", "version": 1, "text": text}}})
+    r = recv()
+    assert r["method"] == "textDocument/publishDiagnostics", r
+    return r["params"]["diagnostics"]
+
+def close_doc(uri):
+    send({"jsonrpc": "2.0", "method": "textDocument/didClose",
+          "params": {"textDocument": {"uri": uri}}})
+    r = recv()
+    assert r["method"] == "textDocument/publishDiagnostics" and r["params"]["diagnostics"] == [], r
+
+send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+    "rootUri": ws_uri, "capabilities": {}}})
+r = recv()
+caps = r["result"]["capabilities"]
+assert r["id"] == 1 and caps["definitionProvider"] and caps["referencesProvider"] and caps["documentSymbolProvider"], r
+send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+
+open_doc(main_uri, main_src)
+open_doc(helper_uri, helper_src)
+
+# Definition from the imported call `helper.add(1)` lands in helper.quill.
+loc = request("textDocument/definition", {
+    "textDocument": {"uri": main_uri}, "position": {"line": 2, "character": 20}})
+assert loc and loc["uri"] == helper_uri, loc
+assert loc["range"]["start"]["line"] == 0 and loc["range"]["end"]["line"] >= 2, loc
+
+# References span both the declaration and the call site.
+refs = request("textDocument/references", {
+    "textDocument": {"uri": main_uri}, "position": {"line": 2, "character": 20}})
+assert isinstance(refs, list) and len(refs) >= 2, refs
+ref_uris = {r["uri"] for r in refs}
+assert ref_uris == {main_uri, helper_uri}, refs
+
+# Document symbols cover functions with ranges.
+syms = request("textDocument/documentSymbol", {"textDocument": {"uri": main_uri}})
+main_sym = next(s for s in syms if s["name"] == "main")
+assert main_sym["kind"] == 12, main_sym
+assert main_sym["range"]["start"]["line"] == 1 and main_sym["range"]["end"]["line"] == 4, main_sym
+hsyms = request("textDocument/documentSymbol", {"textDocument": {"uri": helper_uri}})
+add_sym = next(s for s in hsyms if s["name"] == "add")
+assert add_sym["kind"] == 12 and add_sym["range"]["end"]["line"] >= 2, add_sym
+# Generic declarations keep their source names and spans (not monomorphized).
+ident_sym = next(s for s in hsyms if s["name"] == "ident")
+assert ident_sym["kind"] == 12 and ident_sym["range"]["start"]["line"] == 3, ident_sym
+loc = request("textDocument/definition", {
+    "textDocument": {"uri": main_uri}, "position": {"line": 3, "character": 20}})
+assert loc and loc["uri"] == helper_uri and loc["range"]["start"]["line"] == 3, loc
+# LSP columns are UTF-16 code units; an emoji on the line shifts char offsets.
+emoji_sym = next(s for s in hsyms if s["name"] == "emoji_fn")
+assert emoji_sym["range"]["start"] == {"line": 6, "character": 9}, emoji_sym
+hover = request("textDocument/hover", {
+    "textDocument": {"uri": helper_uri}, "position": {"line": 6, "character": 20}})
+assert "emoji_fn(x: int) -> int" in hover["contents"]["value"], hover
+
+# Outside-workspace and escaping-symlink URIs are rejected: no publish, no symbols.
+outside_uri = uri_of(outside_path)
+send({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+    "textDocument": {"uri": outside_uri, "languageId": "quill", "version": 1,
+                     "text": "fn secret() -> int { return 1; }\n"}}})
+assert request("textDocument/documentSymbol", {"textDocument": {"uri": outside_uri}}) == [], "outside URI accepted"
+escape_uri = uri_of(escape_path)
+send({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+    "textDocument": {"uri": escape_uri, "languageId": "quill", "version": 1,
+                     "text": "fn secret() -> int { return 1; }\n"}}})
+assert request("textDocument/documentSymbol", {"textDocument": {"uri": escape_uri}}) == [], "symlink escape accepted"
+
+# Closing drops the overlay so navigation falls back to the on-disk module.
+open_doc(helper_uri, "fn other() -> int {\n    return 0;\n}\n")
+assert request("textDocument/definition", {
+    "textDocument": {"uri": main_uri}, "position": {"line": 2, "character": 20}}) is None, "stale overlay used"
+close_doc(helper_uri)
+loc = request("textDocument/definition", {
+    "textDocument": {"uri": main_uri}, "position": {"line": 2, "character": 20}})
+assert loc and loc["uri"] == helper_uri, ("overlay cleanup failed", loc)
+
+# Two URIs for one canonical file: closing one keeps the other doc's overlay.
+helper_uri2 = "file://localhost" + urllib.parse.quote(helper_path)
+open_doc(helper_uri, helper_src)
+open_doc(helper_uri2, "fn other() -> int {\n    return 0;\n}\n")
+close_doc(helper_uri)
+assert request("textDocument/definition", {
+    "textDocument": {"uri": main_uri}, "position": {"line": 2, "character": 20}}) is None, "overlay dropped while duplicate URI open"
+close_doc(helper_uri2)
+loc = request("textDocument/definition", {
+    "textDocument": {"uri": main_uri}, "position": {"line": 2, "character": 20}})
+assert loc and loc["uri"] == helper_uri, ("duplicate URI overlay cleanup failed", loc)
+
+# Cleanup also holds when the closed file no longer exists on disk: recreate
+# it with different content first so a stale overlay is observable.
+open_doc(helper_uri, helper_src)
+os.unlink(helper_path)
+with open(helper_path, "w") as f:
+    f.write("fn other() -> int {\n    return 0;\n}\n")
+close_doc(helper_uri)
+assert request("textDocument/definition", {
+    "textDocument": {"uri": main_uri}, "position": {"line": 2, "character": 20}}) is None, "overlay survived deleted-file close"
+with open(helper_path, "w") as f:
+    f.write(helper_src)
+loc = request("textDocument/definition", {
+    "textDocument": {"uri": main_uri}, "position": {"line": 2, "character": 20}})
+assert loc and loc["uri"] == helper_uri, ("disk fallback after deleted-file close failed", loc)
+
+send({"jsonrpc": "2.0", "id": 99, "method": "shutdown", "params": None})
+r = recv()
+assert r["id"] == 99 and r["result"] is None, r
+send({"jsonrpc": "2.0", "method": "exit"})
+rc = p.wait(timeout=5)
+err = p.stderr.read().decode()
+assert rc == 0, (rc, err)
+assert err == "", err
+
+# Implicit root: anchor once at the first document; a later document outside
+# that root is rejected instead of moving the root and invalidating the first.
+imp_a = os.path.join(os.getcwd(), "lsp_implicit_a")
+imp_b = os.path.join(os.getcwd(), "lsp_implicit_b")
+os.makedirs(imp_a, exist_ok=True)
+os.makedirs(imp_b, exist_ok=True)
+a_path = os.path.join(imp_a, "a.quill")
+b_path = os.path.join(imp_b, "b.quill")
+with open(a_path, "w") as f:
+    f.write("fn main() {\n    println(1);\n}\n")
+with open(b_path, "w") as f:
+    f.write("fn beta() -> int { return 2; }\n")
+a_uri = uri_of(a_path)
+b_uri = uri_of(b_path)
+p = subprocess.Popen([q, "lsp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"capabilities": {}}})
+r = recv()
+assert r["id"] == 1, r
+send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+open_doc(a_uri, "fn main() {\n    println(1);\n}\n")
+send({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+    "textDocument": {"uri": b_uri, "languageId": "quill", "version": 1, "text": "fn beta() -> int { return 2; }\n"}}})
+assert request("textDocument/documentSymbol", {"textDocument": {"uri": b_uri}}) == [], "second root accepted"
+send({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {
+    "textDocument": {"uri": a_uri, "version": 2},
+    "contentChanges": [{"text": "fn main() {\n    println(2);\n}\n"}]}})
+r = recv()
+assert r["method"] == "textDocument/publishDiagnostics", r
+assert not any(d.get("severity") == 1 for d in r["params"]["diagnostics"]), r
+send({"jsonrpc": "2.0", "id": 99, "method": "shutdown", "params": None})
+r = recv()
+assert r["id"] == 99 and r["result"] is None, r
+send({"jsonrpc": "2.0", "method": "exit"})
+rc = p.wait(timeout=5)
+err = p.stderr.read().decode()
+assert rc == 0, (rc, err)
+assert err == "", err
+PYEOF
+if run_bounded python3 "$work/lsp_nav_client.py" "$Q" > "$work/lsp_nav.out" 2>&1; then
+    pass "lsp: import navigation, workspace confinement, overlay cleanup"
+else
+    bad "lsp navigation client: $(tail -5 "$work/lsp_nav.out")"
+fi
+
 # --- 3. DWARF -----------------------------------------------------------------
 rm -rf .quill
 if run_bounded "$Q" build --debug --emit-c clean.quill >/dev/null 2>&1 \

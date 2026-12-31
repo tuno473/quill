@@ -60,10 +60,10 @@ jobs:
           if [ "$rc" -eq 0 ]; then
             exit 0
           fi
-          # --fast always skips fuzzing and mutation testing and exits 77
+          # --fast always skips fuzzing, mutation testing and benchmarks and exits 77
           # (INCOMPLETE). Accept 77 only when every executed step passed.
           if [ "$rc" -eq 77 ] && ! grep -qE '^(FAIL|TIMEOUT|SKIP) ' validate-fast.log; then
-            echo "::notice::validate.sh --fast exited 77 by design: fuzzing and mutation testing are skipped; no FAIL/TIMEOUT/SKIP step lines."
+            echo "::notice::validate.sh --fast exited 77 by design: fuzzing, mutation testing and benchmarks are skipped; no FAIL/TIMEOUT/SKIP step lines."
             exit 0
           fi
           echo "::error::validate.sh --fast failed (exit $rc) or skipped a required prerequisite; see validate-fast.log."
@@ -76,3 +76,22 @@ jobs:
           name: validate-fast-${{ matrix.cc }}
           path: validate-fast.log
           if-no-files-found: ignore
+
+  macos-native:
+    name: macOS native smoke
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Rust 1.99.1
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch as of 2026-12-10
+        with:
+          toolchain: 1.99.1
+
+      - name: Build compiler
+        run: cargo build --release
+
+      - name: Run Quill language tests
+        run: ./target/release/quill test tests/
