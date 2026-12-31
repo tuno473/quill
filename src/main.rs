@@ -6,6 +6,7 @@ mod hir;
 mod lexer;
 mod lint;
 mod lsp;
+mod mcp;
 mod parser;
 mod prof;
 mod transform;
@@ -22,7 +23,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const RT_H: &str = include_str!("../runtime/quill_rt.h");
 const RT_C: &str = include_str!("../runtime/quill_rt.c");
-const VERSION: &str = "0.1.0";
+pub(crate) const VERSION: &str = "0.1.0";
 const BUILTIN_MODULES: &[&str] = &["math", "json", "fs", "os", "time", "cli", "thread", "net"];
 
 fn main() -> ExitCode {
@@ -31,10 +32,38 @@ fn main() -> ExitCode {
         print_help();
         return ExitCode::SUCCESS;
     }
+    if args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
+        if args[0] == "help" && args.len() > 1 && args[1] != "--help" && args[1] != "-h" {
+            if let Some(h) = command_help(&args[1]) {
+                print!("{}", h);
+                return ExitCode::SUCCESS;
+            }
+            eprintln!("error: unknown command '{}'", args[1]);
+            return ExitCode::from(2);
+        }
+        print_help();
+        return ExitCode::SUCCESS;
+    }
+    // Focused help: `quill <cmd> --help` (arguments after `--` belong to the program).
+    if args[1..]
+        .iter()
+        .take_while(|a| a.as_str() != "--")
+        .any(|a| a == "--help" || a == "-h")
+    {
+        if let Some(h) = command_help(&args[0]) {
+            print!("{}", h);
+            return ExitCode::SUCCESS;
+        }
+    }
     let code = match args[0].as_str() {
         "version" | "--version" | "-V" => {
-            println!("quill {}", VERSION);
-            0
+            if args.len() > 1 {
+                eprintln!("error: quill {} takes no arguments", args[0]);
+                2
+            } else {
+                println!("quill {}", VERSION);
+                0
+            }
         }
         "help" | "--help" | "-h" => {
             print_help();
@@ -49,7 +78,18 @@ fn main() -> ExitCode {
         "ast" => cmd_ast(&args[1..]),
         "symbols" => cmd_symbols(&args[1..]),
         "verify" => cmd_verify(&args[1..]),
-        "lsp" => lsp::run(),
+        "context" => cmd_context(&args[1..]),
+        "skills" => cmd_skills(&args[1..]),
+        "mcp" => mcp::run(&args[1..]),
+        "lsp" => {
+            if args.len() > 1 {
+                eprintln!("error: quill lsp takes no arguments");
+                eprintln!("usage: quill lsp");
+                2
+            } else {
+                lsp::run()
+            }
+        }
         "clean" => cmd_clean(&args[1..]),
         other => {
             eprintln!("error: unknown command '{}'\n", other);
@@ -58,6 +98,28 @@ fn main() -> ExitCode {
         }
     };
     ExitCode::from(code as u8)
+}
+
+fn command_help(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "new" => "quill new <name>\n\nCreate a new Quill project (quill.toml, src/main.quill,\ntests/basic_test.quill, AGENTS.md, .gitignore).\nExit codes: 0 ok, 1 error, 2 usage.\n",
+        "run" => "quill run [file] [-- program-args]\n\nCompile and run a program (default: ./src/main.quill).\nFlags: --release --debug --native --emit-c --cc <compiler> --link <lib>.\nExit codes: program exit code, 1 build error, 2 usage.\n",
+        "build" => "quill build [file]\n\nCompile to .quill/<name>.\nFlags: --release --debug --native --emit-c --cc <compiler> --link <lib>.\nExit codes: 0 ok, 1 error, 2 usage.\n",
+        "check" => "quill check [file] [--json]\n\nTypecheck only (fast, no C compiler).\n--json emits one diagnostic object per line (NDJSON) on stdout.\nExit codes: 0 ok, 1 diagnostics, 2 usage.\n",
+        "test" => "quill test [file|dir] [--json] [--cc <compiler>] [--link <lib>]\n\nRun tests (test_* functions or files under tests/).\n--json prints one JSON object (schema quill-test/1) with passed,\nfailed, skipped and per-file results.\nExit codes: 0 all passed, 1 failure, 2 usage.\n",
+        "fmt" => "quill fmt [file] [--check] [--json]\n\nFormat source in place. --check is a dry run: never writes and exits 1\nwhen the file would change. --json uses schema quill-fmt/1.\nExit codes: 0 ok, 1 write/check failure or --check would change, 2 usage.\n",
+        "ast" => "quill ast [file] [--full]\n\nPrint the single-file AST as JSON (syntax only, imports not loaded).\n--full adds spans and function bodies (schema quill-ast/1).\nExit codes: 0 ok, 1 parse error, 2 usage.\n",
+        "symbols" => "quill symbols [file] [--json]\n\nPrint the project symbol index as JSON (schema quill-symbols/1).\nFile paths are project-relative.\nExit codes: 0 ok, 1 load error, 2 usage.\n",
+        "verify" => "quill verify [file] [--json] [--deny-warnings]\n\nTypecheck plus static lints (W001 unused local, W002 unreachable code,\nW003 unused parameter). --json emits warning NDJSON on stdout.\nExit codes: 0 ok, 1 diagnostics or --deny-warnings with warnings, 2 usage.\n",
+        "context" => "quill context [file] [--json]\n\nPrint compact project context JSON (schema quill-context/1): manifest\nmetadata, modules and symbols, tests, examples and canonical agent commands.\nPaths are project-relative. On load/parse failure prints schema\nquill-diagnostics/1 and exits 1.\nExit codes: 0 ok, 1 failure, 2 usage.\n",
+        "skills" => "quill skills [list | <reference>] [--json]\n\nPrint the bundled Quill agent skill (default), list the skill and\nreferences, or print one reference: cli, mcp, errors, testing, projects.\n--json uses schema quill-skills/1.\nExit codes: 0 ok, 2 usage.\n",
+        "mcp" => "quill mcp\n\nRun the read-only Model Context Protocol server on stdio\n(newline-delimited JSON-RPC 2.0). Tools: quill_context, quill_check,\nquill_verify, quill_symbols, quill_ast, quill_format, quill_skills.\nPaths are confined to the workspace; no writes, code execution or network.\nExit codes: 0 on EOF, 2 usage (arguments are not accepted).\n",
+        "lsp" => "quill lsp\n\nRun the Language Server Protocol server (Content-Length framing) on stdio.\nExit codes: 0 clean shutdown, 1 protocol/IO error.\n",
+        "clean" => "quill clean\n\nRemove the .quill build cache directory.\nExit codes: 0 ok, 1 removal failure, 2 usage.\n",
+        "version" => "quill version\n\nPrint the Quill version.\n",
+        "help" => "quill help [command]\n\nPrint global help or focused help for a command.\n`quill <command> --help` is equivalent.\nExit codes: 0 ok, 2 unknown command.\n",
+        _ => return None,
+    })
 }
 
 fn print_help() {
@@ -70,16 +132,21 @@ USAGE:
     quill build [file]      compile to a native binary (.quill/<name>)
     quill check [file]      typecheck only (fast)
     quill test [file|dir]   run tests (functions named test_* or files in tests/)
-    quill fmt [file]        format source in place
+    quill fmt [file]        format source in place (--check: dry run)
     quill ast [file]        print the program structure as JSON
     quill symbols [file]    print the symbol index as JSON
     quill verify [file]     typecheck plus static lints (unused locals, unreachable code)
+    quill context [file]    print project context JSON for agents
+    quill skills [list|ref] print the bundled agent skill or a reference
+    quill mcp               run the read-only MCP server on stdio
     quill lsp               run the Language Server Protocol server on stdio
     quill clean             remove build artifacts
+    quill help [command]    focused help for one command
 
 OPTIONS:
-    --json                  machine-readable diagnostics
+    --json                  machine-readable diagnostics / reports
     --full                  complete AST with `quill ast`
+    --check                 dry-run `quill fmt` (exit 1 if changes are needed)
     --release               optimize harder (-O3, runtime-only LTO)
     --native                tune generated code for this CPU (-march=native; not portable)
     --debug                 emit DWARF debug info (-g) with #line mapping to .quill
@@ -98,6 +165,7 @@ ENVIRONMENT:
 struct Flags {
     json: bool,
     full: bool,
+    check: bool,
     release: bool,
     native: bool,
     debug: bool,
@@ -108,48 +176,88 @@ struct Flags {
     rest: Vec<String>,
 }
 
-fn parse_flags(args: &[String]) -> Flags {
-    let mut f = Flags { json: false, full: false, release: false, native: false, debug: false, deny_warnings: false, emit_c: false, cc: None, link: Vec::new(), rest: Vec::new() };
+fn parse_flags(
+    args: &[String],
+    allow_program_args: bool,
+    allowed: &[&str],
+) -> Result<Flags, String> {
+    let mut f = Flags { json: false, full: false, check: false, release: false, native: false, debug: false, deny_warnings: false, emit_c: false, cc: None, link: Vec::new(), rest: Vec::new() };
+    let allow = |name: &str| -> Result<(), String> {
+        if allowed.contains(&name) {
+            Ok(())
+        } else {
+            Err(format!("flag '{}' is not supported by this command", name))
+        }
+    };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--json" => f.json = true,
-            "--full" => f.full = true,
-            "--release" => f.release = true,
-            "--native" => f.native = true,
-            "--debug" | "-g" => f.debug = true,
-            "--deny-warnings" => f.deny_warnings = true,
-            "--emit-c" => f.emit_c = true,
+            "--json" => { allow("--json")?; f.json = true; }
+            "--full" => { allow("--full")?; f.full = true; }
+            "--check" => { allow("--check")?; f.check = true; }
+            "--release" => { allow("--release")?; f.release = true; }
+            "--native" => { allow("--native")?; f.native = true; }
+            "--debug" => { allow("--debug")?; f.debug = true; }
+            "-g" => { allow("-g")?; f.debug = true; }
+            "--deny-warnings" => { allow("--deny-warnings")?; f.deny_warnings = true; }
+            "--emit-c" => { allow("--emit-c")?; f.emit_c = true; }
             "--cc" => {
+                allow("--cc")?;
                 if i + 1 < args.len() {
                     f.cc = Some(args[i + 1].clone());
                     i += 1;
+                } else {
+                    return Err("flag '--cc' requires a value".into());
                 }
             }
-            s if s.starts_with("--cc=") => f.cc = Some(s[5..].to_string()),
+            s if s.starts_with("--cc=") => {
+                allow("--cc")?;
+                if s.len() == 5 {
+                    return Err("flag '--cc' requires a value".into());
+                }
+                f.cc = Some(s[5..].to_string());
+            }
             "--link" => {
+                allow("--link")?;
                 if i + 1 < args.len() {
                     f.link.push(args[i + 1].clone());
                     i += 1;
+                } else {
+                    return Err("flag '--link' requires a value".into());
                 }
             }
-            s if s.starts_with("--link=") => f.link.push(s[7..].to_string()),
+            s if s.starts_with("--link=") => {
+                allow("--link")?;
+                if s.len() == 7 {
+                    return Err("flag '--link' requires a value".into());
+                }
+                f.link.push(s[7..].to_string());
+            }
             "--" => {
-                f.rest.extend_from_slice(&args[i + 1..]);
+                if !allow_program_args {
+                    return Err("unexpected argument '--'".into());
+                }
                 break;
+            }
+            other if other.starts_with('-') && other != "-" => {
+                return Err(format!("unknown flag '{}'", other));
             }
             other => f.rest.push(other.to_string()),
         }
         i += 1;
     }
-    f
+    if f.rest.len() > 1 {
+        return Err(format!("unexpected argument '{}'", f.rest[1]));
+    }
+    Ok(f)
 }
 
 fn cmd_new(args: &[String]) -> i32 {
-    let Some(name) = args.first() else {
+    if args.len() != 1 || args[0].is_empty() || args[0].starts_with('-') {
         eprintln!("usage: quill new <name>");
         return 2;
-    };
+    }
+    let name = &args[0];
     let dir = PathBuf::from(name);
     if dir.exists() {
         eprintln!("error: '{}' already exists", name);
@@ -162,30 +270,77 @@ fn cmd_new(args: &[String]) -> i32 {
     let pkg = name.rsplit('/').next().unwrap_or(name).replace('-', "_");
     let toml = format!("[package]\nname = \"{}\"\nversion = \"0.1.0\"\n\n[build]\nopt = 2\n", pkg);
     let main = "import os;\n\nfn main() {\n    println(\"hello from Quill\");\n}\n";
-    let _ = fs::write(dir.join("quill.toml"), toml);
-    let _ = fs::write(dir.join("src").join("main.quill"), main);
-    let _ = fs::create_dir_all(dir.join("tests"));
+    let fail = |e: std::io::Error, what: &str| {
+        eprintln!("error: cannot write {}: {}", what, e);
+        1
+    };
+    if let Err(e) = fs::write(dir.join("quill.toml"), toml) {
+        return fail(e, "quill.toml");
+    }
+    if let Err(e) = fs::write(dir.join("src").join("main.quill"), main) {
+        return fail(e, "src/main.quill");
+    }
+    if let Err(e) = fs::create_dir_all(dir.join("tests")) {
+        return fail(e, "tests/");
+    }
     let tst = "fn test_arithmetic() {\n    assert(2 + 2 == 4);\n}\n\nfn test_strings() {\n    let s = \"quill\" + \"!\";\n    assert(s.len() == 6);\n    assert(s.upper() == \"QUILL!\");\n}\n";
-    let _ = fs::write(dir.join("tests").join("basic_test.quill"), tst);
-    let _ = fs::write(dir.join(".gitignore"), ".quill/\n");
+    if let Err(e) = fs::write(dir.join("tests").join("basic_test.quill"), tst) {
+        return fail(e, "tests/basic_test.quill");
+    }
+    let agents = format!(
+        "# Agent notes: {}\n\nThis is a Quill project. Use the Quill CLI as the source of truth.\n\n- Help: `quill help` or `quill help <command>`\n- Project context: `quill context --json`\n- Typecheck: `quill check --json [file]` (NDJSON diagnostics)\n- Lints: `quill verify --json [file]`\n- Format: `quill fmt --check [file]` (dry run), then `quill fmt [file]`\n- Tests: `quill test --json`\n- Guide: `quill skills`; references: `cli`, `mcp`, `errors`, `testing`, `projects`\n- Structure: `quill symbols [file]`; AST: `quill ast [file] [--full]`\n- Read-only MCP server: `quill mcp`\n\nExit codes: 0 success, 1 diagnostics/check/operation failure, 2 usage error.\nKeep imports inside the project and do not edit `.quill/` (generated cache).\nUse portable `--release` builds for measurements; do not use `--native` for published evidence.\nStart from the first diagnostic, edit, then re-run `quill check`.\n",
+        name
+    );
+    if let Err(e) = fs::write(dir.join("AGENTS.md"), agents) {
+        return fail(e, "AGENTS.md");
+    }
+    if let Err(e) = fs::write(dir.join(".gitignore"), ".quill/\n") {
+        return fail(e, ".gitignore");
+    }
     println!("created project '{}'", name);
     println!("  cd {} && quill run", name);
     0
 }
 
-fn cmd_clean(_args: &[String]) -> i32 {
+fn cmd_clean(args: &[String]) -> i32 {
+    if !args.is_empty() {
+        eprintln!("error: unknown argument '{}' for quill clean", args[0]);
+        eprintln!("usage: quill clean");
+        return 2;
+    }
     let root = find_root();
     let cache = root.join(".quill");
     if cache.exists() {
-        let _ = fs::remove_dir_all(&cache);
+        if let Err(e) = fs::remove_dir_all(&cache) {
+            eprintln!("error: cannot remove {}: {}", cache.display(), e);
+            return 1;
+        }
     }
     0
 }
 
-fn find_root() -> PathBuf {
+pub(crate) fn entry_project_root(file: &Path, root: &Path) -> PathBuf {
+    let mut p = if file.is_absolute() {
+        file.parent().map(|x| x.to_path_buf()).unwrap_or_else(|| root.to_path_buf())
+    } else {
+        let abs = env::current_dir().unwrap_or_else(|_| PathBuf::from(".")).join(file);
+        abs.parent().map(|x| x.to_path_buf()).unwrap_or_else(|| root.to_path_buf())
+    };
+    loop {
+        if p.join("quill.toml").exists() {
+            return p;
+        }
+        if !p.pop() {
+            break;
+        }
+    }
+    root.to_path_buf()
+}
+
+pub(crate) fn find_root() -> PathBuf {
     let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let mut p = cwd.clone();
-    for _ in 0..8 {
+    loop {
         if p.join("quill.toml").exists() {
             return p;
         }
@@ -203,19 +358,26 @@ fn resolve_entry(rest: &[String]) -> Option<(PathBuf, PathBuf)> {
             return None;
         }
         let path = PathBuf::from(p);
+        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let abs = if path.is_absolute() { path.clone() } else { cwd.join(&path) };
         if path.is_dir() {
-            let e = path.join("src").join("main.quill");
-            if e.exists() {
-                return Some((e, path));
-            }
-            let e2 = path.join("main.quill");
-            if e2.exists() {
-                return Some((e2, path));
-            }
-            return None;
+            let e = abs.join("src").join("main.quill");
+            let entry = if e.exists() {
+                e
+            } else {
+                let e2 = abs.join("main.quill");
+                if e2.exists() { e2 } else { return None; }
+            };
+            let root = canonical_root(&entry_project_root(&entry, &abs));
+            return Some((entry, root));
         }
-        let root = path.parent().map(|x| x.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
-        return Some((path, root));
+        let fallback = abs
+            .parent()
+            .filter(|x| !x.as_os_str().is_empty())
+            .map(|x| x.to_path_buf())
+            .unwrap_or_else(|| cwd.clone());
+        let root = canonical_root(&entry_project_root(&abs, &fallback));
+        return Some((abs, root));
     }
     let root = find_root();
     let e = root.join("src").join("main.quill");
@@ -229,7 +391,7 @@ fn resolve_entry(rest: &[String]) -> Option<(PathBuf, PathBuf)> {
     None
 }
 
-fn lex_and_parse(src: &str, file: &str) -> Result<Program, Vec<Diagnostic>> {
+pub(crate) fn lex_and_parse(src: &str, file: &str) -> Result<Program, Vec<Diagnostic>> {
     let t_lex = std::time::Instant::now();
     let mut lx = lexer::Lexer::new(src);
     let toks = match lx.lex() {
@@ -251,7 +413,7 @@ fn lex_and_parse(src: &str, file: &str) -> Result<Program, Vec<Diagnostic>> {
 }
 
 /// Load the root program and its user modules recursively.
-fn load_programs(entry: &Path, root: &Path) -> Result<Vec<(String, Program, String)>, Vec<Diagnostic>> {
+pub(crate) fn load_programs(entry: &Path, root: &Path) -> Result<Vec<(String, Program, String)>, Vec<Diagnostic>> {
     load_programs_overlay(entry, root, &HashMap::new())
 }
 
@@ -468,7 +630,12 @@ pub(crate) fn load_programs_overlay(
             if prev != &file {
                 return Err(vec![Diagnostic {
                     code: "E021",
-                    msg: format!("module '{}' is defined twice: '{}' and '{}'", module, prev.display(), file.display()),
+                    msg: format!(
+                        "module '{}' is defined twice: '{}' and '{}'",
+                        module,
+                        relative_path(&canon_root, &prev.to_string_lossy()),
+                        relative_path(&canon_root, &file.to_string_lossy())
+                    ),
                     span: lexer::Span { start: 0, end: 0, line: 1, col: 1 },
                     hint: Some("module identity is the file stem: rename one of the files".to_string()),
                     file: file.to_string_lossy().to_string(),
@@ -487,7 +654,11 @@ pub(crate) fn load_programs_overlay(
                 Err(e) => {
                     return Err(vec![Diagnostic {
                         code: "E000",
-                        msg: format!("cannot read '{}': {}", file.display(), e),
+                        msg: format!(
+                            "cannot read '{}': {}",
+                            relative_path(&canon_root, &file.to_string_lossy()),
+                            e
+                        ),
                         span: lexer::Span { start: 0, end: 0, line: 1, col: 1 },
                         hint: None,
                         file: file.to_string_lossy().to_string(),
@@ -586,7 +757,13 @@ pub(crate) fn check_loaded(
 }
 
 fn cmd_verify(args: &[String]) -> i32 {
-    let flags = parse_flags(args);
+    let flags = match parse_flags(args, false, &["--json", "--deny-warnings"]) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("error: {}", e);
+            return 2;
+        }
+    };
     let Some((file, root)) = resolve_entry(&flags.rest) else {
         eprintln!("error: no quill source file found (expected ./src/main.quill)");
         return 2;
@@ -611,15 +788,18 @@ fn cmd_verify(args: &[String]) -> i32 {
     for (_, prog, f) in &loaded {
         lints.extend(lint::lint_program(prog, f));
     }
+    let proj = entry_project_root(&file, &root_dir);
     if flags.json {
         for l in &lints {
-            println!("{}", l.to_json());
+            println!("{}", lint_json_relative(l, &proj));
         }
     } else if lints.is_empty() {
         println!("ok");
     } else {
         for l in &lints {
-            eprint!("{}", l.to_human());
+            let mut r = l.clone();
+            r.file = relative_path(&proj, &l.file);
+            eprint!("{}", r.to_human());
         }
         eprintln!("{} warning(s)", lints.len());
     }
@@ -631,13 +811,23 @@ fn cmd_verify(args: &[String]) -> i32 {
 }
 
 fn report_errors(errs: &[Diagnostic], file: &str, json: bool) {
+    let fp = Path::new(file);
+    let fallback = fp.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let proj = entry_project_root(fp, fallback);
+    let rel_fallback = relative_path(&proj, file);
     if json {
         for e in errs {
-            println!("{}", e.to_json(file));
+            let ef = if e.file.is_empty() { rel_fallback.clone() } else { relative_path(&proj, &e.file) };
+            let mut d = e.clone();
+            d.file = ef.clone();
+            println!("{}", d.to_json(&ef));
         }
     } else {
         for e in errs {
-            eprint!("{}", e.to_human(file));
+            let ef = if e.file.is_empty() { rel_fallback.clone() } else { relative_path(&proj, &e.file) };
+            let mut d = e.clone();
+            d.file = ef.clone();
+            eprint!("{}", d.to_human(&ef));
         }
         eprintln!("{} error(s)", errs.len());
     }
@@ -1593,13 +1783,24 @@ fn build_binary(entry: &Path, root: &Path, flags: &Flags, quiet: bool) -> Result
     prof::report("cc_compile_link", t_cc_link);
     prof::report("BUILD_TOTAL", t_total);
     if !quiet {
-        println!("built {}", bin.display());
+        println!("built {}", relative_path(&root, &bin.to_string_lossy()));
     }
     Ok(bin)
 }
 
 fn cmd_build(args: &[String], check_only: bool) -> i32 {
-    let flags = parse_flags(args);
+    let allowed: &[&str] = if check_only {
+        &["--json"]
+    } else {
+        &["--json", "--release", "--native", "--debug", "-g", "--emit-c", "--cc", "--link"]
+    };
+    let flags = match parse_flags(args, false, allowed) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("error: {}", e);
+            return 2;
+        }
+    };
     let Some((file, root)) = resolve_entry(&flags.rest) else {
         eprintln!("error: no quill source file found (expected ./src/main.quill)");
         return 2;
@@ -1654,7 +1855,17 @@ fn cmd_build(args: &[String], check_only: bool) -> i32 {
 }
 
 fn cmd_run(args: &[String]) -> i32 {
-    let flags = parse_flags(args);
+    let flags = match parse_flags(
+        args,
+        true,
+        &["--json", "--release", "--native", "--debug", "-g", "--emit-c", "--cc", "--link"],
+    ) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("error: {}", e);
+            return 2;
+        }
+    };
     let Some((file, root)) = resolve_entry(&flags.rest) else {
         eprintln!("error: no quill source file found (expected ./src/main.quill)");
         return 2;
@@ -1673,7 +1884,7 @@ fn cmd_run(args: &[String]) -> i32 {
             in_rest = true;
         }
     }
-    let quiet_flags = Flags { json: flags.json, full: flags.full, release: flags.release, native: flags.native, debug: flags.debug, deny_warnings: flags.deny_warnings, emit_c: flags.emit_c, cc: flags.cc.clone(), link: flags.link.clone(), rest: vec![] };
+    let quiet_flags = Flags { json: flags.json, full: flags.full, check: false, release: flags.release, native: flags.native, debug: flags.debug, deny_warnings: flags.deny_warnings, emit_c: flags.emit_c, cc: flags.cc.clone(), link: flags.link.clone(), rest: vec![] };
     if let Some(msg) = build_root_unsafe(&root) {
         eprintln!("error: {}", msg);
         return 1;
@@ -1826,24 +2037,97 @@ fn test_source_for(file: &Path, src: &str) -> String {
     out
 }
 
-fn cmd_test(args: &[String]) -> i32 {
-    let flags = parse_flags(args);
-    let root = if let Some(first) = flags.rest.first() {
-        let p = PathBuf::from(first);
-        if p.is_dir() {
-            if p.join("src").join("main.quill").exists() || p.join("quill.toml").exists() {
-                p
-            } else {
-                p
-            }
-        } else {
-            find_root()
-        }
+pub(crate) fn relative_path(root: &Path, file: &str) -> String {
+    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let root_abs = if root.as_os_str().is_empty() {
+        cwd.clone()
+    } else if root.is_absolute() {
+        root.to_path_buf()
     } else {
-        find_root()
+        cwd.join(root)
+    };
+    let root_c = fs::canonicalize(&root_abs).unwrap_or(root_abs);
+    let raw = Path::new(file);
+    let abs0 = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else {
+        cwd.join(raw)
+    };
+    let abs = fs::canonicalize(&abs0).unwrap_or(abs0);
+    let rel = match abs.strip_prefix(&root_c) {
+        Ok(r) => r.to_path_buf(),
+        Err(_) => {
+            let ac: Vec<_> = abs.components().collect();
+            let rc: Vec<_> = root_c.components().collect();
+            let common = ac.iter().zip(&rc).take_while(|(a, b)| a == b).count();
+            let mut out = PathBuf::new();
+            for _ in common..rc.len() {
+                out.push("..");
+            }
+            for c in &ac[common..] {
+                out.push(c.as_os_str());
+            }
+            if out.as_os_str().is_empty() {
+                abs.file_name().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+            } else {
+                out
+            }
+        }
+    };
+    let s = rel.to_string_lossy().replace('\\', "/");
+    if s.is_empty() { ".".to_string() } else { s }
+}
+
+fn test_result_json(file: &str, status: &str, tests: usize, message: Option<&str>) -> String {
+    let mut s = format!(
+        "{{\"file\":\"{}\",\"status\":\"{}\",\"tests\":{}",
+        jstr(file),
+        status,
+        tests
+    );
+    if let Some(m) = message {
+        s.push_str(&format!(",\"message\":\"{}\"", jstr(m)));
+    }
+    s.push('}');
+    s
+}
+
+fn cmd_test(args: &[String]) -> i32 {
+    let flags = match parse_flags(args, false, &["--json", "--cc", "--link"]) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("error: {}", e);
+            return 2;
+        }
     };
     let target = flags.rest.first().map(PathBuf::from);
     let target_ref = target.as_ref().map(|p| p.as_path());
+    let fallback = find_root();
+    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let target_abs = target_ref.map(|p| {
+        let raw = if p.is_absolute() { p.to_path_buf() } else { cwd.join(p) };
+        fs::canonicalize(&raw).unwrap_or(raw)
+    });
+    let root = match target_abs.as_deref() {
+        Some(abs) => {
+            let start = if abs.is_dir() { abs.to_path_buf() } else { abs.parent().unwrap_or(abs).to_path_buf() };
+            let mut cur = start.clone();
+            let mut found = None;
+            loop {
+                if cur.join("quill.toml").exists() {
+                    found = Some(cur.to_path_buf());
+                    break;
+                }
+                match cur.parent() {
+                    Some(p) => cur = p.to_path_buf(),
+                    None => break,
+                }
+            }
+            let fallback_root = if abs.is_dir() { start.clone() } else { fallback };
+            found.unwrap_or(fallback_root)
+        }
+        None => fallback,
+    };
     let mut files = collect_test_files(&root, target_ref);
     if files.is_empty() && target_ref.is_none() {
         // single-file test mode: find src/main.quill and run its test_* functions
@@ -1860,28 +2144,44 @@ fn cmd_test(args: &[String]) -> i32 {
     let mut passed = 0usize;
     let mut failed = 0usize;
     let mut skipped = 0usize;
+    let mut results: Vec<String> = Vec::new();
     for f in &files {
+        let rel = relative_path(&root, &f.to_string_lossy());
         // Test sources are source entries too: refuse symlinked files and
         // symlinked ancestors inside the owning project/cwd (BUILD3-04 class).
         if let Some(msg) = source_path_unsafe(f, "read") {
-            eprintln!("FAIL {} ({})", f.display(), msg);
             failed += 1;
+            let text = format!("{} ({})", rel, msg);
+            results.push(test_result_json(&rel, "fail", 0, Some(&text)));
+            if !flags.json {
+                eprintln!("FAIL {}", text);
+            }
             continue;
         }
         let src = match fs::read_to_string(f) {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("FAIL {} (cannot read: {})", f.display(), e);
                 failed += 1;
+                let msg = format!("cannot read: {}", e);
+                results.push(test_result_json(&rel, "fail", 0, Some(&msg)));
+                if !flags.json {
+                    eprintln!("FAIL {} ({})", rel, msg);
+                }
                 continue;
             }
         };
         // The legacy backend predates Option/Result; tests that require them
-        // are skipped there instead of failing the whole legacy suite.
+        // are skipped instead of failing the whole legacy suite.
         if legacy && src.lines().take(3).any(|l| l.trim() == "// quill-test: hir-only") {
             skipped += 1;
+            results.push(test_result_json(
+                &rel,
+                "skip",
+                0,
+                Some("HIR-only test; legacy backend lacks Option/Result"),
+            ));
             if !flags.json {
-                println!("skip {} (HIR-only test; legacy backend lacks Option/Result)", f.display());
+                println!("skip {} (HIR-only test; legacy backend lacks Option/Result)", rel);
             }
             continue;
         }
@@ -1901,8 +2201,9 @@ fn cmd_test(args: &[String]) -> i32 {
             });
         if let Some((false, 0)) = test_info {
             skipped += 1;
+            results.push(test_result_json(&rel, "skip", 0, Some("no main or test_* functions")));
             if !flags.json {
-                println!("skip {} (no main or test_* functions)", f.display());
+                println!("skip {} (no main or test_* functions)", rel);
             }
             continue;
         }
@@ -1911,15 +2212,14 @@ fn cmd_test(args: &[String]) -> i32 {
         let unsupported = unsupported_test_fns(f, &src);
         if !unsupported.is_empty() {
             failed += 1;
+            let count = test_info.map(|(_, n)| n).unwrap_or(0);
             let msg = format!(
-                "FAIL {}: unsupported test_* return type for {}; use () or Result[(), str]",
-                f.display(),
+                "unsupported test_* return type for {}; use () or Result[(), str]",
                 unsupported.join(", ")
             );
-            if flags.json {
-                eprintln!("{}", msg);
-            } else {
-                println!("{}", msg);
+            results.push(test_result_json(&rel, "fail", count, Some(&msg)));
+            if !flags.json {
+                println!("FAIL {}: {}", rel, msg);
             }
             continue;
         }
@@ -1943,58 +2243,81 @@ fn cmd_test(args: &[String]) -> i32 {
             let fallback_dir = match make_private_temp_dir() {
                 Ok(d) => d,
                 Err(e) => {
-                    eprintln!("FAIL {} (cannot create private fallback dir: {})", f.display(), e);
                     failed += 1;
+                    let msg = format!("cannot create private fallback dir: {}", e);
+                    results.push(test_result_json(&rel, "fail", 0, Some(&msg)));
+                    if !flags.json {
+                        eprintln!("FAIL {} ({})", rel, msg);
+                    }
                     continue;
                 }
             };
             let fallback = fallback_dir.join(format!("{}.quill", tmp_stem));
             if let Err(e2) = write_new_private(&fallback, transformed.as_bytes()) {
                 let _ = fs::remove_dir_all(&fallback_dir);
-                eprintln!("FAIL {} (cannot write temp test: {})", f.display(), e2);
                 failed += 1;
+                let msg = format!("cannot write temp test: {}", e2);
+                results.push(test_result_json(&rel, "fail", 0, Some(&msg)));
+                if !flags.json {
+                    eprintln!("FAIL {} ({})", rel, msg);
+                }
                 continue;
             }
             tmp = fallback;
             test_root = fallback_dir.clone();
             fallback_guard = Some(TempDirGuard { path: fallback_dir });
         }
-        let quiet_flags = Flags { json: flags.json, full: flags.full, release: false, native: flags.native, debug: false, deny_warnings: false, emit_c: false, cc: flags.cc.clone(), link: flags.link.clone(), rest: vec![] };
+        let quiet_flags = Flags { json: false, full: flags.full, check: false, release: false, native: flags.native, debug: false, deny_warnings: false, emit_c: false, cc: flags.cc.clone(), link: flags.link.clone(), rest: vec![] };
+        let test_count = test_info.map(|(_, n)| n).unwrap_or(0);
         match build_binary(&tmp, &test_root, &quiet_flags, true) {
             Ok(bin) => {
                 let out = Command::new(&bin).output();
                 match out {
                     Ok(o) if o.status.success() => {
                         passed += 1;
+                        results.push(test_result_json(&rel, "pass", test_count, None));
                         if !flags.json {
                             match test_info {
                                 Some((false, n)) => println!(
                                     "ok   {} ({} test{})",
-                                    f.display(),
+                                    rel,
                                     n,
                                     if n == 1 { "" } else { "s" }
                                 ),
-                                _ => println!("ok   {}", f.display()),
+                                _ => println!("ok   {}", rel),
                             }
                         }
                     }
                     Ok(o) => {
                         failed += 1;
-                        println!("FAIL {}", f.display());
-                        let msg = String::from_utf8_lossy(&o.stderr);
-                        for line in msg.lines() {
-                            println!("     {}", line);
+                        let stderr = String::from_utf8_lossy(&o.stderr);
+                        let first = stderr.lines().next().unwrap_or("test binary failed").trim();
+                        let msg = format!("tests failed (exit {}): {}", o.status.code().unwrap_or(-1), first);
+                        results.push(test_result_json(&rel, "fail", test_count, Some(&msg)));
+                        if !flags.json {
+                            println!("FAIL {}", rel);
+                            for line in stderr.lines() {
+                                println!("     {}", line);
+                            }
                         }
                     }
                     Err(e) => {
                         failed += 1;
-                        println!("FAIL {} (cannot run: {})", f.display(), e);
+                        let msg = format!("cannot run test binary: {}", e);
+                        results.push(test_result_json(&rel, "fail", test_count, Some(&msg)));
+                        if !flags.json {
+                            println!("FAIL {} ({})", rel, msg);
+                        }
                     }
                 }
             }
             Err(code) => {
                 failed += 1;
-                println!("FAIL {} (build failed, code {})", f.display(), code);
+                let msg = format!("build failed (code {})", code);
+                results.push(test_result_json(&rel, "fail", test_count, Some(&msg)));
+                if !flags.json {
+                    println!("FAIL {} ({})", rel, msg);
+                }
             }
         }
         let _ = fs::remove_file(&tmp);
@@ -2003,7 +2326,13 @@ fn cmd_test(args: &[String]) -> i32 {
         drop(fallback_guard);
     }
     if flags.json {
-        println!("{{\"passed\":{},\"failed\":{},\"skipped\":{}}}", passed, failed, skipped);
+        println!(
+            "{{\"schema\":\"quill-test/1\",\"passed\":{},\"failed\":{},\"skipped\":{},\"results\":[{}]}}",
+            passed,
+            failed,
+            skipped,
+            results.join(",")
+        );
     } else if skipped > 0 {
         println!("\n{} passed, {} failed, {} skipped", passed, failed, skipped);
     } else {
@@ -2013,30 +2342,80 @@ fn cmd_test(args: &[String]) -> i32 {
 }
 
 fn cmd_fmt(args: &[String]) -> i32 {
-    let flags = parse_flags(args);
-    let Some((file, _root)) = resolve_entry(&flags.rest) else {
+    let flags = match parse_flags(args, false, &["--json", "--check"]) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("error: {}", e);
+            return 2;
+        }
+    };
+    let Some((file, root)) = resolve_entry(&flags.rest) else {
         eprintln!("error: no quill source file found");
         return 2;
     };
+    let proj = entry_project_root(&file, &root);
+    let rel = relative_path(&proj, &file.to_string_lossy());
+    if file.extension().and_then(|s| s.to_str()) != Some("quill") {
+        eprintln!("error: refusing to format non-Quill file '{}'", rel);
+        return 1;
+    }
     if let Some(msg) = fmt_target_unsafe(&file) {
         eprintln!("error: {}", msg);
         return 1;
     }
     let Ok(src) = fs::read_to_string(&file) else {
-        eprintln!("error: cannot read {}", file.display());
+        eprintln!("error: cannot read {}", rel);
         return 1;
     };
-    let formatted = fmt::format_source(&src);
-    if let Err(e) = fs::write(&file, formatted) {
-        eprintln!("error: cannot write {}: {}", file.display(), e);
+    if let Err(errs) = lex_and_parse(&src, &file.to_string_lossy()) {
+        report_errors(&errs, &file.to_string_lossy(), flags.json);
         return 1;
     }
-    println!("formatted {}", file.display());
+    let formatted = fmt::format_source(&src);
+    let changed = formatted != src;
+    let mut written = false;
+    if flags.check {
+        if flags.json {
+            println!(
+                "{{\"schema\":\"quill-fmt/1\",\"file\":\"{}\",\"changed\":{},\"written\":false}}",
+                jstr(&rel),
+                changed
+            );
+        } else if changed {
+            println!("would format {}", rel);
+        } else {
+            println!("ok {}", rel);
+        }
+        return if changed { 1 } else { 0 };
+    }
+    if changed {
+        if let Err(e) = fs::write(&file, &formatted) {
+            eprintln!("error: cannot write {}: {}", rel, e);
+            return 1;
+        }
+        written = true;
+    }
+    if flags.json {
+        println!(
+            "{{\"schema\":\"quill-fmt/1\",\"file\":\"{}\",\"changed\":{},\"written\":{}}}",
+            jstr(&rel),
+            changed,
+            written
+        );
+    } else {
+        println!("formatted {}", rel);
+    }
     0
 }
 
 fn cmd_symbols(args: &[String]) -> i32 {
-    let flags = parse_flags(args);
+    let flags = match parse_flags(args, false, &["--json"]) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("error: {}", e);
+            return 2;
+        }
+    };
     let Some((file, root)) = resolve_entry(&flags.rest) else {
         eprintln!("error: no quill source file found");
         return 2;
@@ -2046,9 +2425,10 @@ fn cmd_symbols(args: &[String]) -> i32 {
         return 1;
     }
     let root_dir = if root.is_file() { root.parent().unwrap_or(&root).to_path_buf() } else { root };
+    let proj = entry_project_root(&file, &root_dir);
     match load_programs(&file, &root_dir) {
         Ok(loaded) => {
-            println!("{}", symbols_json(&loaded));
+            println!("{}", symbols_json(&loaded, &proj));
             0
         }
         Err(errs) => {
@@ -2059,8 +2439,14 @@ fn cmd_symbols(args: &[String]) -> i32 {
 }
 
 fn cmd_ast(args: &[String]) -> i32 {
-    let flags = parse_flags(args);
-    let Some((file, _root)) = resolve_entry(&flags.rest) else {
+    let flags = match parse_flags(args, false, &["--json", "--full"]) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("error: {}", e);
+            return 2;
+        }
+    };
+    let Some((file, root)) = resolve_entry(&flags.rest) else {
         eprintln!("error: no quill source file found");
         return 2;
     };
@@ -2069,7 +2455,8 @@ fn cmd_ast(args: &[String]) -> i32 {
         return 1;
     }
     let Ok(src) = fs::read_to_string(&file) else {
-        eprintln!("error: cannot read {}", file.display());
+        let proj = entry_project_root(&file, &root);
+        eprintln!("error: cannot read {}", relative_path(&proj, &file.to_string_lossy()));
         return 1;
     };
     let prog = match lex_and_parse(&src, &file.to_string_lossy()) {
@@ -2083,6 +2470,446 @@ fn cmd_ast(args: &[String]) -> i32 {
         println!("{}", ast_json_full(&prog));
     } else {
         println!("{}", ast_json(&prog));
+    }
+    0
+}
+
+pub(crate) const SKILL_MAIN: &str = include_str!("../skills/quill/SKILL.md");
+const SKILL_CLI: &str = include_str!("../skills/quill/references/cli.md");
+const SKILL_MCP: &str = include_str!("../skills/quill/references/mcp.md");
+const SKILL_ERRORS: &str = include_str!("../skills/quill/references/errors.md");
+const SKILL_TESTING: &str = include_str!("../skills/quill/references/testing.md");
+const SKILL_PROJECTS: &str = include_str!("../skills/quill/references/projects.md");
+
+pub(crate) struct SkillReference {
+    pub name: &'static str,
+    pub path: &'static str,
+    pub description: &'static str,
+    pub content: &'static str,
+}
+
+pub(crate) const SKILL_REFS: &[SkillReference] = &[
+    SkillReference {
+        name: "cli",
+        path: "references/cli.md",
+        description: "Command reference, flags, JSON schemas and exit codes",
+        content: SKILL_CLI,
+    },
+    SkillReference {
+        name: "mcp",
+        path: "references/mcp.md",
+        description: "Read-only MCP server protocol, tools, limits and confinement",
+        content: SKILL_MCP,
+    },
+    SkillReference {
+        name: "errors",
+        path: "references/errors.md",
+        description: "Diagnostic and lint codes with fixes",
+        content: SKILL_ERRORS,
+    },
+    SkillReference {
+        name: "testing",
+        path: "references/testing.md",
+        description: "Writing and running tests, formatting and verification",
+        content: SKILL_TESTING,
+    },
+    SkillReference {
+        name: "projects",
+        path: "references/projects.md",
+        description: "Project layout, manifest, modules and build cache",
+        content: SKILL_PROJECTS,
+    },
+];
+
+fn skill_refs_json() -> String {
+    SKILL_REFS
+        .iter()
+        .map(|r| {
+            format!(
+                "{{\"name\":\"{}\",\"path\":\"{}\",\"description\":\"{}\"}}",
+                jstr(r.name),
+                jstr(r.path),
+                jstr(r.description)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+pub(crate) fn skills_list_json() -> String {
+    format!(
+        "{{\"schema\":\"quill-skills/1\",\"ok\":true,\"skill\":\"quill\",\"reference\":\"list\",\"path\":\"SKILL.md\",\"references\":[{}]}}",
+        skill_refs_json()
+    )
+}
+
+pub(crate) fn skill_main_json() -> String {
+    format!(
+        "{{\"schema\":\"quill-skills/1\",\"ok\":true,\"skill\":\"quill\",\"reference\":\"main\",\"path\":\"SKILL.md\",\"references\":[{}],\"content\":\"{}\"}}",
+        skill_refs_json(),
+        jstr(SKILL_MAIN)
+    )
+}
+
+pub(crate) fn skill_ref_json(r: &SkillReference) -> String {
+    format!(
+        "{{\"schema\":\"quill-skills/1\",\"ok\":true,\"skill\":\"quill\",\"reference\":\"{}\",\"path\":\"{}\",\"references\":[{}],\"content\":\"{}\"}}",
+        jstr(r.name),
+        jstr(r.path),
+        skill_refs_json(),
+        jstr(r.content)
+    )
+}
+
+pub(crate) fn resolve_skill_ref(arg: &str) -> Option<&'static SkillReference> {
+    let name = arg
+        .strip_prefix("references/")
+        .unwrap_or(arg)
+        .strip_suffix(".md")
+        .unwrap_or(arg.strip_prefix("references/").unwrap_or(arg));
+    SKILL_REFS.iter().find(|r| r.name == name)
+}
+
+fn cmd_skills(args: &[String]) -> i32 {
+    let mut json = false;
+    let mut pos: Vec<&str> = Vec::new();
+    for a in args {
+        if a == "--json" {
+            json = true;
+        } else if a.starts_with('-') {
+            eprintln!("error: unknown flag '{}' for quill skills", a);
+            return 2;
+        } else {
+            pos.push(a.as_str());
+        }
+    }
+    if pos.len() > 1 {
+        eprintln!("usage: quill skills [list | cli|mcp|errors|testing|projects] [--json]");
+        return 2;
+    }
+    let arg = pos.first().copied().unwrap_or("main");
+    if arg == "list" {
+        if json {
+            println!("{}", skills_list_json());
+        } else {
+            println!("quill\tSKILL.md\tBundled Quill agent skill");
+            for r in SKILL_REFS {
+                println!("{}\t{}\t{}", r.name, r.path, r.description);
+            }
+        }
+        return 0;
+    }
+    if arg == "main" || arg == "SKILL.md" {
+        if json {
+            println!("{}", skill_main_json());
+        } else {
+            print!("{}", SKILL_MAIN);
+        }
+        return 0;
+    }
+    match resolve_skill_ref(arg) {
+        Some(r) => {
+            if json {
+                println!("{}", skill_ref_json(r));
+            } else {
+                print!("{}", r.content);
+            }
+            0
+        }
+        None => {
+            eprintln!(
+                "error: unknown skill reference '{}' (expected list, cli, mcp, errors, testing or projects)",
+                arg
+            );
+            2
+        }
+    }
+}
+
+pub(crate) fn diagnostic_json(d: &Diagnostic, fallback: &str, root: &Path) -> String {
+    let f = if d.file.is_empty() {
+        fallback.to_string()
+    } else {
+        relative_path(root, &d.file)
+    };
+    let mut s = format!(
+        "{{\"code\":\"{}\",\"severity\":\"error\",\"file\":\"{}\",\"line\":{},\"col\":{},\"message\":\"{}\"",
+        d.code,
+        jstr(&f),
+        d.span.line,
+        d.span.col,
+        jstr(&d.msg)
+    );
+    if let Some(h) = &d.hint {
+        s.push_str(&format!(",\"hint\":\"{}\"", jstr(h)));
+    }
+    s.push('}');
+    s
+}
+
+pub(crate) fn lint_json_relative(l: &lint::Lint, root: &Path) -> String {
+    let mut s = format!(
+        "{{\"code\":\"{}\",\"severity\":\"warning\",\"file\":\"{}\",\"line\":{},\"col\":{},\"message\":\"{}\"",
+        l.code,
+        jstr(&relative_path(root, &l.file)),
+        l.span.line,
+        l.span.col,
+        jstr(&l.msg)
+    );
+    if let Some(h) = l.hint() {
+        s.push_str(&format!(",\"hint\":\"{}\"", jstr(h)));
+    }
+    s.push('}');
+    s
+}
+
+pub(crate) fn diagnostics_report_json(
+    command: &str,
+    entry: &str,
+    root: &Path,
+    errors: &[Diagnostic],
+    warnings: &[lint::Lint],
+) -> String {
+    let mut ds: Vec<String> = errors
+        .iter()
+        .map(|d| diagnostic_json(d, entry, root))
+        .collect();
+    ds.extend(warnings.iter().map(|l| lint_json_relative(l, root)));
+    format!(
+        "{{\"schema\":\"quill-diagnostics/1\",\"command\":\"{}\",\"ok\":{},\"entry\":\"{}\",\"errors\":{},\"warnings\":{},\"diagnostics\":[{}]}}",
+        command,
+        errors.is_empty(),
+        jstr(entry),
+        errors.len(),
+        warnings.len(),
+        ds.join(",")
+    )
+}
+
+pub(crate) fn manifest_meta(root: &Path) -> (String, String) {
+    let mut name = root
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("quill")
+        .to_string();
+    let mut version = "0.1.0".to_string();
+    if let Ok(toml) = fs::read_to_string(root.join("quill.toml")) {
+        let mut in_pkg = false;
+        for line in toml.lines() {
+            let t = line.trim();
+            if t.starts_with('[') {
+                in_pkg = t == "[package]";
+                continue;
+            }
+            if in_pkg {
+                if let Some(v) = t.strip_prefix("name").and_then(|x| x.trim_start().strip_prefix('=')) {
+                    if let Some(s) = v.trim().strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
+                        name = s.to_string();
+                    }
+                } else if let Some(v) = t.strip_prefix("version").and_then(|x| x.trim_start().strip_prefix('=')) {
+                    if let Some(s) = v.trim().strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
+                        version = s.to_string();
+                    }
+                }
+            }
+        }
+    }
+    (name, version)
+}
+
+fn list_project_quill_files(root: &Path, sub: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let base = root.join(sub);
+    if is_symlink_path(&base) {
+        return out;
+    }
+    let mut stack = vec![base];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&dir) else { continue };
+        let mut entries: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
+        entries.sort();
+        for p in entries.into_iter().rev() {
+            if is_symlink_path(&p) {
+                continue;
+            }
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().and_then(|s| s.to_str()) == Some("quill") {
+                out.push(relative_path(root, &p.to_string_lossy()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+fn context_module_json(
+    module: &str,
+    file: &str,
+    prog: &Program,
+    lines: usize,
+) -> String {
+    let imports: Vec<String> = prog
+        .imports
+        .iter()
+        .map(|(path, alias, _)| format!("{{\"path\":\"{}\",\"alias\":\"{}\"}}", jstr(path), jstr(alias)))
+        .collect();
+    let fns: Vec<String> = prog
+        .fns
+        .iter()
+        .map(|f| {
+            let params: Vec<String> = f
+                .params
+                .iter()
+                .map(|(n, t)| format!("{{\"name\":\"{}\",\"type\":\"{}\"}}", jstr(n), jstr(&format!("{}", t))))
+                .collect();
+            format!(
+                "{{\"name\":\"{}\",\"line\":{},\"export\":{},\"params\":[{}],\"ret\":\"{}\",\"requires\":{},\"ensures\":{},\"has_body\":{}}}",
+                jstr(&f.name),
+                f.span.line,
+                f.export,
+                params.join(","),
+                jstr(&format!("{}", f.ret)),
+                f.requires.len(),
+                f.ensures.len(),
+                f.body.is_some()
+            )
+        })
+        .collect();
+    let structs: Vec<String> = prog
+        .structs
+        .iter()
+        .map(|s| {
+            let fields: Vec<String> = s
+                .fields
+                .iter()
+                .map(|(n, t)| format!("{{\"name\":\"{}\",\"type\":\"{}\"}}", jstr(n), jstr(&format!("{}", t))))
+                .collect();
+            format!(
+                "{{\"name\":\"{}\",\"line\":{},\"fields\":[{}]}}",
+                jstr(&s.name),
+                s.span.line,
+                fields.join(",")
+            )
+        })
+        .collect();
+    let enums: Vec<String> = prog
+        .enums
+        .iter()
+        .map(|e| {
+            let variants: Vec<String> = e
+                .variants
+                .iter()
+                .map(|v| format!("\"{}\"", jstr(&v.name)))
+                .collect();
+            format!(
+                "{{\"name\":\"{}\",\"line\":{},\"variants\":[{}]}}",
+                jstr(&e.name),
+                e.span.line,
+                variants.join(",")
+            )
+        })
+        .collect();
+    format!(
+        "{{\"module\":\"{}\",\"file\":\"{}\",\"lines\":{},\"imports\":[{}],\"functions\":[{}],\"structs\":[{}],\"enums\":[{}]}}",
+        jstr(if module.is_empty() { "::" } else { module }),
+        jstr(file),
+        lines,
+        imports.join(","),
+        fns.join(","),
+        structs.join(","),
+        enums.join(",")
+    )
+}
+
+pub(crate) fn context_json(entry: &Path, root: &Path, loaded: &[(String, Program, String)]) -> String {
+    let (name, version) = manifest_meta(root);
+    let entry_rel = relative_path(root, &entry.to_string_lossy());
+    let mut mods: Vec<String> = Vec::new();
+    let (mut nf, mut ns, mut ne) = (0usize, 0usize, 0usize);
+    for (m, prog, file) in loaded {
+        let raw_text = fs::read_to_string(file).unwrap_or_default();
+        let lines = raw_text.lines().count();
+        let raw_prog = lex_and_parse(&raw_text, file).ok();
+        let p = raw_prog.as_ref().unwrap_or(prog);
+        nf += p.fns.len();
+        ns += p.structs.len();
+        ne += p.enums.len();
+        mods.push(context_module_json(m, &relative_path(root, file), p, lines));
+    }
+    let tests = list_project_quill_files(root, "tests");
+    let examples = list_project_quill_files(root, "examples");
+    format!(
+        "{{\"schema\":\"quill-context/1\",\"ok\":true,\"project\":{{\"name\":\"{}\",\"version\":\"{}\",\"root\":\".\",\"entry\":\"{}\"}},\"counts\":{{\"modules\":{},\"functions\":{},\"structs\":{},\"enums\":{},\"tests\":{}}},\"modules\":[{}],\"tests\":[{}],\"examples\":[{}],\"commands\":{{\"check\":\"quill check --json [file]\",\"verify\":\"quill verify --json [file]\",\"test\":\"quill test\",\"format\":\"quill fmt --check [file]\",\"symbols\":\"quill symbols [file]\",\"ast\":\"quill ast [file]\",\"mcp\":\"quill mcp\"}}}}",
+        jstr(&name),
+        jstr(&version),
+        jstr(&entry_rel),
+        mods.len(),
+        nf,
+        ns,
+        ne,
+        tests.len(),
+        mods.join(","),
+        tests.iter().map(|s| format!("\"{}\"", jstr(s))).collect::<Vec<_>>().join(","),
+        examples.iter().map(|s| format!("\"{}\"", jstr(s))).collect::<Vec<_>>().join(",")
+    )
+}
+
+fn cmd_context(args: &[String]) -> i32 {
+    let flags = match parse_flags(args, false, &["--json"]) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("error: {}", e);
+            return 2;
+        }
+    };
+    let Some((file, root)) = resolve_entry(&flags.rest) else {
+        if flags.json {
+            eprintln!("error: no quill source file found");
+        } else {
+            eprintln!("error: no quill source file found");
+        }
+        return 2;
+    };
+    let root_dir = if root.is_file() { root.parent().unwrap_or(&root).to_path_buf() } else { root };
+    let proj = entry_project_root(&file, &root_dir);
+    let entry_rel = relative_path(&proj, &file.to_string_lossy());
+    let diag_fail = |errs: &[Diagnostic]| -> i32 {
+        if flags.json {
+            println!("{}", diagnostics_report_json("context", &entry_rel, &proj, errs, &[]));
+        } else {
+            for e in errs {
+                let ef = if e.file.is_empty() { entry_rel.clone() } else { relative_path(&proj, &e.file) };
+                let mut d = e.clone();
+                d.file = ef.clone();
+                eprint!("{}", d.to_human(&ef));
+            }
+            eprintln!("{} error(s)", errs.len());
+        }
+        1
+    };
+    if let Some(msg) = source_path_unsafe(&file, "read") {
+        let d = Diagnostic {
+            code: "E000",
+            msg,
+            span: lexer::Span { start: 0, end: 0, line: 1, col: 1 },
+            hint: None,
+            file: file.to_string_lossy().to_string(),
+        };
+        return diag_fail(&[d]);
+    }
+    let loaded = match load_programs(&file, &root_dir) {
+        Ok(l) => l,
+        Err(errs) => return diag_fail(&errs),
+    };
+    if flags.json {
+        println!("{}", context_json(&file, &proj, &loaded));
+    } else {
+        let (name, version) = manifest_meta(&proj);
+        println!("{} {} ({})", name, version, entry_rel);
+        for (m, p, _) in &loaded {
+            println!("  {}  {} fn, {} struct, {} enum", if m.is_empty() { "::" } else { m }, p.fns.len(), p.structs.len(), p.enums.len());
+        }
     }
     0
 }
@@ -2103,7 +2930,7 @@ fn jstr(s: &str) -> String {
     o
 }
 
-fn ast_json(p: &Program) -> String {
+pub(crate) fn ast_json(p: &Program) -> String {
     let mut out = String::from("{\"kind\":\"program\",");
     out.push_str("\"imports\":[");
     let imps: Vec<String> = p
@@ -2543,13 +3370,13 @@ fn block_json(b: &ast::Block) -> String {
     format!("[{}]", b.iter().map(stmt_json).collect::<Vec<_>>().join(","))
 }
 
-fn ast_json_full(p: &ast::Program) -> String {
+fn ast_json_full_fields(p: &ast::Program) -> String {
     let fns: Vec<String> = p
         .fns
         .iter()
         .map(|f| {
             format!(
-                "{{\"name\":\"{}\",\"export\":{},\"params\":[{}],\"ret\":{},\"requires\":[{}],\"ensures\":[{}],\"body\":{},{} }}",
+                "{{\"name\":\"{}\",\"export\":{},\"params\":[{}],\"ret\":{},\"requires\":[{}],\"ensures\":[{}],\"body\":{},{}}}",
                 jstr(&f.name),
                 f.export,
                 f.params.iter().map(|(n, t)| format!("{{\"name\":\"{}\",\"type\":{}}}", jstr(n), ty_json(t))).collect::<Vec<_>>().join(","),
@@ -2562,7 +3389,7 @@ fn ast_json_full(p: &ast::Program) -> String {
         })
         .collect();
     format!(
-        "{{\"schema\":\"quill-ast/1\",\"kind\":\"program\",\"imports\":[{}],\"structs\":[{}],\"enums\":[{}],\"functions\":[{}]}}",
+        "\"kind\":\"program\",\"imports\":[{}],\"structs\":[{}],\"enums\":[{}],\"functions\":[{}]",
         p.imports.iter().map(|(path, alias, _)| format!("{{\"path\":\"{}\",\"alias\":\"{}\"}}", jstr(path), jstr(alias))).collect::<Vec<_>>().join(","),
         p.structs.iter().map(|s| format!(
             "{{\"name\":\"{}\",\"fields\":[{}],{}}}",
@@ -2586,6 +3413,15 @@ fn ast_json_full(p: &ast::Program) -> String {
         )).collect::<Vec<_>>().join(","),
         fns.join(",")
     )
+}
+
+pub(crate) fn ast_json_full(p: &ast::Program) -> String {
+    format!("{{\"schema\":\"quill-ast/1\",{}}}", ast_json_full_fields(p))
+}
+
+/// Full AST object without the top-level schema wrapper (used by MCP).
+pub(crate) fn ast_json_full_body(p: &ast::Program) -> String {
+    format!("{{{}}}", ast_json_full_fields(p))
 }
 
 /* ---------- symbol index (AI-first tooling) ---------- */
@@ -2676,7 +3512,7 @@ fn collect_stmt_refs(s: &ast::Stmt, out: &mut Vec<(String, u32)>) {
     }
 }
 
-fn symbols_json(loaded: &[(String, Program, String)]) -> String {
+pub(crate) fn symbols_json(loaded: &[(String, Program, String)], root: &Path) -> String {
     let mut mods = Vec::new();
     for (m, p, file) in loaded {
         let fns: Vec<String> = p
@@ -2736,7 +3572,7 @@ fn symbols_json(loaded: &[(String, Program, String)]) -> String {
         mods.push(format!(
             "{{\"module\":\"{}\",\"file\":\"{}\",\"imports\":[{}],\"functions\":[{}],\"structs\":[{}],\"enums\":[{}]}}",
             jstr(if m.is_empty() { "::" } else { m }),
-            jstr(file),
+            jstr(&relative_path(root, file)),
             imports.join(","),
             fns.join(","),
             structs.join(","),
@@ -2930,7 +3766,7 @@ mod ast_generalization_tests {
         assert!(j.contains("\"qualifier\":\"E\""), "{}", j);
         assert!(j.contains("Map[str, int]"), "{}", j);
 
-        let sym = symbols_json(&[(String::new(), p, "t.quill".into())]);
+        let sym = symbols_json(&[(String::new(), p, "t.quill".into())], Path::new("."));
         assert!(sym.contains("Map[str, int]"), "{}", sym);
         assert!(sym.contains("\"name\":\"g\""), "{}", sym);
 
@@ -3032,6 +3868,61 @@ mod import_security_tests {
         fs::write(&trav, "import \"../../outside\";\nfn main() {}\n").unwrap();
         let trav_err = load_programs(&trav, &proj).expect_err("traversal import must fail");
         assert_eq!(trav_err[0].code, "E020");
+
+        let _ = fs::remove_dir_all(&base);
+    }
+}
+
+#[cfg(test)]
+mod ai_first_tests {
+    use super::*;
+
+    fn args(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn parse_flags_enforces_per_command_allowlist() {
+        let f = parse_flags(&args(&["src/main.quill", "--json"]), false, &["--json"]).unwrap();
+        assert!(f.json);
+        assert_eq!(f.rest, vec!["src/main.quill".to_string()]);
+        assert!(parse_flags(&args(&["--release"]), false, &["--json"]).is_err());
+        assert!(parse_flags(&args(&["--json"]), false, &["--full"]).is_err());
+        assert!(parse_flags(&args(&["--unknown"]), false, &["--json"]).is_err());
+        assert!(parse_flags(&args(&["--"]), false, &["--json"]).is_err());
+        assert!(parse_flags(&args(&["a.quill", "b.quill"]), false, &["--json"]).is_err());
+        assert!(parse_flags(&args(&["--cc"]), true, &["--cc"]).is_err());
+        assert!(parse_flags(&args(&["--link="]), true, &["--link"]).is_err());
+
+        let f = parse_flags(
+            &args(&["src/main.quill", "--cc", "clang", "--link=libm.a", "--link", "add.o", "--", "-x", "arg"]),
+            true,
+            &["--cc", "--link"],
+        )
+        .unwrap();
+        assert_eq!(f.cc.as_deref(), Some("clang"));
+        assert_eq!(f.link, vec!["libm.a".to_string(), "add.o".to_string()]);
+        assert_eq!(f.rest, vec!["src/main.quill".to_string()]);
+    }
+
+    #[test]
+    fn relative_path_never_emits_absolute_paths() {
+        let base = env::temp_dir().join(format!("quill_relpath_test_{}", unique_suffix()));
+        let proj = base.join("proj");
+        let outside = base.join("outside.quill");
+        fs::create_dir_all(proj.join("src")).unwrap();
+        fs::write(proj.join("src/main.quill"), "fn main() {}\n").unwrap();
+        fs::write(&outside, "fn main() {}\n").unwrap();
+
+        let inside = proj.join("src/main.quill");
+        assert_eq!(relative_path(&proj, inside.to_str().unwrap()), "src/main.quill");
+        let out = relative_path(&proj, outside.to_str().unwrap());
+        assert!(!Path::new(&out).is_absolute(), "absolute path leaked: {}", out);
+        assert_eq!(out, "../outside.quill");
+
+        let cwd = env::current_dir().unwrap();
+        let cargo = cwd.join("Cargo.toml");
+        assert_eq!(relative_path(Path::new(""), cargo.to_str().unwrap()), "Cargo.toml");
 
         let _ = fs::remove_dir_all(&base);
     }

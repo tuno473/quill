@@ -1,0 +1,13 @@
+fn double(n: int) -> int {
+    return n + n;
+}
+
+fn test_double() {
+    assert(double(21) == 42);
+}
+
+fn main() {
+    test_double();
+    let total: int = "21";
+    println(double(total));
+}

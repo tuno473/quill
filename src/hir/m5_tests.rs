@@ -957,8 +957,9 @@ fn m5_legacy_backend_skips_hir_only_and_default_runs_them() {
         legacy_stdout,
         legacy_stderr
     );
-    let hir_only_ok = format!("ok   {}", dir.join("hir_only_test.quill").display());
-    let normal_ok = format!("ok   {}", dir.join("normal_test.quill").display());
+    // The harness reports paths relative to the target root, never absolute.
+    let hir_only_ok = "ok   hir_only_test.quill".to_string();
+    let normal_ok = "ok   normal_test.quill".to_string();
     assert!(
         legacy_stdout.contains("skip") && legacy_stdout.contains("hir_only_test.quill"),
         "legacy backend did not skip hir-only file: stdout={} stderr={}",
@@ -970,6 +971,11 @@ fn m5_legacy_backend_skips_hir_only_and_default_runs_them() {
         "legacy backend should run only the normal test: stdout={} stderr={}",
         legacy_stdout,
         legacy_stderr
+    );
+    assert!(
+        !legacy_stdout.contains(&dir.to_string_lossy().to_string()),
+        "legacy backend leaked an absolute test path: stdout={}",
+        legacy_stdout
     );
     assert!(
         legacy_stdout.contains("1 passed, 0 failed, 1 skipped"),

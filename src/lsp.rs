@@ -19,7 +19,7 @@ use std::path::PathBuf;
 /* ---------------- tiny JSON parser ---------------- */
 
 #[derive(Clone, Debug)]
-enum J {
+pub(crate) enum J {
     Null,
     Bool(bool),
     Num(String),
@@ -29,31 +29,43 @@ enum J {
 }
 
 impl J {
-    fn get(&self, k: &str) -> Option<&J> {
+    pub(crate) fn get(&self, k: &str) -> Option<&J> {
         match self {
             J::Obj(v) => v.iter().find(|(n, _)| n == k).map(|(_, x)| x),
             _ => None,
         }
     }
-    fn as_str(&self) -> Option<&str> {
+    pub(crate) fn as_str(&self) -> Option<&str> {
         match self {
             J::Str(s) => Some(s),
             _ => None,
         }
     }
-    fn as_arr(&self) -> Option<&[J]> {
+    pub(crate) fn as_bool(&self) -> Option<bool> {
+        match self {
+            J::Bool(b) => Some(*b),
+            _ => None,
+        }
+    }
+    pub(crate) fn as_obj(&self) -> Option<&[(String, J)]> {
+        match self {
+            J::Obj(v) => Some(v),
+            _ => None,
+        }
+    }
+    pub(crate) fn as_arr(&self) -> Option<&[J]> {
         match self {
             J::Arr(v) => Some(v),
             _ => None,
         }
     }
-    fn as_i64(&self) -> Option<i64> {
+    pub(crate) fn as_i64(&self) -> Option<i64> {
         match self {
             J::Num(s) => s.parse().ok(),
             _ => None,
         }
     }
-    fn raw(&self) -> String {
+    pub(crate) fn raw(&self) -> String {
         match self {
             J::Null => "null".to_string(),
             J::Bool(b) => b.to_string(),
@@ -71,7 +83,7 @@ impl J {
     }
 }
 
-fn jstr(s: &str) -> String {
+pub(crate) fn jstr(s: &str) -> String {
     let mut o = String::with_capacity(s.len() + 2);
     o.push('"');
     for c in s.chars() {
@@ -92,11 +104,66 @@ fn jstr(s: &str) -> String {
 struct JParser<'a> {
     b: &'a [u8],
     i: usize,
+    depth: usize,
+}
+
+fn valid_json_number(s: &str) -> bool {
+    let b = s.as_bytes();
+    let mut i = 0;
+    if i < b.len() && b[i] == b'-' {
+        i += 1;
+    }
+    if i >= b.len() {
+        return false;
+    }
+    if b[i] == b'0' {
+        i += 1;
+    } else if (b'1'..=b'9').contains(&b[i]) {
+        i += 1;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+    } else {
+        return false;
+    }
+    if i < b.len() && b[i] == b'.' {
+        i += 1;
+        if i >= b.len() || !b[i].is_ascii_digit() {
+            return false;
+        }
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+    }
+    if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
+        i += 1;
+        if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
+            i += 1;
+        }
+        if i >= b.len() || !b[i].is_ascii_digit() {
+            return false;
+        }
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+    }
+    i == b.len()
+}
+
+/// Strict top-level parse: rejects trailing data and excessive nesting.
+pub(crate) fn parse_json(s: &str) -> Result<J, String> {
+    let mut p = JParser::new(s);
+    let v = p.value()?;
+    p.ws();
+    if p.i != p.b.len() {
+        return Err("trailing data after JSON value".into());
+    }
+    Ok(v)
 }
 
 impl<'a> JParser<'a> {
     fn new(s: &'a str) -> Self {
-        JParser { b: s.as_bytes(), i: 0 }
+        JParser { b: s.as_bytes(), i: 0, depth: 0 }
     }
     fn ws(&mut self) {
         while self.i < self.b.len() && matches!(self.b[self.i], b' ' | b'\t' | b'\r' | b'\n') {
@@ -104,6 +171,15 @@ impl<'a> JParser<'a> {
         }
     }
     fn value(&mut self) -> Result<J, String> {
+        if self.depth >= 128 {
+            return Err("JSON nesting too deep".into());
+        }
+        self.depth += 1;
+        let r = self.value_inner();
+        self.depth -= 1;
+        r
+    }
+    fn value_inner(&mut self) -> Result<J, String> {
         self.ws();
         let c = *self.b.get(self.i).ok_or("unexpected end of JSON")?;
         match c {
@@ -183,7 +259,11 @@ impl<'a> JParser<'a> {
                 if self.i == st {
                     return Err("invalid JSON value".into());
                 }
-                Ok(J::Num(String::from_utf8_lossy(&self.b[st..self.i]).into_owned()))
+                let num = String::from_utf8_lossy(&self.b[st..self.i]).into_owned();
+                if !valid_json_number(&num) {
+                    return Err("invalid JSON number".into());
+                }
+                Ok(J::Num(num))
             }
         }
     }
@@ -219,28 +299,58 @@ impl<'a> JParser<'a> {
                         b'r' => o.push('\r'),
                         b't' => o.push('\t'),
                         b'u' => {
-                            let hex = self.b.get(self.i..self.i + 4).ok_or("bad \\u escape")?;
-                            let s = std::str::from_utf8(hex).map_err(|_| "bad \\u")?;
-                            let cp = u32::from_str_radix(s, 16).map_err(|_| "bad \\u")?;
-                            self.i += 4;
-                            if let Some(ch) = char::from_u32(cp) {
-                                o.push(ch);
-                            }
+                            let cp = self.hex4()?;
+                            let cp = if (0xD800..=0xDBFF).contains(&cp) {
+                                if self.b.get(self.i..self.i + 2) != Some(b"\\u") {
+                                    return Err("unpaired high surrogate".into());
+                                }
+                                self.i += 2;
+                                let lo = self.hex4()?;
+                                if !(0xDC00..=0xDFFF).contains(&lo) {
+                                    return Err("unpaired high surrogate".into());
+                                }
+                                0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
+                            } else if (0xDC00..=0xDFFF).contains(&cp) {
+                                return Err("unpaired low surrogate".into());
+                            } else {
+                                cp
+                            };
+                            let ch = char::from_u32(cp).ok_or("bad \\u escape")?;
+                            o.push(ch);
                         }
                         _ => return Err("bad escape".into()),
                     }
                 }
                 _ => {
                     // Preserve UTF-8 multi-byte sequences.
+                    if c < 0x20 {
+                        return Err("unescaped control character in string".into());
+                    }
                     let start = self.i - 1;
                     let len = utf8_len(c);
-                    self.i = start + len;
+                    let end = start.checked_add(len).filter(|&e| e <= self.b.len()).ok_or("bad utf8")?;
+                    self.i = end;
                     let s = std::str::from_utf8(&self.b[start..self.i]).map_err(|_| "bad utf8")?;
                     o.push_str(s);
                 }
             }
         }
         Ok(o)
+    }
+    fn hex4(&mut self) -> Result<u32, String> {
+        let hex = self.b.get(self.i..self.i + 4).ok_or("bad \\u escape")?;
+        let mut cp = 0u32;
+        for &h in hex {
+            let d = match h {
+                b'0'..=b'9' => (h - b'0') as u32,
+                b'a'..=b'f' => (h - b'a' + 10) as u32,
+                b'A'..=b'F' => (h - b'A' + 10) as u32,
+                _ => return Err("bad \\u escape".into()),
+            };
+            cp = (cp << 4) | d;
+        }
+        self.i += 4;
+        Ok(cp)
     }
 }
 

@@ -1,0 +1,6 @@
+[package]
+name = "task_d"
+version = "0.1.0"
+
+[build]
+opt = 2

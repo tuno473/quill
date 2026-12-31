@@ -1,0 +1,219 @@
+{
+  "schema": "quill-agent-tasks/1",
+  "tasks": [
+    {
+      "id": "task_a",
+      "fixture": "fixtures/task_a",
+      "allowed_tools": ["check", "verify", "test"],
+      "allowed_paths": ["src/main.quill"],
+      "steps": [
+        {
+          "kind": "diagnose_edit",
+          "tool": "check",
+          "args": ["src/main.quill", "--json"],
+          "expect_exit": 1,
+          "expect_diagnostics": [
+            {"code": "E135", "line": 11, "file": "src/main.quill"}
+          ],
+          "edits": [
+            {
+              "path": "src/main.quill",
+              "line": 11,
+              "old": "    let total: int = \"21\";",
+              "new": "    let total: int = 21;"
+            }
+          ]
+        },
+        {"kind": "run", "tool": "check", "args": ["src/main.quill", "--json"], "expect_exit": 0},
+        {"kind": "run", "tool": "verify", "args": ["src/main.quill", "--json"], "expect_exit": 0},
+        {
+          "kind": "run",
+          "tool": "test",
+          "args": ["--json"],
+          "expect_exit": 0,
+          "expect_json": {"schema": "quill-test/1", "failed": 0}
+        }
+      ],
+      "oracle": {
+        "check_exit": 0,
+        "verify_exit": 0,
+        "forbid_warning_codes": [],
+        "test_exit": 0,
+        "test_schema": "quill-test/1",
+        "fmt_check_exit": 0,
+        "fmt_check_schema": "quill-fmt/1",
+        "run_exit": 0
+      },
+      "oracle_hidden": {
+        "expected_stdout": "42\n"
+      }
+    },
+    {
+      "id": "task_b",
+      "fixture": "fixtures/task_b",
+      "allowed_tools": ["verify", "check", "test"],
+      "allowed_paths": ["src/main.quill"],
+      "steps": [
+        {
+          "kind": "diagnose_edit",
+          "tool": "verify",
+          "args": ["src/main.quill", "--json"],
+          "expect_exit": 0,
+          "expect_diagnostics": [
+            {"code": "W001", "line": 2, "file": "src/main.quill"},
+            {"code": "W002", "line": 4, "file": "src/main.quill"}
+          ],
+          "edits": [
+            {
+              "path": "src/main.quill",
+              "line": 4,
+              "old": "    let dead = n + 2;",
+              "new": null
+            },
+            {
+              "path": "src/main.quill",
+              "line": 2,
+              "old": "    let unused = 99;",
+              "new": null
+            }
+          ]
+        },
+        {
+          "kind": "run",
+          "tool": "verify",
+          "args": ["src/main.quill", "--json"],
+          "expect_exit": 0,
+          "forbid_codes": ["W001", "W002", "W003"]
+        },
+        {"kind": "run", "tool": "check", "args": ["src/main.quill", "--json"], "expect_exit": 0},
+        {
+          "kind": "run",
+          "tool": "test",
+          "args": ["--json"],
+          "expect_exit": 0,
+          "expect_json": {"schema": "quill-test/1", "failed": 0}
+        }
+      ],
+      "oracle": {
+        "check_exit": 0,
+        "verify_exit": 0,
+        "forbid_warning_codes": ["W001", "W002", "W003"],
+        "test_exit": 0,
+        "test_schema": "quill-test/1",
+        "fmt_check_exit": 0,
+        "fmt_check_schema": "quill-fmt/1",
+        "run_exit": 0
+      },
+      "oracle_hidden": {
+        "expected_stdout": "42\n"
+      }
+    },
+    {
+      "id": "task_c",
+      "fixture": "fixtures/task_c",
+      "allowed_tools": ["fmt"],
+      "allowed_paths": ["src/main.quill"],
+      "steps": [
+        {
+          "kind": "run",
+          "tool": "fmt",
+          "args": ["--check", "src/main.quill", "--json"],
+          "expect_exit": 1,
+          "expect_json": {"schema": "quill-fmt/1", "changed": true, "written": false}
+        },
+        {
+          "kind": "run",
+          "tool": "fmt",
+          "args": ["src/main.quill", "--json"],
+          "expect_exit": 0,
+          "expect_json": {"schema": "quill-fmt/1", "changed": true, "written": true}
+        },
+        {
+          "kind": "run",
+          "tool": "fmt",
+          "args": ["--check", "src/main.quill", "--json"],
+          "expect_exit": 0,
+          "expect_json": {"schema": "quill-fmt/1", "changed": false, "written": false}
+        }
+      ],
+      "oracle": {
+        "check_exit": 0,
+        "verify_exit": 0,
+        "forbid_warning_codes": [],
+        "test_exit": 0,
+        "test_schema": "quill-test/1",
+        "fmt_check_exit": 0,
+        "fmt_check_schema": "quill-fmt/1",
+        "run_exit": 0
+      },
+      "oracle_hidden": {
+        "expected_stdout": "10\n",
+        "require_entry_changed": true
+      }
+    },
+    {
+      "id": "task_d",
+      "fixture": "fixtures/task_d",
+      "allowed_tools": ["context", "symbols", "check", "verify", "test"],
+      "allowed_paths": ["src/main.quill"],
+      "steps": [
+        {
+          "kind": "run",
+          "tool": "context",
+          "args": ["src/main.quill", "--json"],
+          "expect_exit": 0,
+          "expect_json": {"schema": "quill-context/1", "ok": true}
+        },
+        {
+          "kind": "run",
+          "tool": "symbols",
+          "args": ["src/main.quill", "--json"],
+          "expect_exit": 0,
+          "expect_json": {"schema": "quill-symbols/1"}
+        },
+        {
+          "kind": "diagnose_edit",
+          "tool": "check",
+          "args": ["src/main.quill", "--json"],
+          "expect_exit": 1,
+          "expect_diagnostics": [
+            {"code": "E110", "line": 9, "file": "src/main.quill"}
+          ],
+          "edits": [
+            {
+              "path": "src/main.quill",
+              "line": 9,
+              "old": "    println(mathlib.doubl(21));",
+              "new": "    println(mathlib.twice(21));"
+            }
+          ]
+        },
+        {"kind": "run", "tool": "check", "args": ["src/main.quill", "--json"], "expect_exit": 0},
+        {"kind": "run", "tool": "verify", "args": ["src/main.quill", "--json"], "expect_exit": 0},
+        {
+          "kind": "run",
+          "tool": "test",
+          "args": ["--json"],
+          "expect_exit": 0,
+          "expect_json": {"schema": "quill-test/1", "failed": 0}
+        }
+      ],
+      "oracle": {
+        "check_exit": 0,
+        "verify_exit": 0,
+        "forbid_warning_codes": [],
+        "test_exit": 0,
+        "test_schema": "quill-test/1",
+        "fmt_check_exit": 0,
+        "fmt_check_schema": "quill-fmt/1",
+        "run_exit": 0
+      },
+      "oracle_hidden": {
+        "expected_stdout": "42\n",
+        "expected_symbols": {
+          "mathlib": ["twice", "triple"]
+        }
+      }
+    }
+  ]
+}

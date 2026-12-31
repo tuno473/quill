@@ -1,0 +1,69 @@
+{
+  "schema": "quill-agent-eval/1",
+  "version": "1",
+  "execution": {
+    "seed": 0,
+    "order": "manifest",
+    "solver": "scripted-deterministic-not-an-llm",
+    "negative_control": "pristine fixture copy must fail the oracle"
+  },
+  "scripted_actions": {
+    "file": "tasks.json",
+    "sha256": "1667e91b1a745d2872e763e2ae2309fd83433fef380259b2fb862fc2083c77f9",
+    "summary": "Declarative per-task Quill CLI calls (check, verify, fmt, context, symbols, test) and exact 1-based line edits; the scripted solver executes only these declared steps."
+  },
+  "metrics": {
+    "pass@1": "deterministic scripted pass rate: passed tasks / total tasks (gated)",
+    "tool_calls": "Quill CLI subprocess calls made by the scripted solver (gated)",
+    "output_bytes": "stdout+stderr bytes captured from scripted-solver CLI calls (gated)",
+    "unsafe_mutations": "files created/changed/deleted outside allowed_paths, excluding .quill caches (must be 0)",
+    "elapsed_seconds": "observed wall time for the scripted solver; recorded only and never asserted"
+  },
+  "budgets": {
+    "max_tool_calls": 24,
+    "max_tool_calls_per_task": 6,
+    "max_output_bytes": 65536,
+    "max_output_bytes_per_task": 32768,
+    "required_pass_rate": 1.0,
+    "zero_unsafe_mutations": true,
+    "command_timeout_seconds": 120
+  },
+  "tasks": [
+    {
+      "id": "task_a",
+      "fixture": "fixtures/task_a",
+      "order": 1,
+      "seed": 0,
+      "step_count": 4,
+      "scripted_tools": ["check", "check", "verify", "test"],
+      "description": "Fix an integer/string type mismatch in src/main.quill using check --json diagnostics."
+    },
+    {
+      "id": "task_b",
+      "fixture": "fixtures/task_b",
+      "order": 2,
+      "seed": 0,
+      "step_count": 4,
+      "scripted_tools": ["verify", "verify", "check", "test"],
+      "description": "Silence unused-local W001 and remove unreachable W002 code without changing behavior."
+    },
+    {
+      "id": "task_c",
+      "fixture": "fixtures/task_c",
+      "order": 3,
+      "seed": 0,
+      "step_count": 3,
+      "scripted_tools": ["fmt", "fmt", "fmt"],
+      "description": "Format unformatted source via fmt --check --json, fmt --json, and a final check."
+    },
+    {
+      "id": "task_d",
+      "fixture": "fixtures/task_d",
+      "order": 4,
+      "seed": 0,
+      "step_count": 6,
+      "scripted_tools": ["context", "symbols", "check", "check", "verify", "test"],
+      "description": "Use context/symbols and check diagnostics to fix a misspelled cross-module call."
+    }
+  ]
+}

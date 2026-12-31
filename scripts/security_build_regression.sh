@@ -555,7 +555,7 @@ check_no_find "BUILD3-03 outside-cwd wrote no .quill outside project" "$T/outsid
 T="$WORK/b303-alias"; new_proj "$T/real"; mkdir -p "$T/elsewhere"; ln -s "$T/real" "$T/link"
 printf '[package]\nname="alias"\nversion="0.1.0"\n' > "$T/real/quill.toml"
 check_rc "BUILD3-03 explicit build via top-level project alias succeeds" 0 run_proj "$T/elsewhere" build "$T/link/src/main.quill"
-check_file "BUILD3-03 alias build lands in target project" "$T/real/src/.quill/main"
+check_file "BUILD3-03 alias build lands in target project" "$T/real/.quill/main"
 
 # BUILD3-04: compiler/read-only commands must not read or echo a symlinked source.
 T="$WORK/b304-read"; mkdir -p "$T/proj" "$T/outside"

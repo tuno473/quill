@@ -32,24 +32,37 @@ fn esc(s: &str) -> String {
 }
 
 impl Lint {
+    pub fn hint(&self) -> Option<&'static str> {
+        if self.code == "W001" || self.code == "W003" {
+            Some("prefix the name with _ when intentional")
+        } else {
+            None
+        }
+    }
+
     pub fn to_json(&self) -> String {
-        format!(
-            "{{\"code\":\"{}\",\"severity\":\"warning\",\"file\":\"{}\",\"line\":{},\"col\":{},\"message\":\"{}\"}}",
+        let mut s = format!(
+            "{{\"code\":\"{}\",\"severity\":\"warning\",\"file\":\"{}\",\"line\":{},\"col\":{},\"message\":\"{}\"",
             self.code,
             esc(&self.file),
             self.span.line,
             self.span.col,
             esc(&self.msg)
-        )
+        );
+        if let Some(h) = self.hint() {
+            s.push_str(&format!(",\"hint\":\"{}\"", esc(h)));
+        }
+        s.push('}');
+        s
     }
 
     pub fn to_human(&self) -> String {
         let mut s = format!(
-            "aviso {}: {}\n  --> {}:{}:{}\n",
+            "warning {}: {}\n  --> {}:{}:{}\n",
             self.code, self.msg, self.file, self.span.line, self.span.col
         );
-        if self.code == "W001" || self.code == "W003" {
-            s.push_str("  = pista: prefijar con _ si es intencional\n");
+        if let Some(h) = self.hint() {
+            s.push_str(&format!("  = hint: {}\n", h));
         }
         s
     }
@@ -406,4 +419,3 @@ mod tests {
         assert!(l.to_lsp_json().contains("\"severity\":2"));
     }
 }
-

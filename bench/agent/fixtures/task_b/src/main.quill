@@ -1,0 +1,14 @@
+fn compute(n: int) -> int {
+    let unused = 99;
+    return n + 1;
+    let dead = n + 2;
+}
+
+fn test_compute() {
+    assert(compute(41) == 42);
+}
+
+fn main() {
+    test_compute();
+    println(compute(41));
+}

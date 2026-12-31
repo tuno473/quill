@@ -1,0 +1,16 @@
+fn total(n: int) -> int {
+   var sum = 0;
+   for i in 0..=n {
+          sum += i;
+   }
+   return sum;
+}
+
+fn test_total() {
+   assert(total(4) == 10);
+}
+
+fn main() {
+   test_total();
+   println(total(4));
+}

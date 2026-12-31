@@ -272,6 +272,77 @@ else
     bad "concurrent builds raced"
 fi
 
+
+# --- 6. AI-first CLI contract regressions -----------------------------------
+out="$(run_bounded "$Q" verify warn.quill 2>&1)"; rc=$?
+if [ $rc -eq 0 ] && printf '%s' "$out" | grep -q 'prefix the name with _'; then
+    pass "verify lint hints are English"
+else
+    bad "verify lint hint (rc=$rc): $out"
+fi
+
+cat > notes.txt <<'QEOF'
+not quill source
+QEOF
+cat > invalid.quill <<'QEOF'
+fn main( {
+QEOF
+run_bounded "$Q" fmt notes.txt >/dev/null 2>&1; rc=$?
+[ $rc -eq 1 ] && pass "fmt rejects non-.quill files" || bad "fmt non-quill rc=$rc"
+out="$(run_bounded "$Q" fmt invalid.quill --json 2>&1)"; rc=$?
+if [ $rc -eq 1 ] && printf '%s' "$out" | grep -q '"code":"E002"' && grep -q 'fn main( {' invalid.quill; then
+    pass "fmt validates syntax and reports NDJSON without writing"
+else
+    bad "fmt invalid (rc=$rc): $out"
+fi
+
+run_bounded "$Q" check --release --json >/dev/null 2>&1; rc=$?
+[ $rc -eq 2 ] && pass "unsupported per-command flag exits 2" || bad "check --release rc=$rc"
+run_bounded "$Q" new "" >/dev/null 2>&1; rc=$?
+[ $rc -eq 2 ] && pass "new rejects empty project name" || bad "new empty rc=$rc"
+
+mkdir -p subproj/src/sub
+printf '[package]\nname = "subproj"\nversion = "0.1.0"\n' > subproj/quill.toml
+printf 'fn helper() -> int { return 7; }\n' > subproj/src/helper.quill
+printf 'import helper;\nfn main() { println(helper.helper()); }\n' > subproj/src/sub/main.quill
+out="$(cd subproj && run_bounded "$Q" check --json src/sub/main.quill 2>&1)"; rc=$?
+if [ $rc -eq 0 ] && [ -z "$out" ]; then
+    pass "explicit subdirectory entry resolves project root imports"
+else
+    bad "subdirectory entry (rc=$rc): $out"
+fi
+out="$(cd subproj && run_bounded "$Q" context --json src/sub/main.quill 2>&1)"; rc=$?
+if [ $rc -eq 0 ] && printf '%s' "$out" | grep -q '"entry":"src/sub/main.quill"' \
+    && ! printf '%s' "$out" | grep -q "$work"; then
+    pass "context uses project-relative paths for subdirectory entry"
+else
+    bad "subdirectory context (rc=$rc): $out"
+fi
+if (cd subproj && run_bounded "$Q" build src/sub/main.quill >/dev/null 2>&1) \
+    && [ -x subproj/.quill/main ] && [ ! -d subproj/src/sub/.quill ]; then
+    pass "explicit entry builds into project-root .quill"
+else
+    bad "subdirectory entry build cache location"
+fi
+(cd subproj && run_bounded "$Q" clean >/dev/null 2>&1)
+[ ! -d subproj/.quill ] && pass "clean removes project-root .quill" || bad "clean left .quill"
+
+mkdir -p argsproj
+cat > argsproj/main.quill <<'QEOF'
+import os;
+fn main() {
+    let a = os.args();
+    println(a.len());
+    for i in 1..a.len() { println(a[i]); }
+}
+QEOF
+out="$(cd argsproj && run_bounded "$Q" run main.quill -- alpha beta 2>&1)"; rc=$?
+if [ $rc -eq 0 ] && [ "$(printf '%s\n' "$out" | tr '\n' ' ')" = "3 alpha beta " ]; then
+    pass "run forwards program arguments after --"
+else
+    bad "run -- args (rc=$rc): $out"
+fi
+
 if [ $fail -ne 0 ]; then
     echo "FAIL tooling tests"
     exit 1

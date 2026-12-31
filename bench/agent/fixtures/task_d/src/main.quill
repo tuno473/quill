@@ -1,0 +1,10 @@
+import mathlib;
+
+fn test_twice() {
+    assert(mathlib.twice(21) == 42);
+}
+
+fn main() {
+    test_twice();
+    println(mathlib.doubl(21));
+}

@@ -1,0 +1,7 @@
+fn twice(n: int) -> int {
+    return n + n;
+}
+
+fn triple(n: int) -> int {
+    return n + n + n;
+}
