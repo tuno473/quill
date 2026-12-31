@@ -1094,14 +1094,25 @@ mod tests {
         fs::create_dir_all(outside.join("nested")).unwrap();
         fs::write(outside.join("outside.quill"), "fn main() {}\n").unwrap();
         fs::write(outside.join("nested/deep.quill"), "fn main() {}\n").unwrap();
+        fs::write(
+            outside.join("quill.toml"),
+            "[package]\nname = \"outside-secret\"\nversion = \"9.9.9\"\n",
+        )
+        .unwrap();
         std::os::unix::fs::symlink(&outside, ws.path().join("tests")).unwrap();
         std::os::unix::fs::symlink(&outside, ws.path().join("examples")).unwrap();
+        let manifest = ws.path().join("quill.toml");
+        fs::remove_file(&manifest).unwrap();
+        std::os::unix::fs::symlink(outside.join("quill.toml"), &manifest).unwrap();
         let raw = tool_raw(ws.path(), "quill_context", "{}");
         assert!(!raw.contains(&outside.to_string_lossy().to_string()), "{raw}");
+        assert!(!raw.contains("outside-secret"), "{raw}");
+        assert!(!raw.contains("9.9.9"), "{raw}");
         let resp = parse(&raw);
         let report = assert_ok(&resp);
         assert_eq!(report.get("tests").unwrap().as_arr().unwrap().len(), 0);
         assert_eq!(report.get("examples").unwrap().as_arr().unwrap().len(), 0);
+        assert_eq!(report.get("project").unwrap().get("version").unwrap().as_str(), Some("0.1.0"));
         let _ = fs::remove_dir_all(&outside);
     }
 }

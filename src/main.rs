@@ -2046,31 +2046,46 @@ pub(crate) fn relative_path(root: &Path, file: &str) -> String {
     } else {
         cwd.join(root)
     };
-    let root_c = fs::canonicalize(&root_abs).unwrap_or(root_abs);
+    let root_c = fs::canonicalize(&root_abs).unwrap_or_else(|_| root_abs.clone());
     let raw = Path::new(file);
     let abs0 = if raw.is_absolute() {
         raw.to_path_buf()
     } else {
         cwd.join(raw)
     };
-    let abs = fs::canonicalize(&abs0).unwrap_or(abs0);
-    let rel = match abs.strip_prefix(&root_c) {
-        Ok(r) => r.to_path_buf(),
-        Err(_) => {
-            let ac: Vec<_> = abs.components().collect();
-            let rc: Vec<_> = root_c.components().collect();
-            let common = ac.iter().zip(&rc).take_while(|(a, b)| a == b).count();
-            let mut out = PathBuf::new();
-            for _ in common..rc.len() {
-                out.push("..");
-            }
-            for c in &ac[common..] {
-                out.push(c.as_os_str());
-            }
-            if out.as_os_str().is_empty() {
-                abs.file_name().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
-            } else {
-                out
+    // Keep the lexical path when it is already under the project so a
+    // rejected symlink is reported by its in-project name, not its target.
+    let lexical = if abs0.components().any(|c| matches!(c, Component::ParentDir)) {
+        None
+    } else {
+        abs0.strip_prefix(&root_abs)
+            .or_else(|_| abs0.strip_prefix(&root_c))
+            .ok()
+            .map(|r| r.to_path_buf())
+    };
+    let rel = match lexical {
+        Some(r) => r,
+        None => {
+            let abs = fs::canonicalize(&abs0).unwrap_or(abs0);
+            match abs.strip_prefix(&root_c) {
+                Ok(r) => r.to_path_buf(),
+                Err(_) => {
+                    let ac: Vec<_> = abs.components().collect();
+                    let rc: Vec<_> = root_c.components().collect();
+                    let common = ac.iter().zip(&rc).take_while(|(a, b)| a == b).count();
+                    let mut out = PathBuf::new();
+                    for _ in common..rc.len() {
+                        out.push("..");
+                    }
+                    for c in &ac[common..] {
+                        out.push(c.as_os_str());
+                    }
+                    if out.as_os_str().is_empty() {
+                        abs.file_name().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+                    } else {
+                        out
+                    }
+                }
             }
         }
     };
@@ -2151,6 +2166,7 @@ fn cmd_test(args: &[String]) -> i32 {
         // symlinked ancestors inside the owning project/cwd (BUILD3-04 class).
         if let Some(msg) = source_path_unsafe(f, "read") {
             failed += 1;
+            let msg = msg.replace(&f.to_string_lossy().to_string(), &rel);
             let text = format!("{} ({})", rel, msg);
             results.push(test_result_json(&rel, "fail", 0, Some(&text)));
             if !flags.json {
@@ -2693,22 +2709,29 @@ pub(crate) fn manifest_meta(root: &Path) -> (String, String) {
         .unwrap_or("quill")
         .to_string();
     let mut version = "0.1.0".to_string();
-    if let Ok(toml) = fs::read_to_string(root.join("quill.toml")) {
-        let mut in_pkg = false;
-        for line in toml.lines() {
-            let t = line.trim();
-            if t.starts_with('[') {
-                in_pkg = t == "[package]";
-                continue;
-            }
-            if in_pkg {
-                if let Some(v) = t.strip_prefix("name").and_then(|x| x.trim_start().strip_prefix('=')) {
-                    if let Some(s) = v.trim().strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
-                        name = s.to_string();
-                    }
-                } else if let Some(v) = t.strip_prefix("version").and_then(|x| x.trim_start().strip_prefix('=')) {
-                    if let Some(s) = v.trim().strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
-                        version = s.to_string();
+    let manifest = root.join("quill.toml");
+    // Manifest metadata is optional, but a symlinked or non-regular manifest
+    // must never make a tool read outside the workspace (or block on a FIFO).
+    let manifest_ok = !is_symlink_path(&manifest)
+        && fs::metadata(&manifest).map(|m| m.is_file()).unwrap_or(false);
+    if manifest_ok {
+        if let Ok(toml) = fs::read_to_string(&manifest) {
+            let mut in_pkg = false;
+            for line in toml.lines() {
+                let t = line.trim();
+                if t.starts_with('[') {
+                    in_pkg = t == "[package]";
+                    continue;
+                }
+                if in_pkg {
+                    if let Some(v) = t.strip_prefix("name").and_then(|x| x.trim_start().strip_prefix('=')) {
+                        if let Some(s) = v.trim().strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
+                            name = s.to_string();
+                        }
+                    } else if let Some(v) = t.strip_prefix("version").and_then(|x| x.trim_start().strip_prefix('=')) {
+                        if let Some(s) = v.trim().strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
+                            version = s.to_string();
+                        }
                     }
                 }
             }
@@ -2889,6 +2912,7 @@ fn cmd_context(args: &[String]) -> i32 {
         1
     };
     if let Some(msg) = source_path_unsafe(&file, "read") {
+        let msg = msg.replace(&file.to_string_lossy().to_string(), &entry_rel);
         let d = Diagnostic {
             code: "E000",
             msg,
@@ -3919,6 +3943,13 @@ mod ai_first_tests {
         let out = relative_path(&proj, outside.to_str().unwrap());
         assert!(!Path::new(&out).is_absolute(), "absolute path leaked: {}", out);
         assert_eq!(out, "../outside.quill");
+
+        #[cfg(unix)]
+        {
+            let link = proj.join("src/link.quill");
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            assert_eq!(relative_path(&proj, link.to_str().unwrap()), "src/link.quill");
+        }
 
         let cwd = env::current_dir().unwrap();
         let cargo = cwd.join("Cargo.toml");

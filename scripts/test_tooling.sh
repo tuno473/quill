@@ -327,6 +327,29 @@ fi
 (cd subproj && run_bounded "$Q" clean >/dev/null 2>&1)
 [ ! -d subproj/.quill ] && pass "clean removes project-root .quill" || bad "clean left .quill"
 
+mkdir -p leakproj/src leakproj/tests
+printf '[package]\nname = "leakproj"\nversion = "0.1.0"\n' > leakproj/quill.toml
+printf 'fn main() { println("outside"); }\n' > leak-outside.quill
+ln -s "$work/leak-outside.quill" leakproj/src/main.quill
+out="$(cd leakproj && run_bounded "$Q" context --json 2>&1)"; rc=$?
+if [ $rc -eq 1 ] && printf '%s' "$out" | grep -q '"entry":"src/main.quill"' \
+    && printf '%s' "$out" | grep -q '"file":"src/main.quill"' \
+    && ! printf '%s' "$out" | grep -q '\.\./' \
+    && ! printf '%s' "$out" | grep -q "$work"; then
+    pass "context symlink diagnostic stays project-relative"
+else
+    bad "context symlink diagnostic (rc=$rc): $out"
+fi
+ln -s "$work/leak-outside.quill" leakproj/tests/b_test.quill
+out="$(cd leakproj && run_bounded "$Q" test --json 2>&1)"; rc=$?
+if [ $rc -eq 1 ] && printf '%s' "$out" | grep -q '"file":"tests/b_test.quill"' \
+    && ! printf '%s' "$out" | grep -q '\.\./' \
+    && ! printf '%s' "$out" | grep -q "$work"; then
+    pass "test symlink diagnostic stays project-relative"
+else
+    bad "test symlink diagnostic (rc=$rc): $out"
+fi
+
 mkdir -p argsproj
 cat > argsproj/main.quill <<'QEOF'
 import os;
