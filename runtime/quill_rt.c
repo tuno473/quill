@@ -3336,6 +3336,10 @@ QUILL_EXPORT void q_map_set_ii(QMap *m, int64_t key, int64_t val) {
     int64_t g = (int64_t)(h & (uint64_t)mask);
     int64_t tomb = -1;
     QMapSlotII *slots = (QMapSlotII *)m->slots;
+    if (m->ctrl[g] == h2 && slots[g].key == key) {
+        slots[g].val = val;
+        return;
+    }
 #if defined(__SSE2__)
     __m128i match_v = _mm_set1_epi8((char)h2);
     __m128i empty_v = _mm_set1_epi8((char)Q_CTRL_EMPTY);
@@ -3428,6 +3432,10 @@ QUILL_EXPORT bool q_map_get_ii(QMap *m, int64_t key, int64_t *out) {
     int64_t mask = m->cap - 1;
     int64_t g = (int64_t)(h & (uint64_t)mask);
     const QMapSlotII *slots = (const QMapSlotII *)m->slots;
+    if (m->ctrl[g] == h2 && slots[g].key == key) {
+        if (out) *out = slots[g].val;
+        return true;
+    }
 #if defined(__SSE2__)
     __m128i match_v = _mm_set1_epi8((char)h2);
     __m128i empty_v = _mm_set1_epi8((char)Q_CTRL_EMPTY);

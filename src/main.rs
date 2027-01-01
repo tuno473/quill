@@ -2229,9 +2229,9 @@ fn build_binary(
     // native default builds too, but not when cross-compiling to Windows:
     // MinGW's lld link pulls long-double libm symbols that fail to resolve.
     let default_lto = !flags.release && !cc_targets_windows(&cc);
-    // Clang uses ThinLTO only on the runtime object; user modules stay native
-    // objects. Full ThinLTO across modules was measured faster at play time
-    // but pushed hot links above ~2 s, so it is not used.
+    // Clang uses ThinLTO across the runtime and user modules in release
+    // (generated C changes one partition at a time, and native user objects
+    // left no caller IR to inline). Debug builds keep native user objects.
     let thin_lto = cc_is_clang(&cc) && !cc_targets_windows(&cc);
     let lto_flag = if thin_lto { "-flto=thin" } else { "-flto" };
     // Build modes (-O2/-flto vs -O3/-DNDEBUG/-flto) are preserved exactly.
@@ -2276,6 +2276,9 @@ fn build_binary(
         let mut mod_flags: Vec<String> = vec!["-std=c11".to_string(), opt.to_string()];
         if flags.release {
             mod_flags.push("-DNDEBUG".to_string());
+            if thin_lto {
+                mod_flags.push(lto_flag.to_string());
+            }
         }
         if flags.native {
             mod_flags.push("-march=native".to_string());
