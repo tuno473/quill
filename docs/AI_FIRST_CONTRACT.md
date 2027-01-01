@@ -158,7 +158,7 @@ exit codes, and that `.quill/` is ignored. The project `.gitignore` contains
 File forms: `quill skills` or `quill skills main` (main skill; `SKILL.md` is
 also accepted), `quill skills list`, and `quill skills <reference>`.
 References accept `cli`, `mcp`, `errors`,
-`testing`, `projects`, plus the forms `references/<name>.md` and
+`testing`, `projects`, `language`, plus the forms `references/<name>.md` and
 `<name>.md`. Unknown references and unknown flags exit 2.
 
 `--json` prints schema `quill-skills/1`:
@@ -176,8 +176,9 @@ References accept `cli`, `mcp`, `errors`,
 - `references[]` entries have `name`, `path`, `description`.
 
 Skill content is embedded in the binary at build time from the repository
-files `skills/quill/SKILL.md` and `skills/quill/references/*.md`; those files
-are the single source of truth.
+files `skills/quill/SKILL.md` and `skills/quill/references/*.md`, plus
+`docs/LANGUAGE_REFERENCE.md` for the `language` reference (reported as
+`references/language.md`); those files are the single source of truth.
 
 ### 4.9 `quill lsp`
 
@@ -280,7 +281,7 @@ input schemas with `additionalProperties:false`. `file` defaults to
 | `quill_symbols` | `{file?}` | `quill-symbols/1`; on load/parse failure `quill-diagnostics/1`, `command:"symbols"` |
 | `quill_ast` | `{file?, full?:boolean}` | `{"schema":"quill-ast/1","entry":"...","full":bool,"ast":{...}}`; on load/parse failure `quill-diagnostics/1`, `command:"ast"` |
 | `quill_format` | `{file?}` | `{"schema":"quill-fmt/1","file":"...","changed":bool,"written":false,"formatted":"..."}`; on load/parse failure `quill-diagnostics/1`, `command:"format"` |
-| `quill_skills` | `{reference?}` enum `cli`,`mcp`,`errors`,`testing`,`projects` | `quill-skills/1`, same as `quill skills --json` |
+| `quill_skills` | `{reference?}` enum `cli`,`mcp`,`errors`,`testing`,`projects`,`language` | `quill-skills/1`, same as `quill skills --json` |
 | `quill_dependencies` | `{file?}` | `quill-dependencies/1`; on load/parse failure `quill-diagnostics/1`, `command:"dependencies"` |
 | `quill_impact` | `{file?, symbol?:string}` | `quill-impact/1`; on load/parse failure `quill-diagnostics/1`, `command:"impact"`; an undeclared `symbol` is a tool-level error (`exitCode:null`) |
 
@@ -416,9 +417,10 @@ uncached calls return identical reports, and paths remain workspace-relative.
 ## 7. Skill bundle contract
 
 - Source of truth: `skills/quill/SKILL.md` and
-  `skills/quill/references/{cli,mcp,errors,testing,projects}.md`. The binary
-  embeds them at build time; `quill skills` and the MCP `quill_skills` tool
-  read the embedded copies and cannot diverge from these files.
+  `skills/quill/references/{cli,mcp,errors,testing,projects}.md`, plus
+  `docs/LANGUAGE_REFERENCE.md` embedded as the `language` reference. The
+  binary embeds them at build time; `quill skills` and the MCP `quill_skills`
+  tool read the embedded copies and cannot diverge from these files.
 - `SKILL.md` starts with YAML frontmatter containing `name: quill` and a
   one-sentence factual `description`.
 - CLI forms and the `quill-skills/1` schema are specified in §4.8. Reference
@@ -426,8 +428,9 @@ uncached calls return identical reports, and paths remain workspace-relative.
 - Adding or renaming a reference requires updating the CLI accepted names,
   the MCP enum, this document and the contract tests in the same change.
 - Skill files stay concise and point to `quill help <command>`,
-  `quill context` and `docs/LANGUAGE_REFERENCE.md`; they do not duplicate the
-  language reference.
+  `quill context` and `quill skills language`; they do not duplicate the
+  language reference (the `language` reference is embedded from the single
+  source `docs/LANGUAGE_REFERENCE.md`).
 
 ## 8. Agent evaluation contract
 

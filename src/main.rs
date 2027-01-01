@@ -112,7 +112,7 @@ fn command_help(name: &str) -> Option<&'static str> {
         "symbols" => "quill symbols [file] [--json]\n\nPrint the project symbol index as JSON (schema quill-symbols/1).\nFile paths are project-relative.\nExit codes: 0 ok, 1 load error, 2 usage.\n",
         "verify" => "quill verify [file] [--json] [--deny-warnings]\n\nTypecheck plus static lints (W001 unused local, W002 unreachable code,\nW003 unused parameter). --json emits warning NDJSON on stdout.\nExit codes: 0 ok, 1 diagnostics or --deny-warnings with warnings, 2 usage.\n",
         "context" => "quill context [file] [--json]\n\nPrint compact project context JSON (schema quill-context/1): manifest\nmetadata, modules and symbols, tests, examples and canonical agent commands.\nPaths are project-relative. On load/parse failure prints schema\nquill-diagnostics/1 and exits 1.\nExit codes: 0 ok, 1 failure, 2 usage.\n",
-        "skills" => "quill skills [list | <reference>] [--json]\n\nPrint the bundled Quill agent skill (default), list the skill and\nreferences, or print one reference: cli, mcp, errors, testing, projects.\n--json uses schema quill-skills/1.\nExit codes: 0 ok, 2 usage.\n",
+        "skills" => "quill skills [list | <reference>] [--json]\n\nPrint the bundled Quill agent skill (default), list the skill and\nreferences, or print one reference: cli, mcp, errors, testing, projects,\nlanguage. --json uses schema quill-skills/1.\nExit codes: 0 ok, 2 usage.\n",
         "mcp" => "quill mcp\n\nRun the read-only Model Context Protocol server on stdio\n(newline-delimited JSON-RPC 2.0). Tools: quill_context, quill_check,\nquill_verify, quill_symbols, quill_ast, quill_format, quill_skills,\nquill_dependencies, quill_impact.\nPaths are confined to the workspace; no writes, code execution or network.\nExit codes: 0 on EOF, 2 usage (arguments are not accepted).\n",
         "lsp" => "quill lsp\n\nRun the Language Server Protocol server (Content-Length framing) on stdio.\nExit codes: 0 clean shutdown, 1 protocol/IO error.\n",
         "clean" => "quill clean\n\nRemove the .quill build cache directory.\nExit codes: 0 ok, 1 removal failure, 2 usage.\n",
@@ -288,7 +288,7 @@ fn cmd_new(args: &[String]) -> i32 {
         return fail(e, "tests/basic_test.quill");
     }
     let agents = format!(
-        "# Agent notes: {}\n\nThis is a Quill project. Use the Quill CLI as the source of truth.\n\n- Help: `quill help` or `quill help <command>`\n- Project context: `quill context --json`\n- Typecheck: `quill check --json [file]` (NDJSON diagnostics)\n- Lints: `quill verify --json [file]`\n- Format: `quill fmt --check [file]` (dry run), then `quill fmt [file]`\n- Tests: `quill test --json`\n- Guide: `quill skills`; references: `cli`, `mcp`, `errors`, `testing`, `projects`\n- Structure: `quill symbols [file]`; AST: `quill ast [file] [--full]`\n- Read-only MCP server: `quill mcp`\n\nExit codes: 0 success, 1 diagnostics/check/operation failure, 2 usage error.\nKeep imports inside the project and do not edit `.quill/` (generated cache).\nUse portable `--release` builds for measurements; do not use `--native` for published evidence.\nStart from the first diagnostic, edit, then re-run `quill check`.\n",
+        "# Agent notes: {}\n\nThis is a Quill project. Use the Quill CLI as the source of truth.\n\n- Help: `quill help` or `quill help <command>`\n- Project context: `quill context --json`\n- Typecheck: `quill check --json [file]` (NDJSON diagnostics)\n- Lints: `quill verify --json [file]`\n- Format: `quill fmt --check [file]` (dry run), then `quill fmt [file]`\n- Tests: `quill test --json`\n- Guide: `quill skills`; references: `cli`, `mcp`, `errors`, `testing`, `projects`, `language`\n- Structure: `quill symbols [file]`; AST: `quill ast [file] [--full]`\n- Language reference: `quill skills language`\n- Read-only MCP server: `quill mcp`\n\nExit codes: 0 success, 1 diagnostics/check/operation failure, 2 usage error.\nKeep imports inside the project and do not edit `.quill/` (generated cache).\nUse portable `--release` builds for measurements; do not use `--native` for published evidence.\nStart from the first diagnostic, edit, then re-run `quill check`.\n",
         name
     );
     if let Err(e) = fs::write(dir.join("AGENTS.md"), agents) {
@@ -421,13 +421,45 @@ fn resolve_entry(rest: &[String]) -> Option<(PathBuf, PathBuf)> {
     None
 }
 
+fn parse_hint(code: &str, msg: &str) -> Option<String> {
+    if code == "E001" && msg.starts_with("expected '=', found identifier") {
+        return Some(
+            "Quill binds immutable values with `let name = ...` and mutable ones with `var name = ...` (there is no `let mut`)"
+                .to_string(),
+        );
+    }
+    let hint = match code {
+        "E000" => "fix the invalid token or character at the reported position",
+        "E001" => "complete the syntax at the reported position",
+        "E002" => "provide a valid identifier",
+        "E003" => "write `import name;` or `import \"path\";`",
+        "E004" => "move statements into `fn main` or add the missing item keyword",
+        "E005" => "use `[T]`; fixed-size arrays are not supported",
+        "E006" => "use a type name such as `int`, `str`, `[T]` or `Option[T]`",
+        "E007" => "balance `{` and `}`",
+        "E008" => "fill in the missing expression",
+        "E009" => "use a numeric literal or bind the value in the pattern",
+        "E010" => "use a literal, identifier, `_`, variant or `()` pattern",
+        "E011" => "use a smaller literal; `int` is signed 64-bit",
+        "E012" => "simplify deeply nested expressions or blocks",
+        _ => return None,
+    };
+    Some(hint.to_string())
+}
+
 pub(crate) fn lex_and_parse(src: &str, file: &str) -> Result<Program, Vec<Diagnostic>> {
     let t_lex = std::time::Instant::now();
     let mut lx = lexer::Lexer::new(src);
     let toks = match lx.lex() {
         Ok(t) => t,
         Err(e) => {
-            return Err(vec![Diagnostic { code: "E000", msg: e.msg, span: e.span, hint: None, file: file.to_string() }]);
+            return Err(vec![Diagnostic {
+                code: "E000",
+                hint: parse_hint("E000", &e.msg),
+                msg: e.msg,
+                span: e.span,
+                file: file.to_string(),
+            }]);
         }
     };
     prof::report_file("lex", file, t_lex);
@@ -438,7 +470,13 @@ pub(crate) fn lex_and_parse(src: &str, file: &str) -> Result<Program, Vec<Diagno
             prof::report_file("parse", file, t_parse);
             Ok(prog)
         }
-        Err(e) => Err(vec![Diagnostic { code: e.code, msg: e.msg, span: e.span, hint: None, file: file.to_string() }]),
+        Err(e) => Err(vec![Diagnostic {
+            code: e.code,
+            hint: parse_hint(e.code, &e.msg),
+            msg: e.msg,
+            span: e.span,
+            file: file.to_string(),
+        }]),
     }
 }
 
@@ -1091,6 +1129,58 @@ fn report_errors(errs: &[Diagnostic], file: &str, json: bool) {
         }
         eprintln!("{} error(s)", errs.len());
     }
+}
+
+fn report_io_error(file: &str, msg: String, json: bool) -> i32 {
+    if json {
+        let d = Diagnostic {
+            code: "E000",
+            msg,
+            span: lexer::Span { start: 0, end: 0, line: 1, col: 1 },
+            hint: None,
+            file: file.to_string(),
+        };
+        report_errors(&[d], file, true);
+    } else {
+        eprintln!("error: {}", msg);
+    }
+    1
+}
+
+struct BuildCtx {
+    display: String,
+    entry: PathBuf,
+    first_error: Option<String>,
+}
+
+fn build_report(errs: &[Diagnostic], file: &str, json: bool, ctx: Option<&mut BuildCtx>) {
+    let Some(c) = ctx else {
+        report_errors(errs, file, json);
+        return;
+    };
+    let mapped: Vec<Diagnostic> = errs
+        .iter()
+        .map(|e| {
+            let mut d = e.clone();
+            let is_entry = d.file.is_empty()
+                || Path::new(&d.file) == c.entry
+                || fs::canonicalize(&d.file).map(|p| p == c.entry).unwrap_or(false);
+            if is_entry {
+                d.file = c.display.clone();
+            }
+            d
+        })
+        .collect();
+    if c.first_error.is_none() {
+        if let Some(e) = mapped.first() {
+            let mut s = format!("{} {} at {}:{}:{}", e.code, e.msg, e.file, e.span.line, e.span.col);
+            if let Some(h) = &e.hint {
+                s.push_str(&format!("; hint: {}", h));
+            }
+            c.first_error = Some(s);
+        }
+    }
+    report_errors(&mapped, &c.display, json);
 }
 
 fn find_cc(preferred: &Option<String>) -> String {
@@ -1935,14 +2025,20 @@ fn ensure_runtime(cache: &Path, id: &CacheDirId) -> Result<PathBuf, String> {
     Ok(cache.to_path_buf())
 }
 
-fn build_binary(entry: &Path, root: &Path, flags: &Flags, quiet: bool) -> Result<PathBuf, i32> {
+fn build_binary(
+    entry: &Path,
+    root: &Path,
+    flags: &Flags,
+    quiet: bool,
+    mut ctx: Option<&mut BuildCtx>,
+) -> Result<PathBuf, i32> {
     let root = if root.is_file() { root.parent().unwrap_or(root).to_path_buf() } else { root.to_path_buf() };
     let t_total = std::time::Instant::now();
     let t_load = std::time::Instant::now();
     let loaded = match load_programs(entry, &root) {
         Ok(l) => l,
         Err(errs) => {
-            report_errors(&errs, &entry.to_string_lossy(), flags.json);
+            build_report(&errs, &entry.to_string_lossy(), flags.json, ctx.as_deref_mut());
             return Err(1);
         }
     };
@@ -1976,7 +2072,7 @@ fn build_binary(entry: &Path, root: &Path, flags: &Flags, quiet: bool) -> Result
         g.module_files = mod_files;
         let (c_src, errs) = g.generate(&progs, "");
         if !errs.is_empty() {
-            report_errors(&errs, &root_f, flags.json);
+            build_report(&errs, &root_f, flags.json, ctx.as_deref_mut());
             return Err(1);
         }
         (c_src, exported_names)
@@ -1990,7 +2086,7 @@ fn build_binary(entry: &Path, root: &Path, flags: &Flags, quiet: bool) -> Result
         let inputs = hir::ModuleInput::from_loaded(&loaded);
         let (prog, errs) = hir::lower_check_and_analyze(&inputs);
         if !errs.is_empty() {
-            report_errors(&errs, &root_f, flags.json);
+            build_report(&errs, &root_f, flags.json, ctx.as_deref_mut());
             return Err(1);
         }
         prof::report("hir+analyze", t_hir);
@@ -1998,14 +2094,14 @@ fn build_binary(entry: &Path, root: &Path, flags: &Flags, quiet: bool) -> Result
         if let Err(verrs) = hir::verify::verify_hir_post_m4(&prog) {
             let ice_diags: Vec<Diagnostic> =
                 verrs.iter().map(|e| e.to_diagnostic(&root_f)).collect();
-            report_errors(&ice_diags, &root_f, flags.json);
+            build_report(&ice_diags, &root_f, flags.json, ctx.as_deref_mut());
             return Err(1);
         }
         prof::report("verify_hir", t_verify);
         let t_gen = std::time::Instant::now();
         let (split_gen, cerrs) = codegen::hir_gen::generate_c_split(&prog, flags.debug);
         if !cerrs.is_empty() {
-            report_errors(&cerrs, &root_f, flags.json);
+            build_report(&cerrs, &root_f, flags.json, ctx.as_deref_mut());
             return Err(1);
         }
         prof::report("hir_codegen", t_gen);
@@ -2497,7 +2593,7 @@ fn cmd_build(args: &[String], check_only: bool) -> i32 {
         eprintln!("error: {}", msg);
         return 1;
     }
-    match build_binary(&file, &root, &flags, false) {
+    match build_binary(&file, &root, &flags, false, None) {
         Ok(_) => 0,
         Err(c) => c,
     }
@@ -2538,7 +2634,7 @@ fn cmd_run(args: &[String]) -> i32 {
         eprintln!("error: {}", msg);
         return 1;
     }
-    let bin = match build_binary(&file, &root, &quiet_flags, true) {
+    let bin = match build_binary(&file, &root, &quiet_flags, true, None) {
         Ok(b) => b,
         Err(c) => return c,
     };
@@ -2966,7 +3062,13 @@ fn cmd_test(args: &[String]) -> i32 {
         }
         let quiet_flags = Flags { json: false, full: flags.full, check: false, release: false, native: flags.native, debug: false, deny_warnings: false, emit_c: false, cc: flags.cc.clone(), link: flags.link.clone(), rest: vec![] };
         let test_count = test_info.map(|(_, n)| n).unwrap_or(0);
-        match build_binary(&tmp, &test_root, &quiet_flags, true) {
+        let mut build_ctx = BuildCtx {
+            display: rel.clone(),
+            entry: fs::canonicalize(&tmp).unwrap_or_else(|_| tmp.clone()),
+            first_error: None,
+        };
+        let build_result = build_binary(&tmp, &test_root, &quiet_flags, true, Some(&mut build_ctx));
+        match build_result {
             Ok(bin) => {
                 let out = Command::new(&bin).output();
                 match out {
@@ -3010,7 +3112,10 @@ fn cmd_test(args: &[String]) -> i32 {
             }
             Err(code) => {
                 failed += 1;
-                let msg = format!("build failed (code {})", code);
+                let msg = match &build_ctx.first_error {
+                    Some(first) => format!("build failed: {}", first),
+                    None => format!("build failed (code {})", code),
+                };
                 results.push(test_result_json(&rel, "fail", test_count, Some(&msg)));
                 if !flags.json {
                     println!("FAIL {} ({})", rel, msg);
@@ -3074,38 +3179,34 @@ fn cmd_fmt(args: &[String]) -> i32 {
         return 2;
     };
     let proj = entry_project_root(&file, &root);
-    let rel = relative_path(&proj, &file.to_string_lossy());
+    let file_s = file.to_string_lossy().to_string();
+    let rel = relative_path(&proj, &file_s);
     if file.extension().and_then(|s| s.to_str()) != Some("quill") {
-        eprintln!("error: refusing to format non-Quill file '{}'", rel);
-        return 1;
+        return report_io_error(&file_s, format!("refusing to format non-Quill file '{}'", rel), flags.json);
     }
     if let Some(msg) = fmt_target_unsafe(&file) {
-        eprintln!("error: {}", msg);
-        return 1;
+        return report_io_error(&file_s, msg, flags.json);
     }
     let mut opened = match open_source_in_root(&file, &proj) {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("error: cannot read {}: {}", rel, e);
-            return 1;
+            return report_io_error(&file_s, format!("cannot read {}: {}", rel, e), flags.json);
         }
     };
     let opened_md = match opened.file.metadata() {
         Ok(m) => m,
         Err(e) => {
-            eprintln!("error: cannot read {}: {}", rel, e);
-            return 1;
+            return report_io_error(&file_s, format!("cannot read {}: {}", rel, e), flags.json);
         }
     };
     let src = match read_opened_source(&mut opened.file) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("error: cannot read {}: {}", rel, e);
-            return 1;
+            return report_io_error(&file_s, format!("cannot read {}: {}", rel, e), flags.json);
         }
     };
-    if let Err(errs) = lex_and_parse(&src, &file.to_string_lossy()) {
-        report_errors(&errs, &file.to_string_lossy(), flags.json);
+    if let Err(errs) = lex_and_parse(&src, &file_s) {
+        report_errors(&errs, &file_s, flags.json);
         return 1;
     }
     let formatted = fmt::format_source(&src);
@@ -3127,21 +3228,18 @@ fn cmd_fmt(args: &[String]) -> i32 {
     }
     if changed {
         if let Err(e) = fmt_target_still_safe(&file, &opened_md) {
-            eprintln!("error: {}", e);
-            return 1;
+            return report_io_error(&file_s, e, flags.json);
         }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             if opened_md.permissions().mode() & 0o200 == 0 {
-                eprintln!("error: cannot write {}: permission denied", rel);
-                return 1;
+                return report_io_error(&file_s, format!("cannot write {}: permission denied", rel), flags.json);
             }
         }
         #[cfg(not(unix))]
         if opened_md.permissions().readonly() {
-            eprintln!("error: cannot write {}: permission denied", rel);
-            return 1;
+            return report_io_error(&file_s, format!("cannot write {}: permission denied", rel), flags.json);
         }
         #[cfg(unix)]
         let perms = {
@@ -3157,8 +3255,7 @@ fn cmd_fmt(args: &[String]) -> i32 {
         if let Err(e) =
             write_atomic_mode_checked(write_path, formatted.as_bytes(), perms, Some(&opened_md))
         {
-            eprintln!("error: cannot write {}: {}", rel, e);
-            return 1;
+            return report_io_error(&file_s, format!("cannot write {}: {}", rel, e), flags.json);
         }
         written = true;
     }
@@ -3217,19 +3314,22 @@ fn cmd_ast(args: &[String]) -> i32 {
         eprintln!("error: no quill source file found");
         return 2;
     };
+    let file_s = file.to_string_lossy().to_string();
     if let Some(msg) = source_path_unsafe(&file, "read") {
-        eprintln!("error: {}", msg);
-        return 1;
+        return report_io_error(&file_s, msg, flags.json);
     }
     let proj = entry_project_root(&file, &root);
     let Ok((_real, src)) = read_source_in_root(&file, &proj) else {
-        eprintln!("error: cannot read {}", relative_path(&proj, &file.to_string_lossy()));
-        return 1;
+        return report_io_error(
+            &file_s,
+            format!("cannot read {}", relative_path(&proj, &file_s)),
+            flags.json,
+        );
     };
-    let prog = match lex_and_parse(&src, &file.to_string_lossy()) {
+    let prog = match lex_and_parse(&src, &file_s) {
         Ok(p) => p,
         Err(errs) => {
-            report_errors(&errs, &file.to_string_lossy(), flags.json);
+            report_errors(&errs, &file_s, flags.json);
             return 1;
         }
     };
@@ -3247,6 +3347,7 @@ const SKILL_MCP: &str = include_str!("../skills/quill/references/mcp.md");
 const SKILL_ERRORS: &str = include_str!("../skills/quill/references/errors.md");
 const SKILL_TESTING: &str = include_str!("../skills/quill/references/testing.md");
 const SKILL_PROJECTS: &str = include_str!("../skills/quill/references/projects.md");
+const SKILL_LANGUAGE: &str = include_str!("../docs/LANGUAGE_REFERENCE.md");
 
 pub(crate) struct SkillReference {
     pub name: &'static str,
@@ -3285,6 +3386,12 @@ pub(crate) const SKILL_REFS: &[SkillReference] = &[
         path: "references/projects.md",
         description: "Project layout, manifest, modules and build cache",
         content: SKILL_PROJECTS,
+    },
+    SkillReference {
+        name: "language",
+        path: "references/language.md",
+        description: "Language reference: syntax, types, semantics and stdlib",
+        content: SKILL_LANGUAGE,
     },
 ];
 
@@ -3351,7 +3458,7 @@ fn cmd_skills(args: &[String]) -> i32 {
         }
     }
     if pos.len() > 1 {
-        eprintln!("usage: quill skills [list | cli|mcp|errors|testing|projects] [--json]");
+        eprintln!("usage: quill skills [list | cli|mcp|errors|testing|projects|language] [--json]");
         return 2;
     }
     let arg = pos.first().copied().unwrap_or("main");
@@ -3385,7 +3492,7 @@ fn cmd_skills(args: &[String]) -> i32 {
         }
         None => {
             eprintln!(
-                "error: unknown skill reference '{}' (expected list, cli, mcp, errors, testing or projects)",
+                "error: unknown skill reference '{}' (expected list, cli, mcp, errors, testing, projects or language)",
                 arg
             );
             2
@@ -4977,6 +5084,21 @@ mod ai_first_tests {
         assert_eq!(f.cc.as_deref(), Some("clang"));
         assert_eq!(f.link, vec!["libm.a".to_string(), "add.o".to_string()]);
         assert_eq!(f.rest, vec!["src/main.quill".to_string()]);
+    }
+
+    #[test]
+    fn syntax_errors_carry_actionable_hints() {
+        let errs = lex_and_parse("fn main() {\n    let mut total = 0;\n}\n", "t.quill").unwrap_err();
+        assert_eq!(errs[0].code, "E001");
+        assert!(errs[0].hint.as_deref().unwrap_or("").contains("var"), "{:?}", errs[0].hint);
+
+        let errs = lex_and_parse("fn main( {", "t.quill").unwrap_err();
+        assert_eq!(errs[0].code, "E002");
+        assert!(errs[0].hint.is_some());
+
+        let errs = lex_and_parse("fn main() {\n    let x = 1;\n", "t.quill").unwrap_err();
+        assert_eq!(errs[0].code, "E007");
+        assert!(errs[0].hint.is_some());
     }
 
     #[test]

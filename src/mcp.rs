@@ -29,7 +29,7 @@ const MAX_CYCLE_STEPS: usize = 250_000;
 const TTL_MS: u64 = 86_400_000;
 const SERVER_INFO_META: &str = "io.modelcontextprotocol/serverInfo";
 const DEFAULT_ENTRY: &str = "src/main.quill";
-const SKILL_NAMES: &[&str] = &["cli", "mcp", "errors", "testing", "projects"];
+const SKILL_NAMES: &[&str] = &["cli", "mcp", "errors", "testing", "projects", "language"];
 const TOOL_NAMES: &[&str] = &[
     "quill_context",
     "quill_check",
@@ -782,7 +782,7 @@ fn tools_json() -> String {
         "{},\"full\":{{\"type\":\"boolean\",\"description\":\"Include spans and function bodies (default: false)\"}}",
         file_prop
     );
-    let skills_props = "\"reference\":{\"type\":\"string\",\"enum\":[\"cli\",\"mcp\",\"errors\",\"testing\",\"projects\"],\"description\":\"Skill reference name; omit for the main skill\"}";
+    let skills_props = "\"reference\":{\"type\":\"string\",\"enum\":[\"cli\",\"mcp\",\"errors\",\"testing\",\"projects\",\"language\"],\"description\":\"Skill reference name; omit for the main skill\"}";
     let impact_props = format!(
         "{},\"symbol\":{{\"type\":\"string\",\"minLength\":1,\"description\":\"Optional declaration in the changed file; adds conservative name-match references\"}}",
         file_prop
@@ -820,7 +820,7 @@ fn tools_json() -> String {
         ),
         tool_def(
             "quill_skills",
-            "Return the bundled Quill agent skill (quill-skills/1): the main skill by default or one reference (cli, mcp, errors, testing, projects).",
+            "Return the bundled Quill agent skill (quill-skills/1): the main skill by default or one reference (cli, mcp, errors, testing, projects, language).",
             skills_props,
         ),
         tool_def(
@@ -1600,6 +1600,7 @@ mod tests {
             ("quill_format", "{}", "quill-fmt/1"),
             ("quill_skills", "{}", "quill-skills/1"),
             ("quill_skills", "{\"reference\":\"cli\"}", "quill-skills/1"),
+            ("quill_skills", "{\"reference\":\"language\"}", "quill-skills/1"),
             ("quill_dependencies", "{}", "quill-dependencies/1"),
             ("quill_impact", "{}", "quill-impact/1"),
         ];

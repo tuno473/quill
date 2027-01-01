@@ -124,8 +124,11 @@ the single source of truth:
 
 - `quill skills` or `quill skills main` prints the main skill.
 - `quill skills list` lists the skill and references.
-- `quill skills <cli|mcp|errors|testing|projects>` prints a reference.
+- `quill skills <cli|mcp|errors|testing|projects|language>` prints a reference.
 - `--json` uses schema `quill-skills/1`.
+
+The `language` reference embeds `docs/LANGUAGE_REFERENCE.md`, so the full
+language reference is available from the binary in any new project.
 
 New projects receive their own `AGENTS.md` describing the basic loop. Inside
 a project, treat `quill context`, `quill help <command>` and

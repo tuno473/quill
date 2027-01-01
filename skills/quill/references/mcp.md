@@ -76,7 +76,7 @@ All tools are read-only: annotations carry `readOnlyHint: true` and
 | `quill_symbols` | `{file?}` | `quill-symbols/1`; load/parse failure returns `quill-diagnostics/1`, `command:"symbols"` |
 | `quill_ast` | `{file?, full?: boolean}` | `{"schema":"quill-ast/1","entry":"...","full":bool,"ast":{...}}`; load/parse failure returns `quill-diagnostics/1`, `command:"ast"` |
 | `quill_format` | `{file?}` | `{"schema":"quill-fmt/1","file":"...","changed":bool,"written":false,"formatted":"..."}`; load/parse failure returns `quill-diagnostics/1`, `command:"format"` |
-| `quill_skills` | `{reference?}` enum `cli`,`mcp`,`errors`,`testing`,`projects` | `quill-skills/1` (same as `quill skills --json`) |
+| `quill_skills` | `{reference?}` enum `cli`,`mcp`,`errors`,`testing`,`projects`,`language` | `quill-skills/1` (same as `quill skills --json`) |
 | `quill_dependencies` | `{file?}` | `quill-dependencies/1`; load/parse failure returns `quill-diagnostics/1`, `command:"dependencies"` |
 | `quill_impact` | `{file?, symbol?: string}` | `quill-impact/1`; load/parse failure returns `quill-diagnostics/1`, `command:"impact"`; an undeclared `symbol` is a tool-level error (`exitCode:null`) |
 

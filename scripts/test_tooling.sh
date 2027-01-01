@@ -1214,6 +1214,52 @@ else
     bad "run -- args (rc=$rc): $out"
 fi
 
+out="$(run_bounded "$Q" fmt --check --json nope.quill 2>/dev/null)"; rc=$?
+if [ $rc -eq 1 ] && printf '%s' "$out" | grep -q '"code":"E000"' \
+    && printf '%s' "$out" | grep -q 'cannot read nope.quill'; then
+    pass "fmt --json reports unreadable files as E000 on stdout"
+else
+    bad "fmt --json unreadable (rc=$rc): $out"
+fi
+out="$(run_bounded "$Q" ast --json nope.quill 2>/dev/null)"; rc=$?
+if [ $rc -eq 1 ] && printf '%s' "$out" | grep -q '"code":"E000"' \
+    && printf '%s' "$out" | grep -q 'cannot read nope.quill'; then
+    pass "ast --json reports unreadable files as E000 on stdout"
+else
+    bad "ast --json unreadable (rc=$rc): $out"
+fi
+
+out="$(run_bounded "$Q" skills language 2>&1)"; rc=$?
+if [ $rc -eq 0 ] && printf '%s' "$out" | grep -q '^# Quill Language Reference'; then
+    pass "skills language embeds the language reference"
+else
+    bad "skills language (rc=$rc)"
+fi
+out="$(run_bounded "$Q" skills list --json 2>&1)"; rc=$?
+if [ $rc -eq 0 ] && printf '%s' "$out" | grep -q '"name":"language"'; then
+    pass "skills list includes the language reference"
+else
+    bad "skills list language (rc=$rc): $out"
+fi
+
+mkdir -p testfail/src testfail/tests
+printf '[package]\nname = "testfail"\nversion = "0.1.0"\n' > testfail/quill.toml
+printf 'fn main() {}\n' > testfail/src/main.quill
+cat > testfail/tests/basic_test.quill <<'QEOF'
+fn test_bad() {
+    let x: int = "oops";
+}
+QEOF
+out="$(cd testfail && run_bounded "$Q" test --json 2>/dev/null)"; rc=$?
+if [ $rc -eq 1 ] && printf '%s' "$out" | grep -q '"file":"tests/basic_test.quill"' \
+    && printf '%s' "$out" | grep -q 'E135' \
+    && printf '%s' "$out" | grep -q 'tests/basic_test.quill:2:18' \
+    && ! printf '%s' "$out" | grep -q '\.quill_test_'; then
+    pass "test --json failure message carries the first diagnostic and real path"
+else
+    bad "test --json build failure (rc=$rc): $out"
+fi
+
 if [ $fail -ne 0 ]; then
     echo "FAIL tooling tests"
     exit 1

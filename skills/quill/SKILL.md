@@ -99,8 +99,9 @@ errors. Mutating or executing commands (`fmt` write, `build`, `run`, `test`,
 | `errors.md` | diagnostic codes and recovery |
 | `testing.md` | test discovery, harness, JSON results, validation |
 | `projects.md` | layout, imports, manifest, context, workspace rules |
+| `language.md` | syntax, types, semantics and stdlib of the language |
 
 Fetch with `quill skills <reference>` (or `quill skills <reference> --json`),
-or read `skills/quill/references/<reference>.md`. Language semantics live in
-`docs/LANGUAGE_REFERENCE.md`; the normative agent-facing contract lives in
-`docs/AI_FIRST_CONTRACT.md`.
+or read `skills/quill/references/<reference>.md`. The `language` reference
+embeds `docs/LANGUAGE_REFERENCE.md`, so it works outside the Quill repository.
+The normative agent-facing contract lives in `docs/AI_FIRST_CONTRACT.md`.

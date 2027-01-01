@@ -182,8 +182,8 @@ Prints the bundled agent skill:
   (`SKILL.md` is also accepted).
 - `quill skills list`: lists the skill and its references.
 - `quill skills <reference>`: prints one reference. Accepted forms:
-  `cli`, `mcp`, `errors`, `testing`, `projects`, `references/<name>.md` and
-  `<name>.md`. Unknown references or flags exit 2.
+  `cli`, `mcp`, `errors`, `testing`, `projects`, `language`,
+  `references/<name>.md` and `<name>.md`. Unknown references or flags exit 2.
 
 `--json` prints schema `quill-skills/1`:
 
@@ -199,7 +199,9 @@ Prints the bundled agent skill:
 
 Skill content is embedded in the binary at build time from
 `skills/quill/SKILL.md` and `skills/quill/references/*.md`; those files are the
-single source of truth.
+single source of truth. The `language` reference is embedded from
+`docs/LANGUAGE_REFERENCE.md` (reported as `references/language.md`), so agents
+can read the language reference without the repository checkout.
 
 ### `mcp`
 

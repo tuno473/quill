@@ -12,6 +12,9 @@ the code here, make the smallest fix, re-run `quill check --json`, then
 `quill verify --json` and `quill test`. Do not disable or suppress a check to
 make code compile.
 
+Lexer and parser errors (`E000`-`E012`) carry a `hint` with the recovery for
+that code; `let mut` is reported as `E001` with a hint to use `var`.
+
 ## Lexing and parsing
 
 | Code | Meaning | Recovery |
