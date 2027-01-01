@@ -31,8 +31,9 @@ line:
 
 Human diagnostics go to stderr; JSON diagnostics go to stdout. `quill test
 --json` prints one valid JSON object when a run starts (never mixed lines);
-with no tests found it writes an error to stderr and exits 2. See `errors.md`
-for codes and recovery.
+when no tests are found it prints a `quill-test/1` failure row naming the
+missing target or empty directory and exits 2. See `errors.md` for codes and
+recovery.
 
 ## Project creation and entry resolution
 
@@ -152,8 +153,10 @@ source file is found.
 
 Runs tests discovered under `tests/` or in the given file/directory. When
 tests are found, `--json` prints one valid JSON object, schema `quill-test/1`
-(no mixed lines); if no tests are found it prints an error to stderr and exits
-2:
+(no mixed lines). When no tests are found and `--json` is passed, it prints a
+`quill-test/1` object with one `fail` row (`tests: 0`) whose `message` names
+the missing target or empty directory, and exits 2; without `--json` it prints
+an error to stderr and exits 2:
 
 ```json
 {"schema":"quill-test/1","passed":2,"failed":0,"skipped":0,
@@ -169,6 +172,8 @@ tests are found, `--json` prints one valid JSON object, schema `quill-test/1`
 - Without a target, if `tests/` yields no files and `src/main.quill` exists, it
   is used: a file with `main` runs as a program, otherwise its `test_*`
   functions run through the harness.
+- Test files build against the project root, so `import lib;` resolves
+  `src/lib.quill` exactly as `quill check` does on the same file.
 - Exit 0 when no test failed, 1 if any failed, 2 when no tests are found or
   usage is invalid.
 

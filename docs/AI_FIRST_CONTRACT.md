@@ -181,6 +181,9 @@ References accept `cli`, `mcp`, `errors`,
   `references/<name>.md`, and `content` is present.
 - List form: `reference:"list"`, `path:"SKILL.md"`, and omits `content`.
 - `references[]` entries have `name`, `path`, `description`.
+- On an unknown flag, unknown reference, or extra positional argument,
+  `--json` prints `{"schema":"quill-skills/1","ok":false,"error":"..."}` on
+  stdout and exits 2; without `--json` the error goes to stderr.
 
 Skill content is embedded in the binary at build time from the repository
 files `skills/quill/SKILL.md` and `skills/quill/references/*.md`, plus

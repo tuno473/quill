@@ -459,7 +459,7 @@ See the [README](../README.md#cli) and `quill --help`. Notable points:
   makes it exit 1 on lints.
 - `QUILL_BACKEND=legacy` selects the frozen legacy backend.
 
-There is no per-subcommand help.
+`quill help <command>` and `quill <command> --help` print focused help.
 
 ## 15. Error handling conventions
 

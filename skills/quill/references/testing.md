@@ -3,9 +3,11 @@
 `quill test [file|dir]` compiles and runs tests, then exits `0` when nothing
 failed, `1` if any test file failed, and `2` when no tests are found or usage
 is invalid. When tests are found, `--json` produces a single valid JSON object
-(nothing else on stdout); if no tests are found, stdout is empty, an error
-goes to stderr, and the exit is 2. `--cc <compiler>` and `--link <file|lib>`
-are forwarded to the C compiler/linker.
+(nothing else on stdout); when no tests are found, `--json` emits a
+`quill-test/1` object with one `fail` row (`tests: 0`) whose message names the
+missing target or empty directory, and exits 2. Without `--json` the error
+goes to stderr. `--cc <compiler>` and `--link <file|lib>` are forwarded to the
+C compiler/linker.
 
 ## Discovery
 

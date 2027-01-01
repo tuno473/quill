@@ -94,7 +94,12 @@ Phase-18 work (waves 2–3, on top of the phase-17 release):
   builds temp tests against the project root so `import lib;` resolves
   `src/lib.quill` and `quill check`/`quill test` agree on imports; `quill
   fmt` prints `ok <file>` when nothing changed. Tooling tests extended with
-  five regression checks.
+  five regression checks. A second blind evaluation on `fad43e1` scored
+  first run 5/5, error actionability 4/5, JSON fidelity 4/5, learnability
+  5/5, loop efficiency 4/5; follow-up fixes keep the OS cause in
+  `ast --json`, return `quill-skills/1` `ok:false` JSON for bad `skills`
+  references/flags, and refresh the bundled `cli`/`testing`/`language`
+  references.
 
 ## Update 2026-12-31 — phase 17: real-model evaluation, hardening, runtime/codegen tuning and clean benchmarks
 

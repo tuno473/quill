@@ -493,4 +493,15 @@ claims of a fix.
   `quill fmt` prints `ok <file>` when nothing changes. Remaining: `check`
   still takes one file; `fmt` still only indents newlines (now truthful);
   `test --json` still counts files, not test functions (documented).
-- [ ] Re-run the blind evaluation after those fixes.
+- [x] Re-run the blind evaluation after those fixes (new context, `fad43e1`):
+  first run 5/5 (`quill new` 1 ms, `quill run` 147 ms), error actionability
+  4/5, machine-readable fidelity 4/5, self-contained learnability 5/5, loop
+  efficiency 4/5; task A and task B passed (4 commands to a passing
+  `import lib;` test).
+- [x] Phase-19 follow-up on the remaining evaluator friction: `ast --json`
+  keeps the OS cause for unreadable files; `skills --json` reports unknown
+  references/flags as `quill-skills/1` `ok:false` JSON (exit 2); bundled
+  `cli`/`testing`/`language` references match the current behavior; tooling
+  tests cover all three. Remaining: `check` takes one file, `fmt` takes one
+  file and only indents newlines, `context` omits modules unreachable from
+  the entry, `test --json` counts files not test functions.

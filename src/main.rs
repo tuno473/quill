@@ -3350,12 +3350,15 @@ fn cmd_ast(args: &[String]) -> i32 {
         return report_io_error(&file_s, msg, flags.json);
     }
     let proj = entry_project_root(&file, &root);
-    let Ok((_real, src)) = read_source_in_root(&file, &proj) else {
-        return report_io_error(
-            &file_s,
-            format!("cannot read {}", relative_path(&proj, &file_s)),
-            flags.json,
-        );
+    let src = match read_source_in_root(&file, &proj) {
+        Ok((_real, src)) => src,
+        Err(e) => {
+            return report_io_error(
+                &file_s,
+                format!("cannot read {}: {}", relative_path(&proj, &file_s), e),
+                flags.json,
+            );
+        }
     };
     let prog = match lex_and_parse(&src, &file_s) {
         Ok(p) => p,
@@ -3476,20 +3479,30 @@ pub(crate) fn resolve_skill_ref(arg: &str) -> Option<&'static SkillReference> {
 }
 
 fn cmd_skills(args: &[String]) -> i32 {
-    let mut json = false;
+    let json = args.iter().any(|a| a == "--json");
     let mut pos: Vec<&str> = Vec::new();
     for a in args {
         if a == "--json" {
-            json = true;
+            continue;
         } else if a.starts_with('-') {
-            eprintln!("error: unknown flag '{}' for quill skills", a);
+            let msg = format!("unknown flag '{}' for quill skills", a);
+            if json {
+                println!("{{\"schema\":\"quill-skills/1\",\"ok\":false,\"error\":\"{}\"}}", jstr(&msg));
+            } else {
+                eprintln!("error: {}", msg);
+            }
             return 2;
         } else {
             pos.push(a.as_str());
         }
     }
     if pos.len() > 1 {
-        eprintln!("usage: quill skills [list | cli|mcp|errors|testing|projects|language] [--json]");
+        let msg = "usage: quill skills [list | cli|mcp|errors|testing|projects|language] [--json]".to_string();
+        if json {
+            println!("{{\"schema\":\"quill-skills/1\",\"ok\":false,\"error\":\"{}\"}}", jstr(&msg));
+        } else {
+            eprintln!("{}", msg);
+        }
         return 2;
     }
     let arg = pos.first().copied().unwrap_or("main");
@@ -3522,10 +3535,15 @@ fn cmd_skills(args: &[String]) -> i32 {
             0
         }
         None => {
-            eprintln!(
-                "error: unknown skill reference '{}' (expected list, cli, mcp, errors, testing, projects or language)",
+            let msg = format!(
+                "unknown skill reference '{}' (expected list, cli, mcp, errors, testing, projects or language)",
                 arg
             );
+            if json {
+                println!("{{\"schema\":\"quill-skills/1\",\"ok\":false,\"error\":\"{}\"}}", jstr(&msg));
+            } else {
+                eprintln!("error: {}", msg);
+            }
             2
         }
     }

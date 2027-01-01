@@ -2602,9 +2602,20 @@ path (exit 2); `quill test` builds against the project root so tests can
 import `src/<module>.quill` and `quill check` / `quill test` agree on missing
 imports (`E020`); `quill fmt` prints `ok <file>` when nothing changes.
 Still open: `check` takes one file, `fmt` only indents newlines, and
-`test --json` counts files not test functions. The blind evaluation has not
-been re-run on these fixes; no claim of agent superiority is made beyond
-that single evaluation.
+`test --json` counts files not test functions.
+
+A second blind subagent (new context, same rubric) evaluated `fad43e1`:
+first run 5/5 (`quill new` 1 ms, `quill run` 147 ms), error actionability
+4/5, machine-readable fidelity 4/5 (up from 3/5), self-contained
+learnability 5/5 (up from 4/5), loop efficiency 4/5. Task A passed in 3
+commands; task B (`src/lib.quill` + imported test) passed in 4 commands
+(`quill test` 211 ms human, 179 ms JSON). In follow-up, `ast --json` now keeps
+the OS cause for unreadable files, `skills --json` reports unknown
+references/flags as JSON (`ok:false`), and the bundled `cli`/`testing`/
+`language` references were corrected. Remaining friction: `check`/`fmt` take
+one file, `fmt` only indents newlines, `context` omits modules unreachable
+from the entry, and `test --json` counts files. No claim of agent superiority
+is made beyond these single evaluations.
 
 ### 19.8 Validation and limits
 
@@ -2619,6 +2630,10 @@ applies to Clang only (GCC release keeps runtime-only `-flto`), and the
 large-project link-time regression noted in `src/main.rs` was not
 re-measured; `mem_rc`, `containers` and startup losses to Rattle and the
 `json_rt`/`scalar_neg_div`/`scalar_branch` losses to Blood are open; `scalar`
-vs Blood is a tie; the JSON/agent numbers are one sample each; no formal
+vs Blood is a tie. The `startup` gap vs Rattle is linking: Quill is a dynamic
+PIE like a C dynamic binary (~0.32 ms vs ~0.32 ms), while Rattle ships a
+`static-pie` binary (~0.11 ms; a trivial C `static-pie` measures ~0.14 ms);
+`mem_rc` reflects Rattle's ownership drops versus Quill's atomic RC. The
+JSON/agent numbers are one sample each; no formal
 safety proof; RC model unchanged (atomic refcounts, no GC/`Weak`). No
 general superiority claim is made.

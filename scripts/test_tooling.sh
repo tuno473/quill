@@ -1228,6 +1228,11 @@ if [ $rc -eq 1 ] && printf '%s' "$out" | grep -q '"code":"E000"' \
 else
     bad "ast --json unreadable (rc=$rc): $out"
 fi
+if printf '%s' "$out" | grep -q 'No such file or directory'; then
+    pass "ast --json keeps the OS cause for unreadable files"
+else
+    bad "ast --json missing OS cause: $out"
+fi
 
 out="$(run_bounded "$Q" skills language 2>&1)"; rc=$?
 if [ $rc -eq 0 ] && printf '%s' "$out" | grep -q '^# Quill Language Reference'; then
@@ -1240,6 +1245,21 @@ if [ $rc -eq 0 ] && printf '%s' "$out" | grep -q '"name":"language"'; then
     pass "skills list includes the language reference"
 else
     bad "skills list language (rc=$rc): $out"
+fi
+out="$(run_bounded "$Q" skills does_not_exist --json 2>/dev/null)"; rc=$?
+if [ $rc -eq 2 ] && printf '%s' "$out" | grep -q '"schema":"quill-skills/1"' \
+    && printf '%s' "$out" | grep -q '"ok":false' \
+    && printf '%s' "$out" | grep -q 'unknown skill reference'; then
+    pass "skills --json reports unknown references as JSON"
+else
+    bad "skills unknown reference --json (rc=$rc): $out"
+fi
+out="$(run_bounded "$Q" skills list --json --bogus 2>/dev/null)"; rc=$?
+if [ $rc -eq 2 ] && printf '%s' "$out" | grep -q '"ok":false' \
+    && printf '%s' "$out" | grep -q 'unknown flag'; then
+    pass "skills --json reports unknown flags as JSON"
+else
+    bad "skills unknown flag --json (rc=$rc): $out"
 fi
 
 mkdir -p testfail/src testfail/tests
