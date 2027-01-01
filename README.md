@@ -76,6 +76,18 @@ Phase-18 work (waves 2–3, on top of the phase-17 release):
   `quill test tests/` 36 passed, 3 skipped; security runtime 133/133; build
   regressions 251/251; security build 35/35; SSG 208/208; apps security 40/40
   and shared 343/343.
+- **Phase-18 wave 4 (commits `38f1ec6`, `8b0db5e`, `274b8e4`, `e3c7398`):**
+  AI-first fixes (actionable syntax hints including `let mut` → `var`,
+  `test --json` first diagnostic with real path, `fmt`/`ast --json` `E000`
+  diagnostics on read/parse failure, embedded `language` skill reference);
+  security fixes (long `poll` timeouts, `fmt` in-place rewrite on the verified
+  fd, streaming `workspace/symbol` with byte budget); performance (Clang
+  release ThinLTO also on user modules, `Map[int,int]` first-slot fast path);
+  clean-tree benchmarks at `e3c7398` vs Blood 0.0.30, Rattle preview.4,
+  Zero 0.21.2 and Rust/C/C++/Go (`docs/PERFORMANCE_REPORT.md` §19); blind
+  AI-first evaluation (first run 5/5, error actionability 4/5, JSON fidelity
+  3/5, learnability 4/5, loop efficiency 4/5) with open friction on `check`
+  imports, `test --json <missing>` and `src/` import resolution from tests.
 
 ## Update 2026-12-31 — phase 17: real-model evaluation, hardening, runtime/codegen tuning and clean benchmarks
 

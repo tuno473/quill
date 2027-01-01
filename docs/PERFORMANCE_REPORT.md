@@ -2407,3 +2407,211 @@ were closed with fixes covered by those tests.
   Windows is cross-compile + Wine only; Alpine/musl and aarch64 have partial
   emulated validation only; no WAN-latency or ≥64 slow-client evidence.
   Outside the validated Arch/CachyOS x86_64 host, Quill remains experimental.
+
+## 19. Update 2027-01-01 — phase 18: AI-first fixes, hardening, ThinLTO and clean benchmarks
+
+### 19.1 Method, provenance and artifacts
+
+Host and toolchains match §18.1: Intel Core i5-11400H (6C/12T), 16 GiB RAM,
+CachyOS Linux x86_64, kernel `7.3.10-2-ai-hw`, glibc 2.44, gcc 16.2.1, clang
+23.1.5, Rust 1.99.1, Go 1.27.4, Blood 0.0.30 (`#b47e811c`, store vintage
+`#0a10e4f8`) with clang 22.1.8 at `/usr/lib/llvm22/bin/clang`, Rattle
+0.1.0-preview.4 (`9e57822798`, x86_64-linux) and Zero 0.21.2
+(`sha256 6e11b6474a0a2bd126d6c330c3067c2c09e1fa9a1a7bdee5b3708be01028655b`).
+The CPU governor was `powersave`; EPP was `performance` (cannot be changed
+without root).
+
+The benchmarks were measured on a clean tree at `e3c7398`
+(`git_tree 3caac212c8186e6146e62504613ff6d3dd3df8f3`, `worktree_sha256
+1c144b6ed223b432a41b60f51bd994600627c14a50320f5c87518f670bf5b9f2`,
+`worktree_dirty=false`, `dirty_paths=0`); the release Quill compiler binary
+had SHA-256 `55804babcf8e9f69520f84e1acab7f160abb599a07866ece31e8d3e63ce96073`.
+The evidence/docs commit is later than `e3c7398`; the numbers characterize
+the code at `e3c7398`. Microbenchmarks (5-language suite and Quill-vs-Blood /
+Rattle) used 15 rounds, 3 warmups, seed 20261230, thermal gate 95 °C,
+ABBA/BAAB randomized pairs (2 languages) or balanced Latin blocks (5
+languages), and exact distribution-free 95% median intervals; no `taskset`
+was used (`taskset: null`) and no cooling pause was configured. Load
+averages at start: suite `[0.34, 1.24, 1.85]`, Blood `[1.05, 1.27, 1.81]`,
+Rattle `[1.04, 1.25, 1.79]`. Stdout matched on every workload.
+
+Quill used portable `--release` (`clang -std=c11 -O3 -DNDEBUG`, ThinLTO
+across the runtime and user modules via `-flto=thin`, no `--native`); C/C++
+used Clang 23.1.5 with `-fwrapv` on scalar workloads, Rust `-C
+overflow-checks=off`, Go native, Blood its default release build (target
+`x86-64-v3`, `@overflow(wrap)`, LTO off), Rattle `build.sh` (`rattle build
+--unproved`) at `-O3` against prebuilt std with no proofs checked and
+`#[dialect(Rust)]` for drop semantics. Zero is a machine-code-leaf language
+and its algorithm workloads do not port; its numbers below cover only the
+agent-facing verify/test/audit workflow.
+
+Evidence files and SHA-256 (each has a `.sha256` sidecar; public JSON was
+scanned for keys, bearer tokens and personal paths; only the Rattle binary
+path and the Zero probe directory were replaced with placeholders):
+
+- `bench/suite/results/phase18.json` —
+  `86d894800e7d8854e90be7e1c2d2bbff4dff40017a8429f16afce2012cb1a81f`
+- `bench/blood/results/phase18.json` —
+  `b93feec1fbb4a279d640282e1102cb5cea8a0360c5f567f7fa6839981440583d`
+- `bench/rattle/results/phase18.json` —
+  `73d1566a30e8caa04955df3aa7cb7ed450b074e1ee2e700dca8039f0db39bdb9`
+- `bench/zero/results/phase18.json` —
+  `c5323d2228e7b91b506777c0e20f5de2ccdb9d0912c9c1afd9ccacc21a9d26cc`
+
+### 19.2 Changes since phase 17
+
+- **AI-first fixes (commit `38f1ec6`):** `quill test --json` now reports the
+  first compiler diagnostic with its real project-relative path (for example
+  `tests/basic_test.quill:2:18`) and hint instead of `build failed (code 1)`
+  and a temporary `.quill_test_*.quill` path; `quill fmt --json` and
+  `quill ast --json` emit an `E000` diagnostic on stdout for read/parse
+  failures instead of empty stdout; syntax errors (`E000`–`E012`) carry a
+  `hint`, including a specific hint for `let mut` ("use `var`"); the bundled
+  skill gains a `language` reference embedded from
+  `docs/LANGUAGE_REFERENCE.md` (single source of truth, no copy) exposed by
+  `quill skills language`, `quill skills list` and the MCP `quill_skills`
+  enum.
+- **Security fixes (commit `8b0db5e`):** `q_net_poll_impl` retries after
+  `poll()` returns 0 at the `INT_MAX` clamp so timeouts above ~24.8 days no
+  longer return early; `quill fmt` rewrites the already-verified file in
+  place through the checked fd instead of `renameat`, closing the
+  destination-swap window; LSP `workspace/symbol` streams one file at a time
+  with a cumulative byte budget instead of buffering every workspace file.
+- **Performance (commit `274b8e4`):** Clang release builds pass
+  `-flto=thin` to user modules as well as the runtime; `q_map_set_ii` /
+  `q_map_get_ii` test the first slot directly before the SSE2/SWAR loop.
+- **Harness accuracy (commit `e3c7398`):** compiler-flag metadata now states
+  ThinLTO across runtime and user modules for Clang, runtime-only `-flto`
+  for GCC. No runtime or language semantics changed; the RC model is
+  unchanged (atomic refcounts, no GC/`Weak`).
+
+### 19.3 Quill vs C, C++, Rust and Go
+
+Medians in ms with exact 95% median CIs; `--cc clang`, 15 rounds, 3 warmups,
+seed 20261230.
+
+| Workload | Quill ms (95% CI) | C | C++ | Rust | Go |
+|---|---:|---:|---:|---:|---:|
+| startup | 0.334 (0.316–0.341) | 0.383 | 0.854 | 0.461 | 0.730 |
+| scalar | 76.243 (75.890–76.543) | 148.860 | 148.875 | 175.859 | 163.994 |
+| mem_rc | 6.203 (6.161–6.294) | 13.510 | 9.101 | 6.029 | 2.754 |
+| containers | 15.842 (15.764–16.104) | 7.596 | 10.567 | 40.135 | 40.085 |
+| str_ops | 1.053 (0.999–1.097) | 1.731 | 2.867 | 1.396 | 2.601 |
+| json_rt | 6.080 (6.030–6.139) | 7.610 | 7.656 | 8.686 | 56.163 |
+| scalar_mod_var | 65.567 (65.530–65.944) | 82.925 | 83.679 | 66.505 | 80.724 |
+| scalar_mul_mod | 66.010 (65.854–66.385) | 65.880 | 66.895 | 69.885 | 65.911 |
+| scalar_neg_div | 14.067 (13.934–14.184) | 14.269 | 14.627 | 38.085 | 32.439 |
+| scalar_branch | 224.576 (223.753–225.091) | 216.450 | 219.409 | 215.214 | 408.235 |
+
+Quill had the lowest median on 6/10 workloads (`startup`, `scalar`,
+`str_ops`, `json_rt`, `scalar_mod_var`, `scalar_neg_div`; `scalar_mul_mod`
+is a near-tie with C and Go within CIs). It lost `containers` to C/C++,
+`mem_rc` to Go/Rust and `scalar_branch` to Rust/C/C++. Peak RSS was
+1816–3096 KiB for Quill, 2036–4104 for C, 4080–6660 for C++, 2560–3820 for
+Rust and 1912–9144 for Go; Quill had the lowest or equal RSS on 10/10.
+Quill binaries were 16,232–57,360 B (C 15,984–20,776; C++ 16,176–40,848;
+Rust ~4.54 MB; Go ~2.42–4.02 MB). Quill warm compile medians were
+94.80–337.22 ms, faster than C++ (278.35–555.28 ms) on 10/10 but slower
+than C (41.08–73.61 ms), Rust (41.71–180.28 ms) and Go (23.11–26.38 ms) on
+all 10.
+
+### 19.4 Quill vs Blood 0.0.30
+
+Medians in ms with exact 95% median CIs; Blood used Clang 22.1.8, Quill
+Clang 23.1.5.
+
+| Workload | Quill ms (95% CI) | Blood ms (95% CI) | Blood/Quill | RSS Q / B (KiB) | Build Q / B (ms) | Binary Q / B (B) |
+|---|---:|---:|---:|---:|---:|---:|
+| startup | 0.322 (0.318–0.341) | 0.331 (0.327–0.342) | 1.03× | 1816 / 1816 | 97.52 / 230.67 | 16272 / 95480 |
+| scalar | 76.028 (75.770–76.308) | 75.272 (75.111–75.448) | 0.99× | 1944 / 1816 | 97.33 / 230.30 | 16448 / 109656 |
+| mem_rc | 6.084 (6.036–6.199) | 17.248 (17.104–17.308) | 2.83× | 1944 / 2000 | 149.91 / 287.05 | 26640 / 123120 |
+| containers | 15.856 (15.587–16.192) | 22.384 (22.243–22.853) | 1.41× | 2072 / 2128 | 176.45 / 249.75 | 31112 / 125536 |
+| str_ops | 1.035 (0.979–1.076) | 1.110 (1.092–1.147) | 1.07× | 3096 / 3292 | 221.34 / 323.77 | 39744 / 143504 |
+| json_rt | 5.986 (5.924–6.023) | 5.191 (5.119–5.312) | 0.87× | 1944 / 2184 | 324.70 / 301.43 | 57360 / 190384 |
+| scalar_mod_var | 65.423 (65.197–65.632) | 83.084 (82.896–83.403) | 1.27× | 1944 / 1816 | 95.26 / 238.26 | 16232 / 109208 |
+| scalar_mul_mod | 65.777 (65.636–66.060) | 67.292 (67.170–67.661) | 1.02× | 1944 / 1816 | 94.40 / 237.57 | 16232 / 109272 |
+| scalar_neg_div | 14.086 (13.994–14.415) | 10.902 (10.795–11.039) | 0.77× | 1944 / 1816 | 93.84 / 300.27 | 16232 / 109464 |
+| scalar_branch | 223.069 (222.705–224.013) | 215.397 (215.035–216.002) | 0.97× | 1944 / 1816 | 96.17 / 243.60 | 16232 / 109080 |
+
+Quill had the lower median on 5/10 workloads (`startup`, `mem_rc`,
+`containers`, `str_ops`, `scalar_mod_var`; `scalar_mul_mod` clear, `scalar`
+a tie within CIs) and lost `json_rt`, `scalar_neg_div`, `scalar_branch` (and
+narrowly `scalar`). Quill used less RSS on `mem_rc`, `containers`, `str_ops`
+and `json_rt`, equal on `startup`, and more on all five scalar workloads
+(1944 vs 1816 KiB). Quill built faster on 9/10 (Blood was faster only on
+`json_rt`, 301.43 vs 324.70 ms) and its binaries were 5.4×–8.7× smaller.
+Blood's `scalar_neg_div` and `scalar_branch` advantages persist (Quill
+targets portable x86-64; Blood emits `x86-64-v3`) and Blood still wins
+`json_rt`.
+
+### 19.5 Quill vs Rattle 0.1.0-preview.4
+
+Medians in ms; Rattle built from source with its prebuilt std, `-O3`, no
+proof checking.
+
+| Workload | Quill ms (95% CI) | Rattle ms (95% CI) | Rattle/Quill | RSS Q / R (KiB) | Build Q / R (ms) | Binary Q / R (B) |
+|---|---:|---:|---:|---:|---:|---:|
+| startup | 0.332 (0.317–0.343) | 0.105 (0.097–0.109) | 0.32× | 1816 / 1688 | 93.45 / 98.27 | 16272 / 82280 |
+| scalar | 76.067 (75.882–76.590) | 156.616 (155.213–157.530) | 2.06× | 1944 / 1688 | 96.69 / 112.60 | 16448 / 91312 |
+| mem_rc | 6.161 (6.060–6.219) | 1.844 (1.707–1.922) | 0.30× | 1944 / 1688 | 154.40 / 140.06 | 26640 / 136576 |
+| containers | 15.664 (15.527–16.139) | 12.487 (12.322–12.597) | 0.80× | 2072 / 1688 | 185.35 / 139.75 | 31112 / 148440 |
+| str_ops | 1.001 (0.986–1.035) | 0.966 (0.937–0.997) | 0.97× | 3096 / 1920 | 221.56 / 124.40 | 39744 / 140584 |
+| json_rt | 5.974 (5.890–6.033) | 6.174 (6.079–6.211) | 1.03× | 1944 / 1688 | 322.63 / 146.66 | 57360 / 207808 |
+| scalar_mod_var | 65.265 (65.109–65.488) | 72.975 (72.734–73.115) | 1.12× | 1944 / 1688 | 95.54 / 94.83 | 16232 / 91344 |
+| scalar_mul_mod | 65.716 (65.568–65.857) | 68.813 (68.688–69.593) | 1.05× | 1944 / 1688 | 95.19 / 95.96 | 16232 / 91288 |
+| scalar_neg_div | 14.193 (13.980–14.600) | 28.061 (27.555–28.344) | 1.98× | 1944 / 1688 | 101.33 / 124.29 | 16232 / 91288 |
+| scalar_branch | 223.541 (223.369–223.875) | 382.745 (382.588–383.773) | 1.71× | 1944 / 1688 | 96.90 / 105.02 | 16232 / 91288 |
+
+Quill had the lower median on 6/10 (`scalar`, `json_rt`, `scalar_mod_var`,
+`scalar_mul_mod`, `scalar_neg_div`, `scalar_branch`) and lost `startup`
+(3.1×), `mem_rc` (3.3×), `containers` (1.25×) and narrowly `str_ops` (1.04×,
+CIs nearly touch). Rattle used less RSS on 10/10 (1688–1920 vs 1816–3096
+KiB), built faster on 7/10, and its binaries were 4.5×–6.2× larger. The
+`startup`, `mem_rc` and `containers` gaps are the same ones seen in phase 17
+against Rattle's run model; they were not closed in this phase.
+
+### 19.6 Zero 0.21.2 workflow probe
+
+Zero programs are authored machine-code leaves (hexadecimal opcodes), so
+the ten algorithm workloads do not port and no speed claim is made. The
+probe measured the agent-facing workflow only (15 rounds): `test` median
+2.545 ms, `verify` 2.648 ms, `audit` 2.219 ms, app bytes 8192 and 11 MCP
+tools. Quill's equivalent commands operate on source projects and are not
+comparable in cost; the comparison is qualitative (language coverage,
+MCP surface, verification model).
+
+### 19.7 AI-first evaluation
+
+A blind subagent (new context, only the repository path and a 5-criterion
+rubric) evaluated the `e3c7398` tree. Scores: first run 5/5 (`quill new` 3 ms,
+first `quill run` 165 ms; task A `hello, quill` + `sum=55` in 3 commands,
+passed), error actionability 4/5, machine-readable fidelity 3/5,
+self-contained learnability 4/5, loop efficiency 4/5. Task B
+(`count_even(xs)` with 3 tests) passed when self-contained
+(`quill test --json` 207 ms, human mode 176 ms). Friction found: (1)
+`quill test --json nope.quill` prints a plain-text error, exits 2 and says
+"no tests found (looked in ./tests)" without the missing path; (2)
+`quill check --json` exits 0 on an unresolved import that `quill test`
+later rejects with `E020`; (3) a test cannot import `src/<module>.quill` as
+`skills projects`/`testing` document; (4) `check` takes one file; (5) `fmt`
+leaves one-line minified input unchanged and still reports formatted; (6)
+`test --json` `passed` counts files, not test functions (documented, easy
+to misread). These are open; no claim of agent superiority is made beyond
+this single evaluation.
+
+### 19.8 Validation and limits
+
+On the final tree: `cargo test --release` 197 passed (1 ignored);
+`quill test tests/` 36 passed/3 skipped; `scripts/test_tooling.sh`,
+`test_net_poll.sh`, `test_lsp_phase18.sh`, `test_security_runtime.sh` and
+`test_build_cache.sh` all PASS. The full `scripts/validate.sh` and
+`scripts/validate.sh --fast` were not re-run after the last three commits.
+
+Limits: single noisy host without `taskset` or cooling pauses; ThinLTO
+applies to Clang only (GCC release keeps runtime-only `-flto`), and the
+large-project link-time regression noted in `src/main.rs` was not
+re-measured; `mem_rc`, `containers` and startup losses to Rattle and the
+`json_rt`/`scalar_neg_div`/`scalar_branch` losses to Blood are open; `scalar`
+vs Blood is a tie; the JSON/agent numbers are one sample each; no formal
+safety proof; RC model unchanged (atomic refcounts, no GC/`Weak`). No
+general superiority claim is made.

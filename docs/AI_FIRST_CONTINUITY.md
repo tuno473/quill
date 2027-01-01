@@ -475,5 +475,21 @@ claims of a fix.
   skipped.
 - [ ] Full `scripts/validate.sh` (fuzz + mutation + benchmarks) on the
   committed tree.
-- [ ] Clean-tree benchmarks vs Rust / Blood 0.0.30 / Zero 0.21.2 / Rattle
-  preview.4 and a blind AI-first agent evaluation; iterate on losses.
+- [x] Clean-tree benchmarks vs Rust / Blood 0.0.30 / Zero 0.21.2 / Rattle
+  preview.4 at `e3c7398` (evidence in `bench/*/results/phase18.json` and
+  `docs/PERFORMANCE_REPORT.md` §19): Quill lowest median 6/10 vs
+  C/C++/Rust/Go, 5/10 vs Blood (tie `scalar`, `scalar_mul_mod`), 6/10 vs
+  Rattle (lost `startup`, `mem_rc`, `containers`, narrow `str_ops`); lowest
+  or equal RSS 10/10 vs C/C++/Rust/Go, less RSS than Rattle 0/10.
+- [x] Blind AI-first evaluation (new context, repo path + rubric only):
+  first run 5/5 (`quill new` 3 ms, first `quill run` 165 ms), error
+  actionability 4/5, machine-readable fidelity 3/5, self-contained
+  learnability 4/5, loop efficiency 4/5. Tasks passed: `hello, quill` +
+  `sum=55` in 3 commands; `count_even(xs)` with 3 tests passed.
+- [ ] Fix blind-evaluation friction: `quill test --json nope.quill` ignores
+  JSON mode and reports the wrong cause; `quill check --json` exits 0 on a
+  missing import (`test` reports `E020`); tests cannot import `<src>/<mod>.quill`
+  as documented; `check` takes one file; `fmt` leaves one-line minified files
+  unchanged while reporting formatted; `test --json` counts files not test
+  functions.
+- [ ] Re-run the blind evaluation after those fixes.

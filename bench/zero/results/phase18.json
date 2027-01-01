@@ -1,0 +1,101 @@
+{
+  "meta": {
+    "timestamp": "2027-01-01T22:48:41Z",
+    "zero_version": "zero 0.21.2 (linux-x86_64)",
+    "zero_binary_sha256": "6e11b6474a0a2bd126d6c330c3067c2c09e1fa9a1a7bdee5b3708be01028655b",
+    "platform": "Linux-7.3.10-2-ai-hw-x86_64-with-glibc2.44",
+    "rounds": 15,
+    "note": "Zero programs are authored machine-code leaves; algorithm workloads do not port. Timings cover the agent-facing verify/test/audit workflow only."
+  },
+  "steps": {
+    "new": {
+      "once_ms": 3.516
+    },
+    "test": {
+      "median_ms": 2.545,
+      "min_ms": 2.329,
+      "max_ms": 3.194,
+      "samples_ms": [
+        3.123,
+        3.194,
+        3.119,
+        2.635,
+        2.43,
+        2.952,
+        2.448,
+        2.413,
+        2.329,
+        2.352,
+        2.545,
+        2.606,
+        2.489,
+        2.507,
+        2.757
+      ],
+      "stdout": "{\"ok\":true,\"code\":\"verified\",\"ranges\":1,\"executed\":false,\"cases\":0}"
+    },
+    "verify": {
+      "median_ms": 2.648,
+      "min_ms": 2.413,
+      "max_ms": 3.313,
+      "samples_ms": [
+        3.313,
+        2.612,
+        2.69,
+        2.465,
+        2.413,
+        2.5,
+        2.524,
+        2.965,
+        2.743,
+        2.788,
+        2.752,
+        2.63,
+        2.664,
+        2.518,
+        2.648
+      ],
+      "stdout": "{\"ok\":true,\"code\":\"verified\",\"verdict\":\"verified\",\"project\":\"<probe>/leaf\",\"target\":\"linux-x86_64\",\"abi\":\"zerolang-leaf-v1\",\"ranges\":[{\"range_id\":\"leaf_main\",\"kind\":\"authored\",\"ok\":true,\"bytes\":4,\"cached\":false}],\"cached_ranges\":0,\"verified_ranges\":1,\"waived_ranges\":0}"
+    },
+    "audit": {
+      "median_ms": 2.219,
+      "min_ms": 2.073,
+      "max_ms": 3.091,
+      "samples_ms": [
+        2.156,
+        2.258,
+        2.114,
+        2.425,
+        2.285,
+        3.091,
+        2.37,
+        2.345,
+        2.171,
+        2.219,
+        2.132,
+        2.204,
+        2.244,
+        2.073,
+        2.217
+      ],
+      "stdout": "{\"ok\":true,\"code\":\"audited\",\"project\":\"<probe>/leaf\",\"total_exceptions\":0,\"max_exceptions\":0,\"unsafe_bytes\":0,\"total_code_bytes\":4,\"problems\":[]}"
+    },
+    "app_bytes": 8192
+  },
+  "mcp": {
+    "tools": [
+      "zero_verify",
+      "zero_prove",
+      "zero_test",
+      "zero_lint",
+      "zero_offset_propose",
+      "zero_hex_index_search",
+      "zero_hex_index_slice",
+      "zero_coverage_report",
+      "zero_coverage_show",
+      "zero_catalog_search",
+      "zero_catalog_show"
+    ],
+    "tool_count": 11
+  }
+}
