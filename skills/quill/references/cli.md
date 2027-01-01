@@ -234,10 +234,14 @@ typed HIR backend.
 `quill lsp` runs the Language Server Protocol server (Content-Length framing)
 on stdio; it accepts no arguments (except `--help`/`-h`), and exits 0 on clean
 shutdown or 1 on protocol/IO error. It reports full-document sync, live
-diagnostics, hover, completion, definition, references and document symbols,
-confined to the workspace root announced at initialize (`rootUri`,
-`workspaceFolders`, or `rootPath`; if all are omitted it anchors once at the
-first accepted document's directory). Unsaved buffers overlay canonical paths
-and are dropped or restored on `didClose`; positions are UTF-16 code units.
+diagnostics, hover, completion (contextual member/imported-module completion,
+builtin value/module members and workspace-relative `import` module names with
+quoted `textEdit` insertions), definition, references, document symbols and
+workspace symbols (`workspaceSymbolProvider:true`), confined to the workspace
+root announced at initialize (`rootUri`, `workspaceFolders`, or `rootPath`; if
+all are omitted it anchors once at the first accepted document's directory).
+Unsaved buffers overlay canonical paths and are included in completion and
+workspace symbols, and are dropped or restored on `didClose`; positions are
+UTF-16 code units.
 `quill clean` removes `.quill/`
 and exits 0, or 1 if removal fails; unknown arguments exit 2.

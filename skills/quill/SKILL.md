@@ -53,6 +53,8 @@ ancestor `quill.toml` or the startup directory); all paths are confined.
 | `quill_ast` | single-file AST (`full:true` for bodies and spans) |
 | `quill_format` | format preview (`written:false`; never writes) |
 | `quill_skills` | bundled skill or reference text |
+| `quill_dependencies` | module graph: sorted modules, imports, dependents, edges, cycles |
+| `quill_impact` | reverse dependency closure; optional symbol declaration and name-match references |
 
 Tool results carry `structuredContent.exitCode` (`0`/`1`/`null`), `report` or
 `stderr`, and `isError: exitCode !== 0`. Invalid tool arguments are tool

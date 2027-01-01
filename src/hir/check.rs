@@ -3236,6 +3236,28 @@ impl<'a> FnChecker<'a> {
                     let rt = self.prog.types.intern_result(t_str, t_str);
                     self.alloc_expr(HirExprKind::StdlibCall { op: StdlibOp::NetTryRecv, args: vec![fd, n] }, rt, sp)
                 }
+                "set_nonblocking" => {
+                    if !self.check_arity("net.set_nonblocking", args, 2, sp) { return self.dummy_expr(t_bool, sp); }
+                    let fd = self.check_expr_with_code(&args[0], t_int, "E135");
+                    let on = self.check_expr_with_code(&args[1], t_bool, "E135");
+                    self.alloc_expr(HirExprKind::StdlibCall { op: StdlibOp::NetSetNonblocking, args: vec![fd, on] }, t_bool, sp)
+                }
+                "try_send" => {
+                    if !self.check_arity("net.try_send", args, 2, sp) { return self.dummy_expr(t_err, sp); }
+                    let fd = self.check_expr_with_code(&args[0], t_int, "E135");
+                    let data = self.check_expr_with_code(&args[1], t_str, "E135");
+                    let rt = self.prog.types.intern_result(t_int, t_str);
+                    self.alloc_expr(HirExprKind::StdlibCall { op: StdlibOp::NetTrySend, args: vec![fd, data] }, rt, sp)
+                }
+                "poll_read" | "poll_write" => {
+                    let arr_i = self.prog.types.intern_array(t_int);
+                    let name2 = format!("net.{}", name);
+                    if !self.check_arity(&name2, args, 2, sp) { return self.dummy_expr(arr_i, sp); }
+                    let fds = self.check_expr_with_code(&args[0], arr_i, "E135");
+                    let ms = self.check_expr_with_code(&args[1], t_int, "E135");
+                    let op = if name == "poll_read" { StdlibOp::NetPollRead } else { StdlibOp::NetPollWrite };
+                    self.alloc_expr(HirExprKind::StdlibCall { op, args: vec![fds, ms] }, arr_i, sp)
+                }
                 "set_timeout" => {
                     if !self.check_arity("net.set_timeout", args, 2, sp) { return self.dummy_expr(t_bool, sp); }
                     let fd = self.check_expr_with_code(&args[0], t_int, "E135");

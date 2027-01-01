@@ -2189,6 +2189,26 @@ fn verify_stdlib_call(
                 errs.push(HirVerifyError::new(file, loc, sp, "net.try_recv must be (int, int) -> Result[str, str]"));
             }
         }
+        StdlibOp::NetSetNonblocking => check_sig(&[t_int, t_bool], t_bool, errs),
+        StdlibOp::NetTrySend => {
+            if args.len() != 2
+                || arg_ty(0).is_some_and(|t| !compat(prog, t, t_int))
+                || arg_ty(1).is_some_and(|t| !compat(prog, t, t_str))
+                || !matches!(prog.types.get(ty), TyKind::Result(ok, err) if *ok == t_int && *err == t_str)
+            {
+                errs.push(HirVerifyError::new(file, loc, sp, "net.try_send must be (int, str) -> Result[int, str]"));
+            }
+        }
+        StdlibOp::NetPollRead | StdlibOp::NetPollWrite => {
+            let name = if op == StdlibOp::NetPollRead { "net.poll_read" } else { "net.poll_write" };
+            if args.len() != 2
+                || arg_ty(0).is_some_and(|t| !matches!(prog.types.get(t), TyKind::Array(el) if *el == t_int))
+                || arg_ty(1).is_some_and(|t| !compat(prog, t, t_int))
+                || !matches!(prog.types.get(ty), TyKind::Array(el) if *el == t_int)
+            {
+                errs.push(HirVerifyError::new(file, loc, sp, format!("{} must be ([int], int) -> [int]", name)));
+            }
+        }
         StdlibOp::NetSetTimeout | StdlibOp::NetShutdown => check_sig(&[t_int, t_int], t_bool, errs),
         StdlibOp::NetClose => check_sig(&[t_int], t_unit, errs),
     }

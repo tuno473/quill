@@ -511,6 +511,152 @@ else
     bad "lsp navigation client: $(tail -5 "$work/lsp_nav.out")"
 fi
 
+# Contextual completion (members, builtins, imports) and workspace/symbol.
+cat > "$work/lsp_context_client.py" <<'PYEOF'
+import os, sys
+from lsp_common import Lsp, pos_of, uri_of
+
+q = sys.argv[1]
+ws = os.path.realpath(os.path.join(os.getcwd(), "lsp_ctx_ws"))
+outside = os.path.realpath(os.path.join(os.getcwd(), "lsp_ctx_outside"))
+os.makedirs(os.path.join(ws, "src", "foo"), exist_ok=True)
+os.makedirs(outside, exist_ok=True)
+
+helper_path = os.path.join(ws, "src", "helper.quill")
+helper_src = (
+    "struct Point {\n"
+    "    x: int,\n"
+    "    y: int,\n"
+    "}\n"
+    "fn add(a: int, b: int) -> int {\n"
+    "    return a + b;\n"
+    "}\n"
+)
+with open(helper_path, "w") as f:
+    f.write(helper_src)
+bar_path = os.path.join(ws, "src", "foo", "bar.quill")
+with open(bar_path, "w") as f:
+    f.write("fn nested_fn() -> int {\n    return 3;\n}\n")
+with open(os.path.join(outside, "secret.quill"), "w") as f:
+    f.write("fn leak_zz() -> int {\n    return 1;\n}\n")
+os.symlink(os.path.join(outside, "secret.quill"), os.path.join(ws, "src", "evil.quill"))
+
+main_path = os.path.join(ws, "src", "main.quill")
+main_src = (
+    "import helper;\n"
+    "struct Vec2 {\n"
+    "    x: int,\n"
+    "    y: int,\n"
+    "}\n"
+    "fn main() {\n"
+    "    let p = Vec2 { x: 1, y: 2 };\n"
+    "    let s = \"hi\";\n"
+    "    let r = helper.add(1, 2);\n"
+    "    println(r);\n"
+    "}\n"
+)
+with open(main_path, "w") as f:
+    f.write(main_src)
+main_uri = uri_of(main_path)
+
+c = Lsp(q)
+caps = c.initialize(uri_of(ws + "/"))["capabilities"]
+assert caps["completionProvider"]["triggerCharacters"] == [".", ":"], caps
+assert caps.get("workspaceSymbolProvider") is True, caps
+c.notify("textDocument/didOpen", {"textDocument": {
+    "uri": main_uri, "languageId": "quill", "version": 1, "text": main_src}})
+c.wait_publish(main_uri)
+
+def wsym(query):
+    return c.request("workspace/symbol", {"query": query})
+
+r = wsym("nested")
+assert any(s["name"] == "nested_fn" and s["location"]["uri"] == uri_of(bar_path)
+           for s in r), r
+r = wsym("add")
+assert any(s["name"] == "add" and s["location"]["uri"] == uri_of(helper_path)
+           for s in r), r
+r = wsym("Point")
+assert any(s["name"] == "Point" and s["kind"] == 23 and
+           s["location"]["uri"] == uri_of(helper_path) for s in r), r
+
+overlay_src = main_src + "fn added_fn() -> int {\n    return 9;\n}\n"
+c.notify("textDocument/didChange", {"textDocument": {"uri": main_uri, "version": 2},
+    "contentChanges": [{"text": overlay_src}]})
+c.wait_publish(main_uri)
+r = wsym("added")
+assert any(s["name"] == "added_fn" and s["location"]["uri"] == main_uri
+           for s in r), r
+r = wsym("")
+assert not any(s["name"] == "leak_zz" for s in r), "symlink escaped workspace"
+assert not any("lsp_ctx_outside" in s["location"]["uri"] for s in r), r
+
+comp_src = (
+    "import helper;\n"
+    "import \n"
+    "import h\n"
+    "struct Vec2 {\n"
+    "    x: int,\n"
+    "    y: int,\n"
+    "}\n"
+    "fn main() {\n"
+    "    let p = Vec2 { x: 1, y: 2 };\n"
+    "    let s = \"hi\";\n"
+    "    let a = p.\n"
+    "    let b = s.\n"
+    "    let c = helper.\n"
+    "    let d = Vec2 { };\n"
+    "    let e = json.\n"
+    "}\n"
+)
+c.notify("textDocument/didChange", {"textDocument": {"uri": main_uri, "version": 3},
+    "contentChanges": [{"text": comp_src}]})
+c.wait_publish(main_uri)
+
+def completion(line, ch):
+    return c.request("textDocument/completion", {"textDocument": {"uri": main_uri},
+        "position": {"line": line, "character": ch}})
+
+def labels(r):
+    return {i["label"] for i in r["items"]}
+
+line, ch = pos_of(comp_src, "let a = p.", 0, len("let a = p."))
+ls = labels(completion(line, ch))
+assert {"x", "y"} <= ls, (line, ch, ls)
+
+line, ch = pos_of(comp_src, "let b = s.", 0, len("let b = s."))
+ls = labels(completion(line, ch))
+assert {"trim", "len"} <= ls, ls
+
+line, ch = pos_of(comp_src, "let c = helper.", 0, len("let c = helper."))
+ls = labels(completion(line, ch))
+assert "add" in ls, ls
+
+line, ch = pos_of(comp_src, "import \n", 0, len("import "))
+r = completion(line, ch)
+ls = labels(r)
+assert "helper" in ls and "foo/bar" in ls, ls
+assert "main" not in ls and "evil" not in ls, ls
+item = next(i for i in r["items"] if i["label"] == "foo/bar")
+assert item["textEdit"]["newText"] == '"foo/bar"', item
+assert item["textEdit"]["range"] == {
+    "start": {"line": line, "character": 7},
+    "end": {"line": line, "character": 7}}, item
+
+line, ch = pos_of(comp_src, "import h\n", 0, len("import h"))
+ls = labels(completion(line, ch))
+assert ls == {"helper"}, ls
+
+assert c.request("shutdown", None) is None
+c.send({"jsonrpc": "2.0", "method": "exit"})
+c.finish()
+PYEOF
+if run_bounded python3 "$work/lsp_context_client.py" "$Q" > "$work/lsp_ctx.out" 2>&1; then
+    pass "lsp: contextual completion and workspace/symbol"
+else
+    bad "lsp context client: $(tail -8 "$work/lsp_ctx.out")"
+fi
+
 # Transport bounds: oversized Content-Length or headers must terminate the
 # server immediately instead of allocating a body or buffering forever.
 cat > "$work/lsp_transport_client.py" <<'PYEOF'

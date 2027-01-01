@@ -342,11 +342,33 @@ cross-compile uses Winsock). Functions:
   blocking wrapper)
 - `net.try_recv(fd, max_bytes) -> Result[str, str]` (data / EOF / timeout as
   `Err("timeout")` etc.; invalid args are `Err("invalid argument")`)
+- `net.set_nonblocking(fd, on) -> bool` (POSIX `O_NONBLOCK` via `fcntl`;
+  Winsock `FIONBIO`). Returns `false` for an invalid fd or failed call.
+- `net.try_send(fd, data) -> Result[int, str]` (one nonblocking send with
+  `MSG_NOSIGNAL` where available, retrying `EINTR`; returns `Ok(bytes_sent)`
+  for `1..INT_MAX`, possibly partial, and `Ok(0)` for an empty string. Returns
+  `Err("timeout")` on `EAGAIN`/`EWOULDBLOCK`/`ETIMEDOUT`, `Err("invalid
+  argument")` for an invalid fd/argument, and `Err("send failed: ...")` on
+  other errors. `data` is length-delimited, so embedded NUL bytes are sent.)
+- `net.poll_read(fds, timeout_ms) -> [int]`
+- `net.poll_write(fds, timeout_ms) -> [int]` (`poll`-based, level-triggered;
+  return a new `[int]` of ready fds in input order, preserving duplicates.
+  Read readiness is readable, HUP or error; write readiness is writable, HUP
+  or error. Negative/invalid fds and `POLLNVAL` are skipped. An empty or
+  malformed `fds` array returns an empty array without blocking. A negative
+  timeout waits indefinitely, `0` polls without blocking, and large positive
+  timeouts are clamped. POSIX `poll` interruptions (`EINTR`) are retried up to
+  16 times within the original deadline, then return an empty array. On
+  Windows this uses `WSAPoll` when the headers provide it, otherwise a
+  bounded `select` that never exceeds `FD_SETSIZE`.)
 - `net.set_timeout(fd, ms) -> bool`
 - `net.shutdown(fd, how) -> bool`
 - `net.close(fd)`
 
-`net` is blocking; there is no async runtime.
+`net` is blocking by default; the nonblocking helpers above allow an event
+loop built around `poll_read`/`poll_write`, `try_recv`, `try_send` and
+nonblocking `accept` (which returns `-1` with `EAGAIN` when no connection is
+pending). There is no async runtime.
 
 ### String methods
 

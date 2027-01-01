@@ -144,6 +144,7 @@ fast="$work/fast-sandbox"
 mkdir -p "$fast/scripts" "$fast/ssg/scripts" "$fast/bench/agent" "$fast/bench/llm" "$fast/target/release" "$fast/bin"
 cp scripts/validate.sh "$fast/scripts/"
 for s in check_memory.sh check_concurrency.sh test_arith_panics.sh test_security_runtime.sh \
+    test_net_poll.sh test_lsp_phase18.sh \
     security_ssg_regression.sh security_build_regression.sh test_build_cache.sh \
     security_import_regression.sh test_apps.sh test_overflow_fallback.sh \
     check_windows_cross.sh m5_main_result_probe.sh test_tooling.sh test_features.sh \

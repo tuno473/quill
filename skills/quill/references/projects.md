@@ -140,8 +140,8 @@ directory itself. Every tool path is confined to that root; absolute paths,
 The server is read-only: it cannot write files, build/run/test, spawn
 processes or use the network. Only inspect commands (`quill_context`,
 `quill_check`, `quill_verify`, `quill_symbols`, `quill_ast`,
-`quill_format`, `quill_skills`) are exposed; mutating or executing commands
-stay on the CLI.
+`quill_format`, `quill_skills`, `quill_dependencies`, `quill_impact`) are
+exposed; mutating or executing commands stay on the CLI.
 
 ## Trust boundaries
 

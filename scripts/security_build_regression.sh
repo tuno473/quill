@@ -272,9 +272,10 @@ for sym in accept4 clock_gettime closedir fchmod fchown freeaddrinfo \
     fi
 done
 
-# CMP3-02: MinGW binds `stat` to asm symbol `stat64i32` on x86_64, which the
-# declaration probe cannot see. The runtime object symbol-table check must
-# reject an exported name matching the target's actual ABI symbol.
+# CMP3-02: MinGW headers bind C calls to import symbols (e.g. `commit` ->
+# `__imp__commit`, and on newer mingw-w64 `stat` -> hidden `stat64i32`) that
+# the C declaration probe cannot see. The runtime object symbol-table check
+# must reject an exported name matching the target's actual ABI symbol.
 if command -v zig >/dev/null 2>&1; then
     T="$WORK/export-cmp302"; new_proj "$T"
     cat > "$T/zigcc" <<'WRAP'
@@ -294,10 +295,32 @@ fi
 exec zig cc -target x86_64-windows-gnu "${args[@]}"
 WRAP
     chmod +x "$T/zigcc"
-    printf '%s\n' 'extern fn stat64i32() -> int { return 0 }' 'fn main() { println("ok"); }' > "$T/src/main.quill"
-    check_nonzero "exported MinGW stat64i32 alias is rejected" run_proj "$T" build --cc "$T/zigcc" --link -lws2_32
-    check_grep "MinGW alias collision reports E032" "error\[E032\]"
-    check_grep "MinGW alias collision names the symbol" "stat64i32"
+    # `commit` is not declared by the probe's C headers, so only the runtime
+    # object symbol table can reject it; the import symbol is version-stable.
+    printf '%s\n' 'extern fn commit() -> int { return 0 }' 'fn main() { println("ok"); }' > "$T/src/main.quill"
+    check_nonzero "exported runtime ABI symbol is rejected" run_proj "$T" build --cc "$T/zigcc" --link -lws2_32
+    check_grep "ABI symbol collision reports E032" "error\[E032\]"
+    check_grep "ABI symbol collision names the symbol" "collides with a runtime symbol (commit)"
+    # Zig 0.14.x's older mingw-w64 maps `stat` to `__imp__stat64` instead of
+    # the hidden `stat64i32` alias. Assert the alias only when this toolchain
+    # actually emits it, so the test tracks the ABI rather than a version.
+    cat > "$T/statprobe.c" <<'C'
+#include <windows.h>
+#include <sys/stat.h>
+int probe(const char *p, struct stat *st) { return stat(p, st) == 0; }
+C
+    if "$T/zigcc" -c "$T/statprobe.c" -o "$T/statprobe.o" >/dev/null 2>&1; then
+        nm_cmd=$("$T/zigcc" -print-prog-name=nm 2>/dev/null || true)
+        case "$nm_cmd" in ''|*' '*|*:*) nm_cmd=nm ;; esac
+        if "$nm_cmd" -P "$T/statprobe.o" 2>/dev/null | grep -q '^stat64i32 '; then
+            printf '%s\n' 'extern fn stat64i32() -> int { return 0 }' 'fn main() { println("ok"); }' > "$T/src/main.quill"
+            check_nonzero "exported MinGW stat64i32 alias is rejected" run_proj "$T" build --cc "$T/zigcc" --link -lws2_32
+            check_grep "MinGW alias collision reports E032" "error\[E032\]"
+            check_grep "MinGW alias collision names the symbol" "stat64i32"
+        else
+            echo "skip MinGW stat64i32 alias: this Zig/MinGW maps stat to a declared symbol"
+        fi
+    fi
     printf '%s\n' 'extern fn demo_export(x: int) -> int { return x + 1 }' 'fn main() { println(demo_export(2)); }' > "$T/src/main.quill"
     check_rc "legitimate exported symbol still cross-compiles" 0 run_proj "$T" build --cc "$T/zigcc" --link -lws2_32
 else

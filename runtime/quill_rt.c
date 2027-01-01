@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
+#include <stdatomic.h>
 #include <string.h>
 #include <time.h>
 #if defined(_WIN32)
@@ -2601,7 +2602,7 @@ QUILL_EXPORT void q_arr_reserve(QArr *a, int64_t n) {
     a->cap = nc;
 }
 
-static bool q_cycle_check_enabled = false;
+static _Atomic bool q_cycle_check_enabled = false;
 static void q_cycle_check_arr_put(QArr *a, const void *elem);
 static void q_cycle_check_map_put(QMap *m, const void *val);
 
@@ -2619,7 +2620,7 @@ static inline void q_copy_elem(void *dst, const void *src, int64_t esz) {
 
 QUILL_EXPORT void q_arr_push_raw(QArr *a, const void *elem) {
     if (a->kind == QK_ARR && *(QArr **)elem == a) q_panic_c("cycle: array contains itself", 0);
-    if (q_cycle_check_enabled) q_cycle_check_arr_put(a, elem);
+    if (atomic_load_explicit(&q_cycle_check_enabled, memory_order_relaxed)) q_cycle_check_arr_put(a, elem);
     if (a->len == a->cap) {
         int64_t nc = a->cap ? q_mul_checked(a->cap, 2) : 8;
         void *nd = NULL;
@@ -2646,7 +2647,7 @@ QUILL_EXPORT void q_arr_pop_raw(QArr *a, void *out) {
 
 QUILL_EXPORT void q_arr_set_raw(QArr *a, int64_t i, const void *elem, bool retain_new) {
     if (a->kind == QK_ARR && *(QArr **)elem == a) q_panic_c("cycle: array contains itself", 0);
-    if (q_cycle_check_enabled) q_cycle_check_arr_put(a, elem);
+    if (atomic_load_explicit(&q_cycle_check_enabled, memory_order_relaxed)) q_cycle_check_arr_put(a, elem);
     void *slot = q_arr_at_raw(a, i);
     if (slot == elem) return; /* self-assignment must not change the refcount */
     if (retain_new && (a->kind != QK_PLAIN || a->retain)) q_elem_retain(a->kind, (void *)elem, a->retain);
@@ -2798,7 +2799,9 @@ static inline void *q_map_val_ptr(const QMap *m, int64_t i) {
 /* Opt-in cycle diagnosis: iterative DFS over built-in QArr/QMap values.
    Only reached when q_cycle_check_enabled is set by the caller; the normal
    path never walks the graph. Hooks and user structs stay opaque. */
-QUILL_EXPORT void q_cycle_check_set(bool enabled) { q_cycle_check_enabled = enabled; }
+QUILL_EXPORT void q_cycle_check_set(bool enabled) {
+    atomic_store_explicit(&q_cycle_check_enabled, enabled, memory_order_relaxed);
+}
 
 typedef struct {
     void *p;
@@ -3264,7 +3267,7 @@ QUILL_EXPORT bool q_map_has_raw(QMap *m, const void *key) {
 static void q_map_set_impl(QMap *m, const void *key, const void *val, bool retain_new) {
     if (m->vkind == QK_MAP && val != NULL && *(QMap *const *)val == m)
         q_panic_c("cycle: map contains itself", 0);
-    if (q_cycle_check_enabled) q_cycle_check_map_put(m, val);
+    if (atomic_load_explicit(&q_cycle_check_enabled, memory_order_relaxed)) q_cycle_check_map_put(m, val);
     q_map_maybe_grow(m);
     uint64_t h = q_key_hash(m, key);
     int64_t tomb = -1, empty_at = -1;
@@ -6207,7 +6210,11 @@ static int64_t q_tcp_listen_impl(int64_t port, bool shared) {
         Q_CLOSE_SOCK(fd);
         return -1;
     }
-    if (listen(fd, 64) != 0) {
+#ifdef SOMAXCONN
+    if (listen(fd, SOMAXCONN) != 0) {
+#else
+    if (listen(fd, 128) != 0) {
+#endif
         Q_CLOSE_SOCK(fd);
         return -1;
     }
@@ -6436,4 +6443,232 @@ QUILL_EXPORT bool q_net_shutdown(int64_t fd, int64_t how) {
 
 QUILL_EXPORT void q_net_close(int64_t fd) {
     if (q_net_fd_valid(fd)) Q_CLOSE_SOCK((q_sock_t)fd);
+}
+
+QUILL_EXPORT bool q_net_set_nonblocking(int64_t fd, bool on) {
+    if (!q_net_fd_valid(fd)) return false;
+#if defined(_WIN32)
+    q_net_init();
+    u_long nb = on ? 1UL : 0UL;
+    return ioctlsocket((q_sock_t)fd, FIONBIO, &nb) == 0;
+#else
+    int flags = fcntl((int)fd, F_GETFL, 0);
+    if (flags < 0) return false;
+    int nflags = on ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK);
+    return fcntl((int)fd, F_SETFL, nflags) == 0;
+#endif
+}
+
+QUILL_EXPORT int64_t q_net_try_send(int64_t fd, QStr data, QStr *err) {
+    if (err) *err = NULL;
+    if (!q_net_fd_valid(fd) || !data || data->len < 0) {
+        if (err) *err = q_str_new("invalid argument", 16);
+        return 0;
+    }
+    if (data->len == 0) return 0;
+    int chunk = data->len > 2147483647LL ? 2147483647 : (int)data->len;
+#if defined(MSG_NOSIGNAL)
+    const int flags = MSG_NOSIGNAL;
+#else
+    const int flags = 0;
+#endif
+    for (;;) {
+        int n = (int)send((q_sock_t)fd, (const char *)data->data, chunk, flags);
+        if (n > 0) return (int64_t)n;
+        if (n == 0) {
+            if (err) *err = q_str_new("send failed: connection closed", 30);
+            return 0;
+        }
+#if defined(_WIN32)
+        int e = WSAGetLastError();
+        if (e == WSAEINTR) continue;
+        if (err) {
+            if (e == WSAEWOULDBLOCK || e == WSAETIMEDOUT) {
+                *err = q_str_new("timeout", 7);
+            } else {
+                char msg[64];
+                int m = snprintf(msg, sizeof msg, "send failed: winsock error %d", e);
+                if (m < 0) m = 0;
+                if (m > (int)sizeof msg - 1) m = (int)sizeof msg - 1;
+                *err = q_str_new(msg, (int64_t)m);
+            }
+        }
+#else
+        int e = errno;
+        if (e == EINTR) continue;
+        if (err) {
+            if (e == EAGAIN || e == EWOULDBLOCK || e == ETIMEDOUT) {
+                *err = q_str_new("timeout", 7);
+            } else {
+                *err = q_io_error_str("send failed", e);
+            }
+        }
+#endif
+        return 0;
+    }
+}
+
+static QArr *q_net_poll_empty(void) {
+    return q_arr_new((int64_t)sizeof(int64_t), QK_PLAIN);
+}
+
+static int q_net_poll_wait_ms(int64_t timeout_ms, int64_t start) {
+    if (timeout_ms < 0) return -1;
+    int64_t elapsed = q_clock_ms() - start;
+    int64_t remaining = timeout_ms - elapsed;
+    if (remaining < 0) remaining = 0;
+    if (remaining > 2147483647LL) remaining = 2147483647LL;
+    return (int)remaining;
+}
+
+#if defined(_WIN32)
+/* WSAPoll is declared by Winsock2 headers for Windows Vista+; older header
+   targets fall back to a bounded select(). */
+#if defined(_WIN32_WINNT) && (_WIN32_WINNT >= 0x0600)
+#define Q_NET_POLL_USE_WSAPOLL 1
+#else
+#define Q_NET_POLL_USE_WSAPOLL 0
+#endif
+#if !Q_NET_POLL_USE_WSAPOLL
+/* Winsock fd_set is an array of SOCKET handles capped by fd_count. Add only
+   while there is capacity so the set can never overflow FD_SETSIZE. */
+static bool q_net_fdset_add(fd_set *set, q_sock_t s) {
+    if (FD_ISSET(s, set)) return true;
+    if (set->fd_count >= FD_SETSIZE) return false;
+    FD_SET(s, set);
+    return true;
+}
+#endif
+#else
+#define Q_NET_POLL_USE_WSAPOLL 0
+#endif
+
+static QArr *q_net_poll_impl(QArr *fds, int64_t timeout_ms, bool want_write) {
+    if (!fds || fds->len <= 0 || fds->len > fds->cap || fds->kind != QK_PLAIN ||
+        fds->esz != (int64_t)sizeof(int64_t) || !fds->data) {
+        return q_net_poll_empty();
+    }
+    uint64_t un = (uint64_t)fds->len;
+    if (un > (uint64_t)SIZE_MAX / (uint64_t)sizeof(struct pollfd) ||
+        un > (uint64_t)SIZE_MAX / (uint64_t)sizeof(int64_t)) {
+        return q_net_poll_empty();
+    }
+    size_t n = (size_t)un;
+    struct pollfd *pfds = (struct pollfd *)malloc(n * sizeof *pfds);
+    int64_t *orig = (int64_t *)malloc(n * sizeof *orig);
+    if (!pfds || !orig) {
+        free(pfds);
+        free(orig);
+        return q_net_poll_empty();
+    }
+    short ev = want_write ? POLLOUT : POLLIN;
+    const int64_t *in = (const int64_t *)fds->data;
+    size_t m = 0;
+    for (size_t i = 0; i < n; i++) {
+        int64_t fd = in[i];
+        if (!q_net_fd_valid(fd)) continue;
+        pfds[m].fd = (q_sock_t)fd;
+        pfds[m].events = ev;
+        pfds[m].revents = 0;
+        orig[m] = fd;
+        m++;
+    }
+    if (m == 0) {
+        free(pfds);
+        free(orig);
+        return q_net_poll_empty();
+    }
+    int rc = 0;
+    int attempts = 0;
+    int64_t start = q_clock_ms();
+    for (;;) {
+        int wait = q_net_poll_wait_ms(timeout_ms, start);
+#if defined(_WIN32) && !Q_NET_POLL_USE_WSAPOLL
+        fd_set rfds, wfds, efds;
+        FD_ZERO(&rfds);
+        FD_ZERO(&wfds);
+        FD_ZERO(&efds);
+        fd_set *target = want_write ? &wfds : &rfds;
+        bool any = false;
+        for (size_t j = 0; j < m; j++) {
+            q_sock_t s = pfds[j].fd;
+            if (!q_net_fdset_add(target, s)) continue;
+            (void)q_net_fdset_add(&efds, s);
+            any = true;
+        }
+        if (!any) { rc = 0; break; }
+        struct timeval tv;
+        struct timeval *tvp = NULL;
+        if (timeout_ms >= 0) {
+            int ms = wait < 0 ? 0 : wait;
+            tv.tv_sec = (long)(ms / 1000);
+            tv.tv_usec = (long)((ms % 1000) * 1000);
+            tvp = &tv;
+        }
+        int sr = select(0, &rfds, &wfds, &efds, tvp);
+        if (sr < 0) {
+            if (WSAGetLastError() == WSAEINTR && attempts < 16) {
+                attempts++;
+                continue;
+            }
+            rc = -1;
+            break;
+        }
+        if (sr == 0) { rc = 0; break; }
+        for (size_t j = 0; j < m; j++) {
+            pfds[j].revents = 0;
+            q_sock_t s = pfds[j].fd;
+            if ((want_write ? FD_ISSET(s, &wfds) : FD_ISSET(s, &rfds))) {
+                pfds[j].revents = (short)(pfds[j].revents | ev);
+            }
+            if (FD_ISSET(s, &efds)) {
+                pfds[j].revents = (short)(pfds[j].revents | POLLERR);
+            }
+        }
+        rc = 1;
+        break;
+#elif defined(_WIN32)
+        if (m > (size_t)ULONG_MAX) { rc = -1; break; }
+        rc = WSAPoll(pfds, (ULONG)m, wait);
+        if (rc < 0) {
+            if (WSAGetLastError() == WSAEINTR && attempts < 16) {
+                attempts++;
+                continue;
+            }
+        }
+        break;
+#else
+        rc = poll(pfds, (nfds_t)m, wait);
+        if (rc < 0) {
+            if (errno == EINTR && attempts < 16) {
+                attempts++;
+                continue;
+            }
+        }
+        break;
+#endif
+    }
+    QArr *out = q_net_poll_empty();
+    if (rc > 0) {
+        short ready = (short)(ev | POLLERR | POLLHUP);
+        for (size_t j = 0; j < m; j++) {
+            short rv = pfds[j].revents;
+            if (rv & POLLNVAL) continue;
+            if (rv & ready) {
+                int64_t v = orig[j];
+                q_arr_push_raw(out, &v);
+            }
+        }
+    }
+    free(pfds);
+    free(orig);
+    return out;
+}
+
+QUILL_EXPORT QArr *q_net_poll_read(QArr *fds, int64_t timeout_ms) {
+    return q_net_poll_impl(fds, timeout_ms, false);
+}
+
+QUILL_EXPORT QArr *q_net_poll_write(QArr *fds, int64_t timeout_ms) {
+    return q_net_poll_impl(fds, timeout_ms, true);
 }

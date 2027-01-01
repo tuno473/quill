@@ -4309,6 +4309,32 @@ static bool q_eq_elem_false(const void *a, const void *b) { (void)a; (void)b; re
                 self.temps.push(Temp { cname: out_c.clone(), ty, moved: false });
                 ExprVal { code: out_c, ty, temp: Some(tidx), is_local: None }
             }
+            StdlibOp::NetSetNonblocking => ExprVal {
+                code: format!("q_net_set_nonblocking({}, {})", vals[0].code, vals[1].code),
+                ty,
+                temp: None,
+                is_local: None,
+            },
+            StdlibOp::NetTrySend => {
+                let out_c = self.fresh("nts");
+                let err_c = self.fresh("nse");
+                let val_c = self.fresh("nsv");
+                self.line(&format!("QStr {} = NULL;", err_c));
+                self.line(&format!("int64_t {} = q_net_try_send({}, {}, &{});", val_c, vals[0].code, vals[1].code, err_c));
+                self.line(&format!("{} {} = {};", self.ctype(ty), out_c, self.zero_expr(ty)));
+                self.line(&format!(
+                    "if ({}) {{ {}.tag = 1LL; {}.data.v1._0 = {}; }} else {{ {}.tag = 0LL; {}.data.v0._0 = {}; }}",
+                    err_c, out_c, out_c, err_c, out_c, out_c, val_c
+                ));
+                let tidx = self.temps.len();
+                self.temps.push(Temp { cname: out_c.clone(), ty, moved: false });
+                ExprVal { code: out_c, ty, temp: Some(tidx), is_local: None }
+            }
+            StdlibOp::NetPollRead | StdlibOp::NetPollWrite => {
+                let fn_name = if op == StdlibOp::NetPollRead { "q_net_poll_read" } else { "q_net_poll_write" };
+                let tidx = self.new_temp(ty, &format!("{}({}, {})", fn_name, vals[0].code, vals[1].code));
+                ExprVal { code: self.temps[tidx].cname.clone(), ty, temp: Some(tidx), is_local: None }
+            }
             StdlibOp::NetSetTimeout => ExprVal {
                 code: format!("q_net_set_timeout({}, {})", vals[0].code, vals[1].code),
                 ty,

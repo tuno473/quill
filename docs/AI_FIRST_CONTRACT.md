@@ -189,15 +189,30 @@ other schemes/hosts, NUL, or traversal). When a client omits all three, the
 workspace anchors once at the directory of the first accepted document and
 later documents outside it are rejected.
 Advertised capabilities are full-document sync (`textDocumentSync:1`), live
-diagnostics, hover, completion, definition, references and document symbols.
+diagnostics, hover, completion, definition, references, document symbols and
+workspace symbols (`workspaceSymbolProvider:true`).
 
 - Buffers are overlaid by canonical path; on `didClose` the overlay is
   dropped or restored from another open URI for the same canonical file.
-  Navigation falls back to the on-disk module only inside the workspace.
+  Navigation, completed imports and workspace symbols use the overlay;
+  navigation falls back to the on-disk module only inside the workspace.
 - Hover covers keywords and declared functions; definition/references use a
   lexical scan over the raw modules (before monomorphization/closure
   conversion) and the overlay; document symbols list functions with
   declaration ranges.
+- Completion is position-aware: after `.` it resolves struct fields and impl
+  methods from parameters, locals, field/method chains and `self`, plus
+  builtin value methods and builtin module functions (`os`/`cli`, `fs`, `json`,
+  `math`, `time`, `thread`, `net`); after `import ` it offers workspace-relative
+  module names for workspace `.quill` files (with quoted `textEdit` insertions);
+  qualified imported modules resolve quoted `"<path>"` imports
+  inside the workspace (including unsaved overlays). Contextual results are
+  prefix-filtered, deduplicated and deterministic; other positions keep the
+  keyword/type/top-level fallback.
+- `workspace/symbol` scans open documents and workspace `.quill` files
+  (bounded files, symlinks and special files skipped, confined to the
+  workspace root), filters declaration names case-insensitively and returns
+  deterministic `SymbolInformation` entries for functions, structs and enums.
 - Positions and diagnostic/lint ranges are UTF-16 code units, as LSP
   defaults require; non-BMP characters shift columns by two units.
 
@@ -266,6 +281,8 @@ input schemas with `additionalProperties:false`. `file` defaults to
 | `quill_ast` | `{file?, full?:boolean}` | `{"schema":"quill-ast/1","entry":"...","full":bool,"ast":{...}}`; on load/parse failure `quill-diagnostics/1`, `command:"ast"` |
 | `quill_format` | `{file?}` | `{"schema":"quill-fmt/1","file":"...","changed":bool,"written":false,"formatted":"..."}`; on load/parse failure `quill-diagnostics/1`, `command:"format"` |
 | `quill_skills` | `{reference?}` enum `cli`,`mcp`,`errors`,`testing`,`projects` | `quill-skills/1`, same as `quill skills --json` |
+| `quill_dependencies` | `{file?}` | `quill-dependencies/1`; on load/parse failure `quill-diagnostics/1`, `command:"dependencies"` |
+| `quill_impact` | `{file?, symbol?:string}` | `quill-impact/1`; on load/parse failure `quill-diagnostics/1`, `command:"impact"`; an undeclared `symbol` is a tool-level error (`exitCode:null`) |
 
 - `quill_check`/`quill_verify` report:
 
@@ -275,14 +292,53 @@ input schemas with `additionalProperties:false`. `file` defaults to
 
   `warnings` is 0 for check; verify includes lint warnings W001-W003. `ok` is
   true when `errors == 0`, even if warnings exist.
-- `quill_context`, `quill_symbols` and `quill_ast` return the same
-  `quill-diagnostics/1` shape with `command` set to the tool's operation
-  (`"context"`, `"symbols"`, `"ast"`) when loading or parsing fails.
+- `quill_context`, `quill_symbols`, `quill_ast`, `quill_dependencies` and
+  `quill_impact` return the same `quill-diagnostics/1` shape with `command`
+  set to the tool's operation (`"context"`, `"symbols"`, `"ast"`,
+  `"dependencies"`, `"impact"`) when loading or parsing fails.
 - `quill_format` read failures are operation failures: `exitCode:1` with
   `stderr` and `isError:true`, with no report.
 - `quill_format` never writes: `written` is always `false`; `formatted`
   carries the formatted source.
 - `quill_context` returns the context object of §4.1.
+- `quill_dependencies` returns:
+
+  ```text
+  {"schema":"quill-dependencies/1","entry":"src/main.quill",
+   "modules":[{"file":"...","module":"::"|name,"imports":[...],"dependents":[...],
+               "functions":N,"structs":N,"enums":N,"exports":N}],
+   "edges":[{"from":"...","to":"..."}],"cycles":[["..."]],"cyclesTruncated":bool}
+  ```
+
+  `modules` is sorted by workspace-relative `file`; `imports` (resolved
+  workspace-relative targets) and `dependents` are sorted and unique, with
+  builtin modules excluded and only loaded workspace modules listed. `edges`
+  is sorted and deduplicated; each `cycles` entry is an elementary cycle in
+  directed order rotated to its lexicographically smallest path, sorted and
+  deduplicated. Cycle enumeration is bounded (at most 64 cycles and a fixed
+  traversal budget); `cyclesTruncated` is true when the cap stopped it.
+- `quill_impact` loads the project graph from the entry (default
+  `src/main.quill`) and analyses `file` (default: the entry) as the changed
+  file; if the changed file is not reachable from the entry its own graph is
+  included, and if the default entry does not exist the changed file is the
+  graph root. It returns:
+
+  ```text
+  {"schema":"quill-impact/1","entry":"...","changed":"...",
+   "affected_modules":[...],
+   "affected_symbols":[{"name":"...","kind":"function"|"struct"|"enum","line":N,"col":N}],
+   "symbol":{"name":"...","kind":"...","line":N,"col":N},
+   "symbolImpact":"conservative-name-match",
+   "references":[{"file":"...","line":N,"col":N}]}
+  ```
+
+  `affected_modules` is the sorted reverse-transitive dependency closure of
+  `changed` (modules that directly or transitively import it), excluding
+  `changed` itself. `affected_symbols` lists declarations in `changed` in
+  source order. `symbol`, `symbolImpact` and `references` are present only
+  when `symbol` is supplied and declared in `changed`; `references` is a
+  conservative textual identifier-boundary scan of the affected modules'
+  current source, not a typechecked reference set.
 
 ### 5.5 Tool call results
 
@@ -300,6 +356,8 @@ input schemas with `additionalProperties:false`. `file` defaults to
 - Invalid arguments or an unknown tool argument: tool-level error result
   `{"exitCode":null,"stderr":"..."}`; `isError:true`. An unknown tool name is
   a JSON-RPC `-32602` error.
+- An impact `symbol` that is not declared in the changed file is a tool-level
+  error result with `exitCode:null`, `stderr` and `isError:true`.
 - `isError` is always `exitCode !== 0`.
 
 ### 5.6 Read-only boundary
@@ -308,6 +366,16 @@ Mutating and executing commands (`fmt` write, `build`, `run`, `test`, `new`,
 `clean`) stay CLI-only and are never exposed via MCP. Adding an MCP tool that
 writes, executes or reaches the network is a breaking contract change and is
 forbidden in this phase.
+
+### 5.7 Load memoization
+
+The server process keeps a bounded in-memory cache of at most 8 successful
+program loads, keyed by workspace and entry. A cached load is reused only
+after re-reading the entry and every previously loaded workspace module
+through the confined single-open reads and confirming exact source text and
+resolved import targets are unchanged; any edit, removal or new shadowing
+candidate invalidates the entry. Failed loads are never cached. Cached and
+uncached calls return identical reports, and paths remain workspace-relative.
 
 ## 6. Security and confinement invariants
 

@@ -4,12 +4,14 @@
 //! writes, no subprocesses and no network. Paths are confined to the workspace.
 
 use crate::codegen::Diagnostic;
+use crate::ast::Program;
 use crate::lint::Lint;
 use crate::lsp::{jstr, parse_json, J};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 
 const PROTOCOL_VERSIONS: &[&str] = &[
     "2026-07-28",
@@ -21,6 +23,9 @@ const PROTOCOL_VERSIONS: &[&str] = &[
 const FALLBACK_VERSION: &str = "2025-11-25";
 const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_REPORT_BYTES: usize = 1024 * 1024;
+const MAX_CACHE_ENTRIES: usize = 8;
+const MAX_CYCLES: usize = 64;
+const MAX_CYCLE_STEPS: usize = 250_000;
 const TTL_MS: u64 = 86_400_000;
 const SERVER_INFO_META: &str = "io.modelcontextprotocol/serverInfo";
 const DEFAULT_ENTRY: &str = "src/main.quill";
@@ -33,8 +38,10 @@ const TOOL_NAMES: &[&str] = &[
     "quill_ast",
     "quill_format",
     "quill_skills",
+    "quill_dependencies",
+    "quill_impact",
 ];
-const INSTRUCTIONS: &str = "Quill read-only workspace tools: inspect project context, typecheck, verify with lints, symbols, AST, format preview and bundled skills. Paths are relative to the workspace root and confined to it. No tool writes files, runs programs or uses the network. Start with quill_context, fix the first diagnostic, then re-run quill_check or quill_verify.";
+const INSTRUCTIONS: &str = "Quill read-only workspace tools: inspect project context, typecheck, verify with lints, symbols, AST, format preview, module dependencies, impact analysis and bundled skills. Paths are relative to the workspace root and confined to it. No tool writes files, runs programs or uses the network. Start with quill_context, fix the first diagnostic, then re-run quill_check or quill_verify.";
 
 const PARSE_ERROR: i32 = -32700;
 const INVALID_REQUEST: i32 = -32600;
@@ -227,6 +234,493 @@ fn read_source(ws: &Path, entry: &Path) -> Result<String, String> {
     }
 }
 
+/* ---------------- module graph, impact and load cache ---------------- */
+
+struct CachedLoad {
+    loaded: Vec<(String, Program, String)>,
+    files: Vec<(PathBuf, String)>,
+    imports: BTreeMap<(String, String), String>,
+}
+
+struct CacheEntry {
+    ws: PathBuf,
+    entry: PathBuf,
+    data: Rc<CachedLoad>,
+}
+
+#[derive(Default)]
+struct LoadCache {
+    entries: Vec<CacheEntry>,
+    hits: usize,
+    misses: usize,
+    evictions: usize,
+}
+
+#[derive(Default)]
+struct ServerState {
+    cache: LoadCache,
+}
+
+/// Resolve one import the same way `load_programs` does, using confined
+/// single-open checks. `Ok(None)` means a builtin module.
+fn resolve_import_target(ws: &Path, importer: &Path, path: &str) -> Result<Option<PathBuf>, ()> {
+    if crate::BUILTIN_MODULES.contains(&path) {
+        return Ok(None);
+    }
+    if crate::import_path_lexically_unsafe(path) {
+        return Err(());
+    }
+    let root = crate::canonical_root(ws);
+    let dir = importer.parent().unwrap_or(&root);
+    let candidates = [
+        dir.join(format!("{}.quill", path)),
+        dir.join(path).join("mod.quill"),
+        root.join("src").join(format!("{}.quill", path)),
+    ];
+    for c in candidates {
+        match crate::open_source_in_root(&c, &root) {
+            Ok(opened) => return Ok(Some(opened.real)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => return Err(()),
+        }
+    }
+    Err(())
+}
+
+fn resolve_all_imports(
+    ws: &Path,
+    loaded: &[(String, Program, String)],
+) -> Result<BTreeMap<(String, String), String>, ()> {
+    let mut out = BTreeMap::new();
+    for (_, prog, file) in loaded {
+        let importer = Path::new(file);
+        for (path, _, _) in &prog.imports {
+            if let Some(real) = resolve_import_target(ws, importer, path)? {
+                out.insert(
+                    (file.clone(), path.clone()),
+                    real.to_string_lossy().to_string(),
+                );
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn cache_entry_valid(e: &CacheEntry) -> bool {
+    for (path, src) in &e.data.files {
+        match crate::read_source_in_root(path, &e.ws) {
+            Ok((real, current)) => {
+                if real != *path || current != *src {
+                    return false;
+                }
+            }
+            Err(_) => return false,
+        }
+    }
+    match resolve_all_imports(&e.ws, &e.data.loaded) {
+        Ok(imports) => imports == e.data.imports,
+        Err(_) => false,
+    }
+}
+
+/// Load the entry program graph, reusing a cached successful load only when
+/// the workspace, entry, exact file contents and resolved imports all match.
+fn load_cached(
+    ws: &Path,
+    entry: &Path,
+    state: &mut ServerState,
+) -> Result<Rc<CachedLoad>, Vec<Diagnostic>> {
+    if let Some(pos) = state
+        .cache
+        .entries
+        .iter()
+        .position(|e| e.ws == ws && e.entry == entry)
+    {
+        if cache_entry_valid(&state.cache.entries[pos]) {
+            state.cache.hits += 1;
+            let e = state.cache.entries.remove(pos);
+            let data = e.data.clone();
+            state.cache.entries.push(e);
+            return Ok(data);
+        }
+        state.cache.entries.remove(pos);
+    }
+    state.cache.misses += 1;
+    let loaded = crate::load_programs(entry, ws)?;
+    let mut files: Vec<(PathBuf, String)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut cacheable = true;
+    for (_, _, file) in &loaded {
+        if file.is_empty() || !seen.insert(file.clone()) {
+            continue;
+        }
+        match crate::read_source_in_root(Path::new(file), ws) {
+            Ok((real, src)) => files.push((real, src)),
+            Err(_) => {
+                cacheable = false;
+                break;
+            }
+        }
+    }
+    let imports = match resolve_all_imports(ws, &loaded) {
+        Ok(m) => m,
+        Err(_) => {
+            cacheable = false;
+            BTreeMap::new()
+        }
+    };
+    let data = Rc::new(CachedLoad { loaded, files, imports });
+    if cacheable && !data.files.is_empty() {
+        if state.cache.entries.len() >= MAX_CACHE_ENTRIES {
+            state.cache.entries.remove(0);
+            state.cache.evictions += 1;
+        }
+        state.cache.entries.push(CacheEntry {
+            ws: ws.to_path_buf(),
+            entry: entry.to_path_buf(),
+            data: data.clone(),
+        });
+    }
+    Ok(data)
+}
+
+#[derive(Clone)]
+struct DeclInfo {
+    name: String,
+    kind: &'static str,
+    line: u32,
+    col: u32,
+}
+
+struct ModuleGraph {
+    entry: String,
+    files: Vec<String>,
+    modules: BTreeMap<String, String>,
+    file_paths: BTreeMap<String, String>,
+    imports: BTreeMap<String, BTreeSet<String>>,
+    dependents: BTreeMap<String, BTreeSet<String>>,
+    functions: BTreeMap<String, usize>,
+    structs: BTreeMap<String, usize>,
+    enums: BTreeMap<String, usize>,
+    exports: BTreeMap<String, usize>,
+    decls: BTreeMap<String, Vec<DeclInfo>>,
+}
+
+fn build_graph(
+    ws: &Path,
+    entry: &Path,
+    loaded: &[(String, Program, String)],
+) -> ModuleGraph {
+    let entry_rel = crate::relative_path(ws, &entry.to_string_lossy());
+    let mut progs: BTreeMap<String, &Program> = BTreeMap::new();
+    let mut file_paths: BTreeMap<String, String> = BTreeMap::new();
+    let mut modules: BTreeMap<String, String> = BTreeMap::new();
+    for (m, prog, file) in loaded {
+        let rel = crate::relative_path(ws, file);
+        if progs.contains_key(&rel) {
+            continue;
+        }
+        progs.insert(rel.clone(), prog);
+        file_paths.insert(rel.clone(), file.clone());
+        modules.insert(rel, if m.is_empty() { "::".to_string() } else { m.clone() });
+    }
+    let files: Vec<String> = progs.keys().cloned().collect();
+    let mut imports: BTreeMap<String, BTreeSet<String>> =
+        files.iter().map(|f| (f.clone(), BTreeSet::new())).collect();
+    let mut dependents: BTreeMap<String, BTreeSet<String>> =
+        files.iter().map(|f| (f.clone(), BTreeSet::new())).collect();
+    let mut functions = BTreeMap::new();
+    let mut structs = BTreeMap::new();
+    let mut enums = BTreeMap::new();
+    let mut exports = BTreeMap::new();
+    let mut decls = BTreeMap::new();
+    for rel in &files {
+        let prog = progs.get(rel).unwrap();
+        functions.insert(rel.clone(), prog.fns.len());
+        structs.insert(rel.clone(), prog.structs.len());
+        enums.insert(rel.clone(), prog.enums.len());
+        exports.insert(rel.clone(), prog.fns.iter().filter(|f| f.export).count());
+        let mut list = Vec::new();
+        for f in &prog.fns {
+            list.push(DeclInfo {
+                name: f.name.clone(),
+                kind: "function",
+                line: f.span.line,
+                col: f.span.col,
+            });
+        }
+        for s in &prog.structs {
+            list.push(DeclInfo {
+                name: s.name.clone(),
+                kind: "struct",
+                line: s.span.line,
+                col: s.span.col,
+            });
+        }
+        for e in &prog.enums {
+            list.push(DeclInfo {
+                name: e.name.clone(),
+                kind: "enum",
+                line: e.span.line,
+                col: e.span.col,
+            });
+        }
+        list.sort_by(|a, b| {
+            (a.line, a.col, a.kind, &a.name).cmp(&(b.line, b.col, b.kind, &b.name))
+        });
+        decls.insert(rel.clone(), list);
+        let importer = Path::new(&file_paths[rel]);
+        for (path, _, _) in &prog.imports {
+            if let Ok(Some(real)) = resolve_import_target(ws, importer, path) {
+                let target_rel = crate::relative_path(ws, &real.to_string_lossy());
+                if imports.contains_key(&target_rel) {
+                    imports.get_mut(rel).unwrap().insert(target_rel.clone());
+                    dependents.get_mut(&target_rel).unwrap().insert(rel.clone());
+                }
+            }
+        }
+    }
+    ModuleGraph {
+        entry: entry_rel,
+        files,
+        modules,
+        file_paths,
+        imports,
+        dependents,
+        functions,
+        structs,
+        enums,
+        exports,
+        decls,
+    }
+}
+
+fn decl_json(d: &DeclInfo) -> String {
+    format!(
+        "{{\"name\":{},\"kind\":\"{}\",\"line\":{},\"col\":{}}}",
+        jstr(&d.name),
+        d.kind,
+        d.line,
+        d.col
+    )
+}
+
+fn adjacency(g: &ModuleGraph) -> Vec<Vec<usize>> {
+    let index: BTreeMap<&str, usize> = g
+        .files
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.as_str(), i))
+        .collect();
+    g.files
+        .iter()
+        .map(|rel| {
+            g.imports
+                .get(rel)
+                .map(|tos| {
+                    tos.iter()
+                        .filter_map(|t| index.get(t.as_str()).copied())
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+/// Enumerate elementary cycles with a deterministic bounded DFS: each cycle
+/// starts at its lexicographically smallest node (in sorted file order).
+fn find_cycles(adj: &[Vec<usize>], max_cycles: usize, max_steps: usize) -> (Vec<Vec<usize>>, bool) {
+    let n = adj.len();
+    let mut cycles: Vec<Vec<usize>> = Vec::new();
+    let mut seen: BTreeSet<Vec<usize>> = BTreeSet::new();
+    let mut steps = 0usize;
+    let mut truncated = false;
+    for start in 0..n {
+        if truncated {
+            break;
+        }
+        let mut path = vec![start];
+        let mut on_path = vec![false; n];
+        on_path[start] = true;
+        let mut stack: Vec<(usize, usize)> = vec![(start, 0)];
+        while let Some((u, idx)) = stack.last().copied() {
+            steps += 1;
+            if steps > max_steps {
+                truncated = true;
+                break;
+            }
+            if idx >= adj[u].len() {
+                stack.pop();
+                let popped = path.pop().unwrap();
+                on_path[popped] = false;
+                continue;
+            }
+            stack.last_mut().unwrap().1 += 1;
+            let v = adj[u][idx];
+            if v == start {
+                let cyc = path.clone();
+                if seen.insert(cyc.clone()) {
+                    cycles.push(cyc);
+                    if cycles.len() >= max_cycles {
+                        truncated = true;
+                        break;
+                    }
+                }
+            } else if v > start && !on_path[v] {
+                path.push(v);
+                on_path[v] = true;
+                stack.push((v, 0));
+            }
+        }
+    }
+    cycles.sort();
+    cycles.dedup();
+    (cycles, truncated)
+}
+
+fn dependencies_json(entry: &Path, ws: &Path, loaded: &[(String, Program, String)]) -> String {
+    let g = build_graph(ws, entry, loaded);
+    let modules: Vec<String> = g
+        .files
+        .iter()
+        .map(|rel| {
+            let list = |set: Option<&BTreeSet<String>>| {
+                set.map(|s| {
+                    s.iter()
+                        .map(|v| jstr(v))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                })
+                .unwrap_or_default()
+            };
+            format!(
+                "{{\"file\":{},\"module\":{},\"imports\":[{}],\"dependents\":[{}],\"functions\":{},\"structs\":{},\"enums\":{},\"exports\":{}}}",
+                jstr(rel),
+                jstr(&g.modules[rel]),
+                list(g.imports.get(rel)),
+                list(g.dependents.get(rel)),
+                g.functions.get(rel).copied().unwrap_or(0),
+                g.structs.get(rel).copied().unwrap_or(0),
+                g.enums.get(rel).copied().unwrap_or(0),
+                g.exports.get(rel).copied().unwrap_or(0)
+            )
+        })
+        .collect();
+    let mut edges = Vec::new();
+    for (from, tos) in &g.imports {
+        for to in tos {
+            edges.push(format!("{{\"from\":{},\"to\":{}}}", jstr(from), jstr(to)));
+        }
+    }
+    let adj = adjacency(&g);
+    let (cycles_idx, truncated) = find_cycles(&adj, MAX_CYCLES, MAX_CYCLE_STEPS);
+    let cycles: Vec<String> = cycles_idx
+        .iter()
+        .map(|cyc| {
+            let items: Vec<String> = cyc.iter().map(|&i| jstr(&g.files[i])).collect();
+            format!("[{}]", items.join(","))
+        })
+        .collect();
+    format!(
+        "{{\"schema\":\"quill-dependencies/1\",\"entry\":{},\"modules\":[{}],\"edges\":[{}],\"cycles\":[{}],\"cyclesTruncated\":{}}}",
+        jstr(&g.entry),
+        modules.join(","),
+        edges.join(","),
+        cycles.join(","),
+        truncated
+    )
+}
+
+fn is_ident_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+fn is_ident_boundary(line: &str, idx: usize, len: usize) -> bool {
+    let before = line[..idx].chars().next_back();
+    let after = line[idx + len..].chars().next();
+    !before.map(is_ident_char).unwrap_or(false) && !after.map(is_ident_char).unwrap_or(false)
+}
+
+fn impact_json(
+    entry: &Path,
+    changed_file: &Path,
+    ws: &Path,
+    loaded: &[(String, Program, String)],
+    symbol: Option<&str>,
+) -> Result<String, ToolError> {
+    let g = build_graph(ws, entry, loaded);
+    let changed = crate::relative_path(ws, &changed_file.to_string_lossy());
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut queue: Vec<String> = vec![changed.clone()];
+    seen.insert(changed.clone());
+    while let Some(cur) = queue.pop() {
+        if let Some(deps) = g.dependents.get(&cur) {
+            for d in deps {
+                if seen.insert(d.clone()) {
+                    queue.push(d.clone());
+                }
+            }
+        }
+    }
+    seen.remove(&changed);
+    let affected_modules: Vec<String> = seen.into_iter().collect();
+    let decls = g.decls.get(&changed).cloned().unwrap_or_default();
+    let mut out = format!(
+        "{{\"schema\":\"quill-impact/1\",\"entry\":{},\"changed\":{},\"affected_modules\":[{}],\"affected_symbols\":[{}]",
+        jstr(&g.entry),
+        jstr(&changed),
+        affected_modules
+            .iter()
+            .map(|s| jstr(s))
+            .collect::<Vec<_>>()
+            .join(","),
+        decls.iter().map(decl_json).collect::<Vec<_>>().join(",")
+    );
+    if let Some(sym) = symbol {
+        let Some(decl) = decls.iter().find(|d| d.name == sym) else {
+            return Err(ToolError::invalid(format!(
+                "symbol '{}' is not declared in '{}'",
+                sym, changed
+            )));
+        };
+        let mut refs = Vec::new();
+        for rel in &affected_modules {
+            let Some(path) = g.file_paths.get(rel) else {
+                continue;
+            };
+            let src = crate::read_source_in_root(Path::new(path), ws)
+                .map_err(|e| {
+                    ToolError::operation(format!(
+                        "cannot read '{}': {}",
+                        rel,
+                        sanitize(ws, &e.to_string())
+                    ))
+                })?
+                .1;
+            for (lineno, line) in src.lines().enumerate() {
+                for (idx, _) in line.match_indices(sym) {
+                    if is_ident_boundary(line, idx, sym.len()) {
+                        let col = line[..idx].chars().count() + 1;
+                        refs.push(format!(
+                            "{{\"file\":{},\"line\":{},\"col\":{}}}",
+                            jstr(rel),
+                            lineno + 1,
+                            col
+                        ));
+                    }
+                }
+            }
+        }
+        out.push_str(&format!(
+            ",\"symbol\":{},\"symbolImpact\":\"conservative-name-match\",\"references\":[{}]",
+            decl_json(decl),
+            refs.join(",")
+        ));
+    }
+    out.push('}');
+    Ok(out)
+}
+
 fn check_obj_keys(obj: &[(String, J)]) -> Result<(), String> {
     let mut seen = HashSet::new();
     for (k, _) in obj {
@@ -289,6 +783,10 @@ fn tools_json() -> String {
         file_prop
     );
     let skills_props = "\"reference\":{\"type\":\"string\",\"enum\":[\"cli\",\"mcp\",\"errors\",\"testing\",\"projects\"],\"description\":\"Skill reference name; omit for the main skill\"}";
+    let impact_props = format!(
+        "{},\"symbol\":{{\"type\":\"string\",\"minLength\":1,\"description\":\"Optional declaration in the changed file; adds conservative name-match references\"}}",
+        file_prop
+    );
     [
         tool_def(
             "quill_context",
@@ -325,6 +823,16 @@ fn tools_json() -> String {
             "Return the bundled Quill agent skill (quill-skills/1): the main skill by default or one reference (cli, mcp, errors, testing, projects).",
             skills_props,
         ),
+        tool_def(
+            "quill_dependencies",
+            "Return the resolved module dependency graph (quill-dependencies/1): workspace-relative modules with imports, dependents, symbol counts, sorted edges and cycles. Read-only; load/parse failure returns quill-diagnostics/1 with command dependencies.",
+            file_prop,
+        ),
+        tool_def(
+            "quill_impact",
+            "Return impact analysis for a changed file (quill-impact/1): reverse-transitive affected modules, declarations in the changed file, and with symbol the declaration plus conservative name-match references. Read-only; an unknown symbol is a tool-level error and load/parse failure returns quill-diagnostics/1 with command impact.",
+            &impact_props,
+        ),
     ]
     .join(",")
 }
@@ -341,18 +849,21 @@ struct ToolArgs {
     file: Option<String>,
     full: Option<bool>,
     reference: Option<String>,
+    symbol: Option<String>,
 }
 
 fn parse_tool_args(tool: &str, obj: &[(String, J)]) -> Result<ToolArgs, String> {
     let allowed: &[&str] = match tool {
         "quill_ast" => &["file", "full"],
         "quill_skills" => &["reference"],
+        "quill_impact" => &["file", "symbol"],
         _ => &["file"],
     };
     let mut out = ToolArgs {
         file: None,
         full: None,
         reference: None,
+        symbol: None,
     };
     check_obj_keys(obj)?;
     for (k, v) in obj {
@@ -374,10 +885,42 @@ fn parse_tool_args(tool: &str, obj: &[(String, J)]) -> Result<ToolArgs, String> 
                 Some(s) => return Err(format!("unknown skill reference '{}'", s)),
                 None => return Err("argument 'reference' must be a string".into()),
             },
+            "symbol" => match v.as_str() {
+                Some(s) if !s.is_empty() => out.symbol = Some(s.to_string()),
+                Some(_) => return Err("argument 'symbol' must not be empty".into()),
+                None => return Err("argument 'symbol' must be a string".into()),
+            },
             _ => unreachable!(),
         }
     }
     Ok(out)
+}
+
+struct ToolError {
+    exit_code: Option<i32>,
+    message: String,
+}
+
+impl ToolError {
+    fn operation(msg: impl Into<String>) -> Self {
+        ToolError {
+            exit_code: Some(1),
+            message: msg.into(),
+        }
+    }
+
+    fn invalid(msg: impl Into<String>) -> Self {
+        ToolError {
+            exit_code: None,
+            message: msg.into(),
+        }
+    }
+}
+
+impl From<String> for ToolError {
+    fn from(msg: String) -> Self {
+        ToolError::operation(msg)
+    }
 }
 
 fn tool_result(id: &J, sc: &str, is_error: bool) -> String {
@@ -406,22 +949,28 @@ fn tool_report(id: &J, exit_code: i32, report: &str) -> String {
     tool_result(id, &sc, exit_code != 0)
 }
 
-fn run_tool(ws: &Path, tool: &str, args: &ToolArgs, entry: &Path) -> Result<(i32, String), String> {
+fn run_tool(
+    ws: &Path,
+    tool: &str,
+    args: &ToolArgs,
+    entry: &Path,
+    state: &mut ServerState,
+) -> Result<(i32, String), ToolError> {
     let rel = crate::relative_path(ws, &entry.to_string_lossy());
     match tool {
-        "quill_context" => match crate::load_programs(entry, ws) {
-            Ok(loaded) => Ok((0, crate::context_json(entry, ws, &loaded))),
+        "quill_context" => match load_cached(ws, entry, state) {
+            Ok(c) => Ok((0, crate::context_json(entry, ws, &c.loaded))),
             Err(errs) => Ok((
                 1,
                 crate::diagnostics_report_json("context", &rel, ws, &clean_diags(ws, &errs), &[]),
             )),
         },
-        "quill_check" => match crate::load_programs(entry, ws) {
+        "quill_check" => match load_cached(ws, entry, state) {
             Err(errs) => Ok((
                 1,
                 crate::diagnostics_report_json("check", &rel, ws, &clean_diags(ws, &errs), &[]),
             )),
-            Ok(loaded) => match crate::check_loaded(&loaded) {
+            Ok(c) => match crate::check_loaded(&c.loaded) {
                 Ok(_) => Ok((0, crate::diagnostics_report_json("check", &rel, ws, &[], &[]))),
                 Err(errs) => Ok((
                     1,
@@ -429,19 +978,19 @@ fn run_tool(ws: &Path, tool: &str, args: &ToolArgs, entry: &Path) -> Result<(i32
                 )),
             },
         },
-        "quill_verify" => match crate::load_programs(entry, ws) {
+        "quill_verify" => match load_cached(ws, entry, state) {
             Err(errs) => Ok((
                 1,
                 crate::diagnostics_report_json("verify", &rel, ws, &clean_diags(ws, &errs), &[]),
             )),
-            Ok(loaded) => match crate::check_loaded(&loaded) {
+            Ok(c) => match crate::check_loaded(&c.loaded) {
                 Err(errs) => Ok((
                     1,
                     crate::diagnostics_report_json("verify", &rel, ws, &clean_diags(ws, &errs), &[]),
                 )),
                 Ok(_) => {
                     let mut lints = Vec::new();
-                    for (_, prog, file) in &loaded {
+                    for (_, prog, file) in &c.loaded {
                         lints.extend(crate::lint::lint_program(prog, file));
                     }
                     let lints = clean_lints(ws, &lints);
@@ -452,13 +1001,84 @@ fn run_tool(ws: &Path, tool: &str, args: &ToolArgs, entry: &Path) -> Result<(i32
                 }
             },
         },
-        "quill_symbols" => match crate::load_programs(entry, ws) {
-            Ok(loaded) => Ok((0, crate::symbols_json(&loaded, ws))),
+        "quill_symbols" => match load_cached(ws, entry, state) {
+            Ok(c) => Ok((0, crate::symbols_json(&c.loaded, ws))),
             Err(errs) => Ok((
                 1,
                 crate::diagnostics_report_json("symbols", &rel, ws, &clean_diags(ws, &errs), &[]),
             )),
         },
+        "quill_dependencies" => match load_cached(ws, entry, state) {
+            Ok(c) => Ok((0, dependencies_json(entry, ws, &c.loaded))),
+            Err(errs) => Ok((
+                1,
+                crate::diagnostics_report_json(
+                    "dependencies",
+                    &rel,
+                    ws,
+                    &clean_diags(ws, &errs),
+                    &[],
+                ),
+            )),
+        },
+        "quill_impact" => {
+            let changed = entry.to_path_buf();
+            let changed_rel = crate::relative_path(ws, &changed.to_string_lossy());
+            let root = resolve_file(ws, DEFAULT_ENTRY)?;
+            // Standalone files still get a graph rooted at the changed file.
+            let root = match fs::symlink_metadata(&root) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => changed.clone(),
+                _ => root,
+            };
+            let root_rel = crate::relative_path(ws, &root.to_string_lossy());
+            let mut loaded = match load_cached(ws, &root, state) {
+                Ok(c) => c.loaded.clone(),
+                Err(errs) => {
+                    return Ok((
+                        1,
+                        crate::diagnostics_report_json(
+                            "impact",
+                            &root_rel,
+                            ws,
+                            &clean_diags(ws, &errs),
+                            &[],
+                        ),
+                    ))
+                }
+            };
+            let present = loaded
+                .iter()
+                .any(|(_, _, f)| crate::relative_path(ws, f) == changed_rel);
+            if !present {
+                match load_cached(ws, &changed, state) {
+                    Ok(c) => {
+                        for item in &c.loaded {
+                            let r = crate::relative_path(ws, &item.2);
+                            if !loaded
+                                .iter()
+                                .any(|(_, _, f)| crate::relative_path(ws, f) == r)
+                            {
+                                loaded.push(item.clone());
+                            }
+                        }
+                    }
+                    Err(errs) => {
+                        return Ok((
+                            1,
+                            crate::diagnostics_report_json(
+                                "impact",
+                                &changed_rel,
+                                ws,
+                                &clean_diags(ws, &errs),
+                                &[],
+                            ),
+                        ))
+                    }
+                }
+            }
+            impact_json(&root, &changed, ws, &loaded, args.symbol.as_deref())
+                .map(|report| (0, report))
+        }
         "quill_ast" => {
             let src = match read_source(ws, entry) {
                 Ok(s) => s,
@@ -504,7 +1124,10 @@ fn run_tool(ws: &Path, tool: &str, args: &ToolArgs, entry: &Path) -> Result<(i32
         }
         "quill_format" => {
             if entry.extension().and_then(|s| s.to_str()) != Some("quill") {
-                return Err(format!("refusing to format non-Quill file '{}'", rel));
+                return Err(ToolError::operation(format!(
+                    "refusing to format non-Quill file '{}'",
+                    rel
+                )));
             }
             let src = read_source(ws, entry)?;
             if let Err(errs) = crate::lex_and_parse(&src, &entry.to_string_lossy()) {
@@ -529,14 +1152,17 @@ fn run_tool(ws: &Path, tool: &str, args: &ToolArgs, entry: &Path) -> Result<(i32
             None => Ok((0, crate::skill_main_json())),
             Some(name) => match crate::resolve_skill_ref(name) {
                 Some(r) => Ok((0, crate::skill_ref_json(r))),
-                None => Err(format!("unknown skill reference '{}'", name)),
+                None => Err(ToolError::operation(format!(
+                    "unknown skill reference '{}'",
+                    name
+                ))),
             },
         },
-        _ => Err(format!("unknown tool '{}'", tool)),
+        _ => Err(ToolError::operation(format!("unknown tool '{}'", tool))),
     }
 }
 
-fn handle_tool_call(ws: &Path, id: &J, params: &[(String, J)]) -> String {
+fn handle_tool_call(ws: &Path, id: &J, params: &[(String, J)], state: &mut ServerState) -> String {
     let name = match params.iter().find(|(k, _)| k == "name").map(|(_, v)| v) {
         Some(J::Str(s)) => s.as_str(),
         _ => return rpc_error(id, INVALID_PARAMS, "Invalid params: tools/call needs a tool name"),
@@ -565,15 +1191,15 @@ fn handle_tool_call(ws: &Path, id: &J, params: &[(String, J)]) -> String {
             Err(msg) => return tool_error(id, None, &msg),
         }
     };
-    match run_tool(ws, name, &args, &entry) {
+    match run_tool(ws, name, &args, &entry, state) {
         Ok((code, report)) => tool_report(id, code, &report),
-        Err(msg) => tool_error(id, Some(1), &msg),
+        Err(e) => tool_error(id, e.exit_code, &e.message),
     }
 }
 
 /// Handles one incoming JSON-RPC line. Returns the response line, or `None`
 /// when the message is a notification or a client response.
-fn handle_message(ws: &Path, line: &str) -> Option<String> {
+fn handle_message_with_state(ws: &Path, line: &str, state: &mut ServerState) -> Option<String> {
     let parsed = match parse_json(line) {
         Ok(v) => v,
         Err(e) => return Some(rpc_error(&J::Null, PARSE_ERROR, &format!("Parse error: {}", e))),
@@ -649,9 +1275,15 @@ fn handle_message(ws: &Path, line: &str) -> Option<String> {
         "server/discover" => rpc_result(id, &discover_fields()),
         "ping" => rpc_result(id, ""),
         "tools/list" => rpc_result(id, &tools_list_fields()),
-        "tools/call" => handle_tool_call(ws, id, params),
+        "tools/call" => handle_tool_call(ws, id, params, state),
         other => rpc_error(id, METHOD_NOT_FOUND, &format!("Method not found: {}", other)),
     })
+}
+
+#[cfg(test)]
+fn handle_message(ws: &Path, line: &str) -> Option<String> {
+    let mut state = ServerState::default();
+    handle_message_with_state(ws, line, &mut state)
 }
 
 /// Runs the MCP server on stdio. Any argument is a usage error (exit 2).
@@ -672,6 +1304,7 @@ pub fn run(args: &[String]) -> i32 {
     let mut reader = BufReader::new(stdin.lock());
     let stdout = io::stdout();
     let mut out = stdout.lock();
+    let mut state = ServerState::default();
     loop {
         match read_line_capped(&mut reader, MAX_LINE_BYTES) {
             Ok(Line::Eof) => break,
@@ -699,7 +1332,7 @@ pub fn run(args: &[String]) -> i32 {
                         continue;
                     }
                 };
-                if let Some(resp) = handle_message(&ws, &line) {
+                if let Some(resp) = handle_message_with_state(&ws, &line, &mut state) {
                     if writeln!(out, "{}", resp).is_err() || out.flush().is_err() {
                         break;
                     }
@@ -788,6 +1421,16 @@ mod tests {
 
     fn tool(ws: &Path, name: &str, args: &str) -> J {
         parse(&tool_raw(ws, name, args))
+    }
+
+    fn tool_state_raw(ws: &Path, state: &mut ServerState, name: &str, args: &str) -> String {
+        let line = format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{{\"name\":{},\"arguments\":{}}}}}",
+            jstr(name),
+            args
+        );
+        handle_message_with_state(ws, &line, state)
+            .unwrap_or_else(|| panic!("expected response for {line}"))
     }
 
     fn result(resp: &J) -> &J {
@@ -957,6 +1600,8 @@ mod tests {
             ("quill_format", "{}", "quill-fmt/1"),
             ("quill_skills", "{}", "quill-skills/1"),
             ("quill_skills", "{\"reference\":\"cli\"}", "quill-skills/1"),
+            ("quill_dependencies", "{}", "quill-dependencies/1"),
+            ("quill_impact", "{}", "quill-impact/1"),
         ];
         for (name, args, schema) in cases {
             let raw_a = tool_raw(ws.path(), name, args);
@@ -1041,6 +1686,8 @@ mod tests {
             ("quill_symbols", "symbols", "quill-diagnostics/1"),
             ("quill_check", "check", "quill-diagnostics/1"),
             ("quill_context", "context", "quill-diagnostics/1"),
+            ("quill_dependencies", "dependencies", "quill-diagnostics/1"),
+            ("quill_impact", "impact", "quill-diagnostics/1"),
         ] {
             let raw = tool_raw(ws.path(), name, "{\"file\":\"src/broken.quill\"}");
             assert!(!raw.contains(&ws.path().to_string_lossy().to_string()), "absolute path leaked: {raw}");
@@ -1194,5 +1841,362 @@ mod tests {
         let json = crate::context_json(&ws.path().join("src/main.quill"), ws.path(), &loaded);
         assert!(!json.contains("leaked_secret_fn"), "{json}");
         let _ = fs::remove_dir_all(&outside);
+    }
+
+    fn graph_ws() -> TempWs {
+        let ws = TempWs::new();
+        fs::write(
+            ws.path().join("src/main.quill"),
+            "import a;\nimport math;\nfn main() {\n    println(1);\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            ws.path().join("src/a.quill"),
+            "import b;\nfn fa() -> int {\n    return fb();\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            ws.path().join("src/b.quill"),
+            "import a;\nimport math;\nfn fb() -> int {\n    return 1;\n}\n",
+        )
+        .unwrap();
+        ws
+    }
+
+    #[test]
+    fn dependencies_graph_and_cycles_are_deterministic() {
+        let ws = graph_ws();
+        let raw_a = tool_raw(ws.path(), "quill_dependencies", "{}");
+        let raw_b = tool_raw(ws.path(), "quill_dependencies", "{}");
+        assert_eq!(raw_a, raw_b);
+        assert!(!raw_a.contains(&ws.path().to_string_lossy().to_string()));
+        let resp = parse(&raw_a);
+        let report = assert_ok(&resp);
+        assert_eq!(report.get("schema").unwrap().as_str(), Some("quill-dependencies/1"));
+        assert_eq!(report.get("entry").unwrap().as_str(), Some("src/main.quill"));
+        assert_eq!(report.get("cyclesTruncated").unwrap().as_bool(), Some(false));
+
+        let mods = report.get("modules").unwrap().as_arr().unwrap();
+        let files: Vec<&str> = mods
+            .iter()
+            .map(|m| m.get("file").unwrap().as_str().unwrap())
+            .collect();
+        assert_eq!(files, vec!["src/a.quill", "src/b.quill", "src/main.quill"]);
+        let strs = |v: &J| -> Vec<String> {
+            v.as_arr()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(mods[0].get("module").unwrap().as_str(), Some("a"));
+        assert_eq!(mods[0].get("functions").unwrap().as_i64(), Some(1));
+        assert_eq!(mods[0].get("exports").unwrap().as_i64(), Some(0));
+        assert_eq!(strs(mods[0].get("imports").unwrap()), vec!["src/b.quill"]);
+        assert_eq!(
+            strs(mods[0].get("dependents").unwrap()),
+            vec!["src/b.quill", "src/main.quill"]
+        );
+        assert_eq!(strs(mods[1].get("imports").unwrap()), vec!["src/a.quill"]);
+        assert_eq!(strs(mods[1].get("dependents").unwrap()), vec!["src/a.quill"]);
+        assert_eq!(mods[2].get("module").unwrap().as_str(), Some("::"));
+        assert_eq!(strs(mods[2].get("imports").unwrap()), vec!["src/a.quill"]);
+        assert!(strs(mods[2].get("dependents").unwrap()).is_empty());
+
+        let edges: Vec<String> = report
+            .get("edges")
+            .unwrap()
+            .as_arr()
+            .unwrap()
+            .iter()
+            .map(|e| {
+                format!(
+                    "{}->{}",
+                    e.get("from").unwrap().as_str().unwrap(),
+                    e.get("to").unwrap().as_str().unwrap()
+                )
+            })
+            .collect();
+        assert_eq!(
+            edges,
+            vec![
+                "src/a.quill->src/b.quill",
+                "src/b.quill->src/a.quill",
+                "src/main.quill->src/a.quill"
+            ]
+        );
+        let cycles = report.get("cycles").unwrap().as_arr().unwrap();
+        assert_eq!(cycles.len(), 1);
+        assert_eq!(strs(&cycles[0]), vec!["src/a.quill", "src/b.quill"]);
+    }
+
+    #[test]
+    fn impact_reports_reverse_closure_symbol_and_references() {
+        let ws = graph_ws();
+        let raw = tool_raw(ws.path(), "quill_impact", "{\"file\":\"src/b.quill\"}");
+        let resp = parse(&raw);
+        let report = assert_ok(&resp);
+        assert_eq!(report.get("schema").unwrap().as_str(), Some("quill-impact/1"));
+        assert_eq!(report.get("entry").unwrap().as_str(), Some("src/main.quill"));
+        assert_eq!(report.get("changed").unwrap().as_str(), Some("src/b.quill"));
+        let affected: Vec<&str> = report
+            .get("affected_modules")
+            .unwrap()
+            .as_arr()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(affected, vec!["src/a.quill", "src/main.quill"]);
+        let syms = report.get("affected_symbols").unwrap().as_arr().unwrap();
+        assert_eq!(syms.len(), 1);
+        assert_eq!(syms[0].get("name").unwrap().as_str(), Some("fb"));
+        assert_eq!(syms[0].get("kind").unwrap().as_str(), Some("function"));
+        assert_eq!(syms[0].get("line").unwrap().as_i64(), Some(3));
+        assert_eq!(syms[0].get("col").unwrap().as_i64(), Some(1));
+        assert!(report.get("symbol").is_none());
+        assert!(report.get("symbolImpact").is_none());
+        assert!(report.get("references").is_none());
+
+        let raw_sym = tool_raw(
+            ws.path(),
+            "quill_impact",
+            "{\"file\":\"src/b.quill\",\"symbol\":\"fb\"}",
+        );
+        assert!(!raw_sym.contains(&ws.path().to_string_lossy().to_string()));
+        let resp_sym = parse(&raw_sym);
+        let report = assert_ok(&resp_sym);
+        assert_eq!(
+            report.get("symbolImpact").unwrap().as_str(),
+            Some("conservative-name-match")
+        );
+        let symbol = report.get("symbol").unwrap();
+        assert_eq!(symbol.get("name").unwrap().as_str(), Some("fb"));
+        assert_eq!(symbol.get("kind").unwrap().as_str(), Some("function"));
+        assert_eq!(symbol.get("line").unwrap().as_i64(), Some(3));
+        assert_eq!(symbol.get("col").unwrap().as_i64(), Some(1));
+        let refs = report.get("references").unwrap().as_arr().unwrap();
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].get("file").unwrap().as_str(), Some("src/a.quill"));
+        assert_eq!(refs[0].get("line").unwrap().as_i64(), Some(3));
+        assert_eq!(refs[0].get("col").unwrap().as_i64(), Some(12));
+
+        // A symbol declared elsewhere but not in the changed file is rejected.
+        for bad in ["fa", "no_such_symbol"] {
+            let raw = tool_raw(
+                ws.path(),
+                "quill_impact",
+                &format!("{{\"file\":\"src/b.quill\",\"symbol\":{}}}", jstr(bad)),
+            );
+            assert!(!raw.contains(&ws.path().to_string_lossy().to_string()));
+            let resp = parse(&raw);
+            assert_tool_error(&resp, None, None);
+            let msg = sc(&resp).get("stderr").unwrap().as_str().unwrap();
+            assert!(msg.contains("not declared"), "{msg}");
+        }
+
+        // Default changed file is the project entry; nothing depends on it.
+        let entry = tool(ws.path(), "quill_impact", "{}");
+        let report = assert_ok(&entry);
+        assert_eq!(report.get("changed").unwrap().as_str(), Some("src/main.quill"));
+        assert!(report.get("affected_modules").unwrap().as_arr().unwrap().is_empty());
+        let syms = report.get("affected_symbols").unwrap().as_arr().unwrap();
+        assert_eq!(syms.len(), 1);
+        assert_eq!(syms[0].get("name").unwrap().as_str(), Some("main"));
+    }
+
+    #[test]
+    fn impact_works_without_a_main_entry() {
+        let ws = TempWs::new();
+        fs::remove_file(ws.path().join("src/main.quill")).unwrap();
+        fs::write(
+            ws.path().join("lib.quill"),
+            "fn helper(n: int) -> int {\n    return n + 1;\n}\n",
+        )
+        .unwrap();
+        let resp = tool(
+            ws.path(),
+            "quill_impact",
+            "{\"file\":\"lib.quill\",\"symbol\":\"helper\"}",
+        );
+        let report = assert_ok(&resp);
+        assert_eq!(report.get("entry").unwrap().as_str(), Some("lib.quill"));
+        assert_eq!(report.get("changed").unwrap().as_str(), Some("lib.quill"));
+        assert!(report.get("affected_modules").unwrap().as_arr().unwrap().is_empty());
+        assert_eq!(
+            report.get("symbol").unwrap().get("name").unwrap().as_str(),
+            Some("helper")
+        );
+        let deps = tool(ws.path(), "quill_dependencies", "{\"file\":\"lib.quill\"}");
+        let report = assert_ok(&deps);
+        assert_eq!(report.get("entry").unwrap().as_str(), Some("lib.quill"));
+    }
+
+    #[test]
+    fn dependencies_and_impact_validate_arguments_and_confinement() {
+        let ws = graph_ws();
+        for name in ["quill_dependencies", "quill_impact"] {
+            for bad_path in ["/etc/passwd", "../escape.quill", "src/../../escape.quill"] {
+                let resp = tool(ws.path(), name, &format!("{{\"file\":{}}}", jstr(bad_path)));
+                assert_tool_error(&resp, None, None);
+            }
+            let empty = tool(ws.path(), name, "{\"file\":\"\"}");
+            assert_tool_error(&empty, None, None);
+        }
+        let empty_symbol = tool(ws.path(), "quill_impact", "{\"symbol\":\"\"}");
+        assert_tool_error(&empty_symbol, None, None);
+        let bad_symbol_type = tool(ws.path(), "quill_impact", "{\"symbol\":5}");
+        assert_tool_error(&bad_symbol_type, None, None);
+        let bad_arg = tool(ws.path(), "quill_dependencies", "{\"symbol\":\"fb\"}");
+        assert_tool_error(&bad_arg, None, None);
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(
+                ws.path().join("src/main.quill"),
+                ws.path().join("src/link.quill"),
+            )
+            .unwrap();
+            for name in ["quill_dependencies", "quill_impact"] {
+                let resp = tool(ws.path(), name, "{\"file\":\"src/link.quill\"}");
+                assert_tool_error(&resp, None, None);
+                let msg = sc(&resp).get("stderr").unwrap().as_str().unwrap();
+                assert!(msg.contains("symbolic link rejected"), "{msg}");
+            }
+
+            // Imported symlink escapes report diagnostics without leaking the
+            // external target path or its contents.
+            let outside = ws.path().parent().unwrap().join(format!(
+                "quill_mcp_outside_{}_{}",
+                std::process::id(),
+                NEXT_TMP.fetch_add(1, Ordering::Relaxed)
+            ));
+            let _ = fs::remove_dir_all(&outside);
+            fs::write(&outside, "fn leaked_secret_fn() {}\n").unwrap();
+            std::os::unix::fs::symlink(&outside, ws.path().join("src/evil.quill")).unwrap();
+            fs::write(
+                ws.path().join("src/main.quill"),
+                "import evil;\nfn main() {}\n",
+            )
+            .unwrap();
+            for (name, command) in [
+                ("quill_dependencies", "dependencies"),
+                ("quill_impact", "impact"),
+            ] {
+                let raw = tool_raw(ws.path(), name, "{}");
+                assert!(!raw.contains("leaked_secret_fn"), "{raw}");
+                assert!(!raw.contains(&outside.to_string_lossy().to_string()), "{raw}");
+                let resp = parse(&raw);
+                let report = assert_ok_or_diag(&resp, command, "quill-diagnostics/1");
+                assert_eq!(report.get("entry").unwrap().as_str(), Some("src/main.quill"));
+            }
+            let _ = fs::remove_dir_all(&outside);
+        }
+    }
+
+    #[test]
+    fn load_cache_hits_invalidates_and_evicts() {
+        let ws = TempWs::new();
+        fs::write(
+            ws.path().join("src/util.quill"),
+            "fn util() -> int {\n    return 1;\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            ws.path().join("src/main.quill"),
+            "import util;\nfn main() {\n    println(util());\n}\n",
+        )
+        .unwrap();
+        let mut state = ServerState::default();
+        let raw_a = tool_state_raw(ws.path(), &mut state, "quill_symbols", "{}");
+        assert_eq!(state.cache.misses, 1);
+        assert_eq!(state.cache.hits, 0);
+        assert_eq!(state.cache.entries.len(), 1);
+        let raw_b = tool_state_raw(ws.path(), &mut state, "quill_symbols", "{}");
+        assert_eq!(raw_a, raw_b);
+        assert_eq!(state.cache.hits, 1);
+        assert_eq!(state.cache.misses, 1);
+
+        // Editing an imported module invalidates the cached entry.
+        fs::write(
+            ws.path().join("src/util.quill"),
+            "fn util() -> int {\n    return 1;\n}\nfn extra() -> int {\n    return 2;\n}\n",
+        )
+        .unwrap();
+        let raw_c = tool_state_raw(ws.path(), &mut state, "quill_symbols", "{}");
+        assert_ne!(raw_a, raw_c);
+        assert!(raw_c.contains("extra"));
+        assert_eq!(state.cache.misses, 2);
+        assert_eq!(state.cache.hits, 1);
+
+        // Editing the entry itself invalidates the cached entry.
+        fs::write(
+            ws.path().join("src/main.quill"),
+            "import util;\nfn main() {\n    println(util());\n}\nfn added() {}\n",
+        )
+        .unwrap();
+        let raw_d = tool_state_raw(ws.path(), &mut state, "quill_symbols", "{}");
+        assert_ne!(raw_c, raw_d);
+        assert!(raw_d.contains("added"));
+        assert_eq!(state.cache.misses, 3);
+        assert_eq!(state.cache.hits, 1);
+
+        // Failed loads are not cached.
+        let _ = tool_state_raw(ws.path(), &mut state, "quill_symbols", "{\"file\":\"src/broken.quill\"}");
+        assert_eq!(state.cache.misses, 4);
+        let _ = tool_state_raw(ws.path(), &mut state, "quill_symbols", "{\"file\":\"src/broken.quill\"}");
+        assert_eq!(state.cache.misses, 5);
+        assert!(state.cache.entries.len() <= MAX_CACHE_ENTRIES);
+
+        // Another workspace with the same relative entry must not reuse the cache.
+        let ws2 = TempWs::new();
+        fs::write(
+            ws2.path().join("src/main.quill"),
+            "fn other() -> int {\n    return 7;\n}\nfn main() {\n    println(other());\n}\n",
+        )
+        .unwrap();
+        let raw_ws2 = tool_state_raw(ws2.path(), &mut state, "quill_symbols", "{}");
+        assert!(raw_ws2.contains("other"));
+        assert_eq!(state.cache.misses, 6);
+
+        // The cache is bounded and evicts the least recently used entry.
+        let mut ev = ServerState::default();
+        for i in 0..MAX_CACHE_ENTRIES + 1 {
+            fs::write(
+                ws.path().join(format!("src/e{}.quill", i)),
+                format!("fn f{}() -> int {{\n    return {};\n}}\n", i, i),
+            )
+            .unwrap();
+            let raw = tool_state_raw(
+                ws.path(),
+                &mut ev,
+                "quill_symbols",
+                &format!("{{\"file\":\"src/e{}.quill\"}}", i),
+            );
+            assert!(raw.contains(&format!("f{}", i)));
+            assert!(ev.cache.entries.len() <= MAX_CACHE_ENTRIES);
+        }
+        assert_eq!(ev.cache.misses, MAX_CACHE_ENTRIES + 1);
+        assert_eq!(ev.cache.hits, 0);
+        assert_eq!(ev.cache.evictions, 1);
+        assert_eq!(ev.cache.entries.len(), MAX_CACHE_ENTRIES);
+        let last = tool_state_raw(
+            ws.path(),
+            &mut ev,
+            "quill_symbols",
+            &format!("{{\"file\":\"src/e{}.quill\"}}", MAX_CACHE_ENTRIES),
+        );
+        assert!(last.contains(&format!("f{}", MAX_CACHE_ENTRIES)));
+        assert_eq!(ev.cache.hits, 1);
+        let evicted = tool_state_raw(
+            ws.path(),
+            &mut ev,
+            "quill_symbols",
+            "{\"file\":\"src/e0.quill\"}",
+        );
+        assert!(evicted.contains("f0"));
+        assert_eq!(ev.cache.misses, MAX_CACHE_ENTRIES + 2);
+        assert_eq!(ev.cache.evictions, 2);
+        assert_eq!(ev.cache.entries.len(), MAX_CACHE_ENTRIES);
     }
 }

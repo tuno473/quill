@@ -1,0 +1,49 @@
+// quill-test: hir-only
+// Nonblocking net helpers: invalid inputs and Result error handling.
+// Real socket behavior is covered by tests/security/runtime_net_poll.c.
+
+fn test_net_nonblocking_invalid_fd() {
+    assert(!net.set_nonblocking(-1, true));
+    assert(!net.set_nonblocking(-2, false));
+    assert(!net.set_nonblocking(9223372036854775807, true));
+}
+
+fn test_net_poll_empty_and_invalid() {
+    let empty: [int] = [];
+    assert(net.poll_read(empty, 0).len() == 0);
+    assert(net.poll_write(empty, 0).len() == 0);
+    assert(net.poll_read(empty, -1).len() == 0);
+    assert(net.poll_write(empty, 5000).len() == 0);
+    assert(net.poll_read([-1, -2], 0).len() == 0);
+    assert(net.poll_write([-1, -2, -3], 0).len() == 0);
+    assert(net.poll_read([-1, 9223372036854775807, -2], 10).len() == 0);
+    assert(net.poll_write([-1], 5000).len() == 0);
+
+    // Result is a fresh [int] array each call and can be iterated.
+    var count = 0;
+    for fd in net.poll_read([-1, -2], 0) {
+        if fd >= 0 { count += 1; }
+    }
+    assert(count == 0);
+}
+
+fn test_net_try_send_invalid() {
+    let r = net.try_send(-1, "x");
+    assert(r.is_err());
+    assert(r.unwrap_err() == "invalid argument");
+
+    let empty = net.try_send(-1, "");
+    assert(empty.is_err());
+    assert(empty.unwrap_err() == "invalid argument");
+
+    let high = net.try_send(9223372036854775807, "x");
+    assert(high.is_err());
+    assert(high.unwrap_err() == "invalid argument");
+}
+
+fn test_net_try_send_result_type() {
+    let r: Result[int, str] = net.try_send(-1, "payload");
+    assert(r.is_err());
+    let msg: str = r.unwrap_err();
+    assert(msg == "invalid argument");
+}

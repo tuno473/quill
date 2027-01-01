@@ -9,6 +9,22 @@ struct ParseInt {
     value: int,
 }
 
+struct Reply {
+    need_more: bool,
+    code: int,
+    ctype: str,
+    body: str,
+}
+
+struct Conn {
+    fd: int,
+    state: int,
+    inbuf: str,
+    out: str,
+    deadline: int,
+    drained: int,
+}
+
 fn parse_i64(s: str) -> ParseInt {
     let n = s.len();
     if n == 0 {
@@ -72,16 +88,12 @@ fn reason_for(code: int) -> str {
     return "Error";
 }
 
-fn send_response(c: int, code: int, ctype: str, body: str) {
+fn make_response(code: int, ctype: str, body: str) -> str {
     let head = "HTTP/1.1 " + code.to_str() + " " + reason_for(code)
         + "\r\nContent-Type: " + ctype
         + "\r\nContent-Length: " + body.len().to_str()
         + "\r\nConnection: close\r\n\r\n";
-    net.send(c, head + body);
-}
-
-fn send_error(c: int, code: int, msg: str) {
-    send_response(c, code, "application/json", "{\"error\":\"" + msg + "\"}\n");
+    return head + body;
 }
 
 fn is_tchar(ch: str) -> bool {
@@ -100,84 +112,29 @@ fn is_token(s: str) -> bool {
     return true;
 }
 
-// Send FIN and briefly drain unread request bytes. Closing a socket with
-// unread data queued makes the kernel send RST, which can make clients lose
-// the response we just wrote (notably on 413 responses).
-fn drain_and_close(c: int) {
-    net.shutdown(c, 1);
-    let retimed = net.set_timeout(c, 50);
-    let deadline = time.clock_ms() + 100;
-    var drained = 0;
-    while drained < 1048576 && time.clock_ms() < deadline {
-        let r = net.try_recv(c, 4096);
-        if r.is_err() { break; }
-        let chunk = r.unwrap();
-        if chunk.len() == 0 { break; }
-        drained += chunk.len();
-    }
-    net.close(c);
+fn reply_body(code: int, ctype: str, body: str) -> Reply {
+    return Reply { need_more: false, code: code, ctype: ctype, body: body };
 }
 
-fn recv_chunk(c: int, deadline: int) -> Result[str, str] {
-    // Cap each blocking recv at the remaining request budget so a peer that
-    // trickles bytes near the deadline cannot stretch it by a full 500 ms.
-    let remaining = deadline - time.clock_ms();
-    if remaining <= 0 {
-        return Err("timeout");
-    }
-    let wait = if remaining < 500 { remaining } else { 500 };
-    if wait < 500 && !net.set_timeout(c, wait) {
-        return Err("timeout");
-    }
-    let r = net.try_recv(c, 8192);
-    if wait < 500 {
-        let restored = net.set_timeout(c, 500);
-    }
-    if !r.is_err() {
-        return Ok(r.unwrap());
-    }
-    if r.unwrap_err() == "timeout" {
-        return Err("timeout");
-    }
-    return Ok("");
+fn reply_error(code: int, msg: str) -> Reply {
+    return reply_body(code, "application/json", "{\"error\":\"" + msg + "\"}\n");
 }
 
-fn handle_client(c: int) {
-    // Total deadline for reading the request: the per-recv inactivity timeout
-    // alone lets a peer that trickles one byte at a time hold a worker forever.
-    let deadline = time.clock_ms() + 2000;
-    var buf = "";
-    var header_end = -1;
-    while header_end < 0 {
-        let recv_r = recv_chunk(c, deadline);
-        if recv_r.is_err() {
-            send_error(c, 408, "request timeout");
-            return;
+fn parse_request(buf: str) -> Reply {
+    let idx = buf.find("\r\n\r\n");
+    if idx < 0 {
+        if buf.find("\n\n") >= 0 {
+            return reply_error(400, "bad request");
         }
-        let chunk = recv_r.unwrap();
-        if chunk.len() == 0 {
-            if buf.len() > 0 {
-                send_error(c, 400, "bad request");
-            }
-            return;
+        if buf.len() >= 8192 {
+            return reply_error(413, "payload too large");
         }
-        buf = buf + chunk;
-        let idx = buf.find("\r\n\r\n");
-        if idx >= 0 {
-            if idx + 4 > 8192 {
-                send_error(c, 413, "payload too large");
-                return;
-            }
-            header_end = idx;
-        } else if buf.find("\n\n") >= 0 {
-            send_error(c, 400, "bad request");
-            return;
-        } else if buf.len() >= 8192 {
-            send_error(c, 413, "payload too large");
-            return;
-        }
+        return Reply { need_more: true, code: 0, ctype: "", body: "" };
     }
-
+    if idx + 4 > 8192 {
+        return reply_error(413, "payload too large");
+    }
+    let header_end = idx;
     let header = buf.slice(0, header_end);
     let body_initial = buf.slice(header_end + 4, buf.len());
 
@@ -185,25 +142,21 @@ fn handle_client(c: int) {
     let req_line = if line_end < 0 { header } else { header.slice(0, line_end) };
     let parts = req_line.split(" ");
     if parts.len() != 3 || parts[0].len() == 0 || parts[1].len() == 0 || parts[2].len() == 0 || req_line.find("\0") >= 0 {
-        send_error(c, 400, "bad request");
-        return;
+        return reply_error(400, "bad request");
     }
     let method = parts[0];
     let path = parts[1];
     let version = parts[2];
     if !is_token(method) || path.char_at(0) != "/" {
-        send_error(c, 400, "bad request");
-        return;
+        return reply_error(400, "bad request");
     }
     for ch in path.chars() {
         if ch <= " " || ch >= "\u{7f}" {
-            send_error(c, 400, "bad request");
-            return;
+            return reply_error(400, "bad request");
         }
     }
     if version != "HTTP/1.0" && version != "HTTP/1.1" {
-        send_error(c, 400, "bad request");
-        return;
+        return reply_error(400, "bad request");
     }
 
     var content_length = 0;
@@ -220,47 +173,40 @@ fn handle_client(c: int) {
             }
             let colon = ln.find(":");
             if colon <= 0 {
-                send_error(c, 400, "bad request");
-                return;
+                return reply_error(400, "bad request");
             }
             let raw_key = ln.slice(0, colon);
             if !is_token(raw_key) {
-                send_error(c, 400, "bad request");
-                return;
+                return reply_error(400, "bad request");
             }
             let raw_val = ln.slice(colon + 1, ln.len());
             for ch in raw_val.chars() {
                 if !(ch == "\t" || (ch >= " " && ch != "\u{7f}")) {
-                    send_error(c, 400, "bad request");
-                    return;
+                    return reply_error(400, "bad request");
                 }
             }
             let key = raw_key.lower();
             let val = raw_val.trim();
             if key == "transfer-encoding" {
                 if saw_transfer_encoding {
-                    send_error(c, 400, "bad request");
-                    return;
+                    return reply_error(400, "bad request");
                 }
                 saw_transfer_encoding = true;
                 transfer_encoding = val.lower();
             }
             if key == "content-length" {
                 if saw_content_length {
-                    send_error(c, 400, "bad request");
-                    return;
+                    return reply_error(400, "bad request");
                 }
                 saw_content_length = true;
                 if val.len() == 0 {
-                    send_error(c, 400, "bad request");
-                    return;
+                    return reply_error(400, "bad request");
                 }
                 var cl_value = 0;
                 var over = false;
                 for ch in val.chars() {
                     if ch < "0" || ch > "9" {
-                        send_error(c, 400, "bad request");
-                        return;
+                        return reply_error(400, "bad request");
                     }
                     let d = "0123456789".find(ch);
                     if !over {
@@ -285,84 +231,317 @@ fn handle_client(c: int) {
     // Content-Length: otherwise a proxy could frame the body differently from
     // this server (request smuggling).
     if saw_transfer_encoding && saw_content_length {
-        send_error(c, 400, "bad request");
-        return;
+        return reply_error(400, "bad request");
     }
     if saw_transfer_encoding {
         if transfer_encoding.len() == 0 {
-            send_error(c, 400, "bad request");
-            return;
+            return reply_error(400, "bad request");
         }
         if transfer_encoding != "identity" {
-            send_error(c, 501, "transfer encoding not supported");
-            return;
+            return reply_error(501, "transfer encoding not supported");
         }
     }
     // Apply the size limit only after syntax and framing checks so malformed
     // requests consistently get 400 even when Content-Length is huge.
     if content_too_large || content_length > 8192 {
-        send_error(c, 413, "payload too large");
-        return;
+        return reply_error(413, "payload too large");
     }
 
     var body = body_initial;
     if body.len() > content_length {
         body = body.slice(0, content_length);
     }
-    while body.len() < content_length {
-        let recv_r = recv_chunk(c, deadline);
-        if recv_r.is_err() {
-            send_error(c, 408, "request timeout");
-            return;
-        }
-        let chunk = recv_r.unwrap();
-        if chunk.len() == 0 {
-            send_error(c, 400, "bad request");
-            return;
-        }
-        body = body + chunk;
-        if body.len() > content_length {
-            body = body.slice(0, content_length);
-        }
+    if body.len() < content_length {
+        return Reply { need_more: true, code: 0, ctype: "", body: "" };
     }
 
     if path == "/health" {
         if method != "GET" {
-            send_error(c, 405, "method not allowed");
-            return;
+            return reply_error(405, "method not allowed");
         }
-        send_response(c, 200, "application/json", "{\"status\":\"ok\"}\n");
-        return;
+        return reply_body(200, "application/json", "{\"status\":\"ok\"}\n");
     }
     if path == "/json" {
         if method != "GET" {
-            send_error(c, 405, "method not allowed");
-            return;
+            return reply_error(405, "method not allowed");
         }
-        send_response(c, 200, "application/json", "{\"ok\":true,\"service\":\"http-server\"}\n");
-        return;
+        return reply_body(200, "application/json", "{\"ok\":true,\"service\":\"http-server\"}\n");
     }
     if path == "/hello" {
         if method != "GET" {
-            send_error(c, 405, "method not allowed");
-            return;
+            return reply_error(405, "method not allowed");
         }
-        send_response(c, 200, "text/plain", "hello\n");
-        return;
+        return reply_body(200, "text/plain", "hello\n");
     }
     if path == "/echo" {
         if method != "POST" {
-            send_error(c, 405, "method not allowed");
-            return;
+            return reply_error(405, "method not allowed");
         }
         if !json.is_valid(body) {
-            send_error(c, 400, "invalid json");
-            return;
+            return reply_error(400, "invalid json");
         }
-        send_response(c, 200, "application/json", body);
+        return reply_body(200, "application/json", body);
+    }
+    return reply_error(404, "not found");
+}
+
+// Event-loop connection state: 0 = reading request, 1 = writing response,
+// 2 = half-closed and draining unread bytes before close.
+fn close_conn(state: Map[int, Conn], fd: int) {
+    let _ = state.remove(fd);
+    net.close(fd);
+}
+
+fn begin_response(state: Map[int, Conn], fd: int, response: str, now: int) {
+    state.set(fd, Conn {
+        fd: fd,
+        state: 1,
+        inbuf: "",
+        out: response,
+        deadline: now + 2000,
+        drained: 0,
+    });
+}
+
+fn flush_out(state: Map[int, Conn], fd: int, now: int) {
+    if !state.has(fd) {
         return;
     }
-    send_error(c, 404, "not found");
+    let c = state.get(fd);
+    if c.state != 1 {
+        return;
+    }
+    if c.out.len() == 0 {
+        net.shutdown(fd, 1);
+        state.set(fd, Conn {
+            fd: fd,
+            state: 2,
+            inbuf: "",
+            out: "",
+            deadline: now + 100,
+            drained: 0,
+        });
+        return;
+    }
+    let r = net.try_send(fd, c.out);
+    if r.is_err() {
+        if r.unwrap_err() != "timeout" {
+            close_conn(state, fd);
+        }
+        return;
+    }
+    let n = r.unwrap();
+    if n <= 0 || n > c.out.len() {
+        close_conn(state, fd);
+        return;
+    }
+    if n == c.out.len() {
+        net.shutdown(fd, 1);
+        state.set(fd, Conn {
+            fd: fd,
+            state: 2,
+            inbuf: "",
+            out: "",
+            deadline: now + 100,
+            drained: 0,
+        });
+    } else {
+        let rest = c.out.slice(n, c.out.len());
+        state.set(fd, Conn {
+            fd: fd,
+            state: 1,
+            inbuf: "",
+            out: rest,
+            deadline: c.deadline,
+            drained: 0,
+        });
+    }
+}
+
+fn drain_step(state: Map[int, Conn], fd: int) {
+    if !state.has(fd) {
+        return;
+    }
+    let c = state.get(fd);
+    var total = c.drained;
+    var open = true;
+    while total < 1048576 && time.clock_ms() < c.deadline {
+        let r = net.try_recv(fd, 4096);
+        if r.is_err() {
+            if r.unwrap_err() == "timeout" {
+                break;
+            }
+            open = false;
+            break;
+        }
+        let chunk = r.unwrap();
+        if chunk.len() == 0 {
+            open = false;
+            break;
+        }
+        total += chunk.len();
+    }
+    if !open || total >= 1048576 || time.clock_ms() >= c.deadline {
+        close_conn(state, fd);
+        return;
+    }
+    state.set(fd, Conn {
+        fd: fd,
+        state: 2,
+        inbuf: "",
+        out: "",
+        deadline: c.deadline,
+        drained: total,
+    });
+}
+
+fn service_read(state: Map[int, Conn], fd: int, now: int) {
+    if !state.has(fd) {
+        return;
+    }
+    var rounds = 0;
+    while rounds < 4 && state.has(fd) {
+        let c = state.get(fd);
+        if c.state != 0 {
+            return;
+        }
+        rounds += 1;
+        let r = net.try_recv(fd, 8192);
+        if r.is_err() {
+            if r.unwrap_err() != "timeout" {
+                close_conn(state, fd);
+            }
+            return;
+        }
+        let chunk = r.unwrap();
+        if chunk.len() == 0 {
+            if c.inbuf.len() > 0 {
+                begin_response(state, fd, make_response(400, "application/json", "{\"error\":\"bad request\"}\n"), now);
+                flush_out(state, fd, now);
+            } else {
+                close_conn(state, fd);
+            }
+            return;
+        }
+        let joined = c.inbuf + chunk;
+        state.set(fd, Conn {
+            fd: fd,
+            state: 0,
+            inbuf: joined,
+            out: "",
+            deadline: c.deadline,
+            drained: 0,
+        });
+        let rep = parse_request(joined);
+        if rep.need_more {
+            continue;
+        }
+        begin_response(state, fd, make_response(rep.code, rep.ctype, rep.body), now);
+        flush_out(state, fd, now);
+        return;
+    }
+}
+
+fn expire_connections(state: Map[int, Conn], now: int) {
+    let keys = state.keys();
+    for fd in keys {
+        if state.has(fd) {
+            let c = state.get(fd);
+            if c.deadline <= now {
+                if c.state == 0 {
+                    begin_response(state, fd, make_response(408, "application/json", "{\"error\":\"request timeout\"}\n"), now);
+                    flush_out(state, fd, now);
+                } else {
+                    close_conn(state, fd);
+                }
+            }
+        }
+    }
+}
+
+fn accept_ready(listener: int, state: Map[int, Conn], now: int) {
+    while true {
+        let c = net.accept(listener);
+        if c < 0 {
+            return;
+        }
+        if state.len() >= 4096 {
+            net.close(c);
+            continue;
+        }
+        if !net.set_nonblocking(c, true) {
+            net.close(c);
+            continue;
+        }
+        state.set(c, Conn {
+            fd: c,
+            state: 0,
+            inbuf: "",
+            out: "",
+            deadline: now + 2000,
+            drained: 0,
+        });
+    }
+}
+
+fn serve(listener: int) {
+    var state: Map[int, Conn] = Map.new();
+    while true {
+        let now = time.clock_ms();
+        expire_connections(state, now);
+
+        var read_fds: [int] = [listener];
+        var write_fds: [int] = [];
+        var wait_ms = -1;
+        let keys = state.keys();
+        for fd in keys {
+            if state.has(fd) {
+                let c = state.get(fd);
+                if c.state == 0 || c.state == 2 {
+                    read_fds.push(fd);
+                }
+                if c.state == 1 {
+                    write_fds.push(fd);
+                }
+                var rem = c.deadline - now;
+                if rem < 1 {
+                    rem = 1;
+                }
+                if wait_ms < 0 || rem < wait_ms {
+                    wait_ms = rem;
+                }
+            }
+        }
+
+        var ready_r: [int] = [];
+        var ready_w: [int] = [];
+        if write_fds.len() > 0 {
+            let w = if wait_ms < 0 || wait_ms > 5 { 5 } else { wait_ms };
+            ready_r = net.poll_read(read_fds, w);
+            ready_w = net.poll_write(write_fds, 0);
+        } else {
+            ready_r = net.poll_read(read_fds, wait_ms);
+        }
+
+        let now2 = time.clock_ms();
+        for fd in ready_w {
+            if state.has(fd) {
+                flush_out(state, fd, now2);
+            }
+        }
+        for fd in ready_r {
+            if fd == listener {
+                accept_ready(listener, state, now2);
+            } else if state.has(fd) {
+                let c = state.get(fd);
+                if c.state == 0 {
+                    service_read(state, fd, now2);
+                } else if c.state == 2 {
+                    drain_step(state, fd);
+                }
+            }
+        }
+    }
 }
 
 fn worker() {
@@ -372,23 +551,12 @@ fn worker() {
         eprint("error: cannot listen on port " + port.to_str());
         exit(1);
     }
-    while true {
-        let c = net.accept(listener);
-        if c < 0 {
-            // EINTR is retried by the runtime; any remaining accept error
-            // (e.g. descriptor exhaustion) must not spin a CPU at 100%.
-            time.sleep_ms(10);
-            continue;
-        }
-        // Bound reads and writes per client so a stalled peer can only hold
-        // one worker for a short time; then half-close and release the fd.
-        if !net.set_timeout(c, 500) {
-            net.close(c);
-            continue;
-        }
-        handle_client(c);
-        drain_and_close(c);
+    if !net.set_nonblocking(listener, true) {
+        eprint("error: cannot configure listener");
+        net.close(listener);
+        exit(1);
     }
+    serve(listener);
 }
 
 fn main() {
@@ -404,13 +572,13 @@ fn main() {
             exit(1);
         }
     }
-    // Fixed pool of blocking workers. Each connection is already bounded by
-    // request deadlines and drain limits; a larger pool keeps bursts of slow
-    // clients from occupying every worker and delaying new fast requests.
-    let worker_target = 64;
+    // Independent nonblocking event loops, each multiplexing every connection
+    // it owns. Slow clients occupy state, never a worker thread or accept slot,
+    // and more than 64 concurrent slow connections cannot starve new requests.
+    let loop_target = 4;
     var spawned = 0;
     var last = -1;
-    while spawned < worker_target {
+    while spawned < loop_target {
         let h = thread.spawn(|| { worker(); });
         if h < 0 {
             break;

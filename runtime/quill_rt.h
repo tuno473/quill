@@ -364,6 +364,30 @@ QUILL_EXPORT QStr q_net_recv(int64_t fd, int64_t max_bytes);
    max_bytes per call (clamped to 1 GiB); allocation failure reports "out of
    memory" via *err. */
 QUILL_EXPORT QStr q_net_try_recv(int64_t fd, int64_t max_bytes, QStr *err);
+/* Nonblocking helpers for event-loop style servers. q_net_set_nonblocking
+   toggles O_NONBLOCK (Winsock FIONBIO on Windows) and returns false for an
+   invalid descriptor or failed fcntl/ioctlsocket call. */
+QUILL_EXPORT bool q_net_set_nonblocking(int64_t fd, bool on);
+/* One nonblocking send call (MSG_NOSIGNAL where available), retrying EINTR.
+   Empty data on a valid fd returns 0 with *err = NULL. On success returns
+   bytes sent (1..INT_MAX, possibly partial) with *err = NULL. On
+   EAGAIN/EWOULDBLOCK/ETIMEDOUT (Winsock equivalent on Windows) *err is the
+   owned string "timeout"; invalid fd/data yields "invalid argument"; n == 0
+   or any other error yields an owned "send failed..." message. */
+QUILL_EXPORT int64_t q_net_try_send(int64_t fd, QStr data, QStr *err);
+/* Level-triggered poll over a QArr of int64_t descriptors (QK_PLAIN, esz 8).
+   Returns a new QArr of int64_t containing input fds ready for reading
+   (POLLIN/POLLHUP/POLLERR) or writing (POLLOUT/POLLHUP/POLLERR) in input
+   order, preserving duplicates. Negative/invalid descriptors and POLLNVAL
+   results are skipped. Missing, empty or mis-sized input returns an empty
+   array without blocking. timeout_ms < 0 waits indefinitely, 0 polls without
+   blocking, and large positive timeouts are clamped to INT_MAX. POSIX poll()
+   EINTR is retried up to 16 times within the original deadline, then returns
+   an empty array. Windows uses WSAPoll when the headers provide it, otherwise
+   a bounded select() whose fd_sets never exceed FD_SETSIZE entries (fds that
+   do not fit are skipped). */
+QUILL_EXPORT QArr *q_net_poll_read(QArr *fds, int64_t timeout_ms);
+QUILL_EXPORT QArr *q_net_poll_write(QArr *fds, int64_t timeout_ms);
 /* Set SO_RCVTIMEO/SO_SNDTIMEO (ms <= 0 disables the timeout). */
 QUILL_EXPORT bool q_net_set_timeout(int64_t fd, int64_t ms);
 /* how: 0 = read, 1 = write, 2 = both. Returns false on invalid fd/mode. */

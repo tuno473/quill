@@ -3,7 +3,10 @@
 import importlib.util
 import os
 import random
+import socket
 import sys
+import threading
+import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 SUITE = os.path.join(ROOT, "bench", "suite")
@@ -163,5 +166,64 @@ assert not any(
     str(apps_bench.ROOT) in str(e.get("path", ""))
     for e in env["toolchains"].values()
 ), env["toolchains"]
+
+# Saturation/disconnect probes report p95 and count slow clients against a
+# minimal local /health server.
+def _health_conn(conn):
+    try:
+        conn.settimeout(2.0)
+        data = b""
+        while b"\r\n\r\n" not in data and len(data) < 8192:
+            chunk = conn.recv(1024)
+            if not chunk:
+                return
+            data += chunk
+        if b"/health " in data:
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 16\r\n"
+                         b"Connection: close\r\n\r\n{\"status\":\"ok\"}\n")
+    except OSError:
+        pass
+    finally:
+        try:
+            conn.close()
+        except OSError:
+            pass
+
+srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(("127.0.0.1", 0))
+srv.listen(64)
+srv.settimeout(0.1)
+port = srv.getsockname()[1]
+stop_srv = threading.Event()
+
+def _accept_loop():
+    while not stop_srv.is_set():
+        try:
+            conn, _ = srv.accept()
+        except socket.timeout:
+            continue
+        except OSError:
+            return
+        threading.Thread(target=_health_conn, args=(conn,), daemon=True).start()
+
+srv_thread = threading.Thread(target=_accept_loop, daemon=True)
+srv_thread.start()
+try:
+    fast = apps_bench._fast_load(port, 0.15, conc=2)
+    assert fast["ok"] > 0 and fast["p95_ms"] is not None, fast
+    assert fast["p50_ms"] <= fast["p95_ms"] <= fast["p99_ms"], fast
+
+    sat = apps_bench._saturation_probe(port, nslow=8, duration=0.15, conc=2)
+    assert sat["slow_connected"] == 8 and sat["connect_failures"] == 0, sat
+    assert sat["fast"]["p95_ms"] is not None and sat["recovery_ok"], sat
+
+    dc = apps_bench._disconnect_probe(port, rounds=1, per_round=4)
+    assert dc["connections_aborted"] == 4 and dc["fast_health_ok"] == 1, dc
+    assert dc["post_disconnect_load"]["p95_ms"] is not None, dc
+finally:
+    stop_srv.set()
+    srv.close()
+    srv_thread.join(timeout=2)
 
 print("PASS benchmark harness self-check")

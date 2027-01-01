@@ -42,6 +42,7 @@ step "memory suite (Clang, ASan+UBSan+LSan)" env CC=clang ./scripts/check_memory
 step "concurrency harness (pools, cross-thread transfer, TLS cleanup, TSan)" ./scripts/check_concurrency.sh
 step "arith panics (-O0 and -O3 -DNDEBUG)" ./scripts/test_arith_panics.sh
 step "security runtime (RT-01..RT-03)" ./scripts/test_security_runtime.sh
+step "nonblocking net primitives (poll/try_send, sanitizers)" ./scripts/test_net_poll.sh
 step "security SSG (SSG-01..SSG-03)" ./scripts/security_ssg_regression.sh
 step "security build cache (BUILD-01/BUILD2-01)" ./scripts/security_build_regression.sh
 step "incremental build cache (hits, invalidation, cleanup)" ./scripts/test_build_cache.sh
@@ -56,6 +57,7 @@ step "agent evaluation harness self-check" env PYTHONDONTWRITEBYTECODE=1 python3
 step "real-model evaluation harness self-check (offline)" env PYTHONDONTWRITEBYTECODE=1 python3 bench/llm/selftest.py
 step "tooling tests (verify, lsp, dwarf, ffi)" ./scripts/test_tooling.sh
 step "phase-2 feature tests (macros, generics, traits, closures, threads, net)" ./scripts/test_features.sh
+step "phase-18 LSP completion and workspace symbols" ./scripts/test_lsp_phase18.sh
 step "validation script meta-tests" ./scripts/test_validation_scripts.sh
 if [ $FAST -eq 0 ]; then
     step "fuzzing" ./scripts/fuzz.sh

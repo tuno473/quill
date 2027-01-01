@@ -123,20 +123,21 @@ check_grep "second rebuild has 0 pages and 6 unchanged" "$WORK/last.out" "0 page
 if diff -r "$J1/dist" "$J4/dist" >"$WORK/diff2.out" 2>&1; then pass "incremental output identical to full build"; else fail "incremental output differs from full build"; cat "$WORK/diff2.out" >&2; fi
 
 # concurrent builds of the same project must serialize, not share work dirs
-CC="$WORK/conc"; CREF="$WORK/conc-ref"
-copy_fixture "$ROOT/ssg/examples/basic" "$CC"
-copy_fixture "$ROOT/ssg/examples/basic" "$CREF"
-check_rc "concurrent reference build" 0 bash -c "cd '$CREF' && '$BIN' build --config site.json --jobs 4 --no-incremental"
+# Names must not collide with exported CI variables such as CC (C compiler).
+CONC_DIR="$WORK/conc"; CONC_REF="$WORK/conc-ref"
+copy_fixture "$ROOT/ssg/examples/basic" "$CONC_DIR"
+copy_fixture "$ROOT/ssg/examples/basic" "$CONC_REF"
+check_rc "concurrent reference build" 0 bash -c "cd '$CONC_REF' && '$BIN' build --config site.json --jobs 4 --no-incremental"
 set +e
-(cd "$CC" && "$BIN" build --config site.json --jobs 4 --no-incremental >"$WORK/conc1.out" 2>&1) & CP1=$!
-(cd "$CC" && "$BIN" build --config site.json --jobs 4 --no-incremental >"$WORK/conc2.out" 2>&1) & CP2=$!
+(cd "$CONC_DIR" && "$BIN" build --config site.json --jobs 4 --no-incremental >"$WORK/conc1.out" 2>&1) & CP1=$!
+(cd "$CONC_DIR" && "$BIN" build --config site.json --jobs 4 --no-incremental >"$WORK/conc2.out" 2>&1) & CP2=$!
 wait "$CP1"; CR1=$?
 wait "$CP2"; CR2=$?
 set -e
 if [ "$CR1" -eq 0 ] && [ "$CR2" -eq 0 ]; then pass "concurrent builds both succeed (rc=0,0)"; else fail "concurrent builds: rcs=$CR1,$CR2"; cat "$WORK/conc1.out" "$WORK/conc2.out" >&2; fi
-check_no_file "build lock cleaned up" "$CC/.quill-ssg-work.lock"
-check_no_file "concurrent build work dir cleaned up" "$CC/.quill-ssg-work"
-if diff -r "$CREF/dist" "$CC/dist" >"$WORK/concdiff.out" 2>&1; then pass "concurrent build output identical to single build"; else fail "concurrent build output differs"; cat "$WORK/concdiff.out" >&2; fi
+check_no_file "build lock cleaned up" "$CONC_DIR/.quill-ssg-work.lock"
+check_no_file "concurrent build work dir cleaned up" "$CONC_DIR/.quill-ssg-work"
+if diff -r "$CONC_REF/dist" "$CONC_DIR/dist" >"$WORK/concdiff.out" 2>&1; then pass "concurrent build output identical to single build"; else fail "concurrent build output differs"; cat "$WORK/concdiff.out" >&2; fi
 
 # ---------------------------------------------------------------------------
 echo "== incremental / drafts / templates / cache =="

@@ -19,6 +19,7 @@ import select
 import shutil
 import socket
 import statistics
+import struct
 import subprocess
 import sys
 import tempfile
@@ -1129,6 +1130,7 @@ def _fast_load(port, duration, conc=8, req_timeout=1.0):
     xs = sorted(lat)
     n = len(xs)
     p50 = xs[int(0.50 * (n - 1))] * 1000.0 if n else None
+    p95 = xs[int(0.95 * (n - 1))] * 1000.0 if n else None
     p99 = xs[int(0.99 * (n - 1))] * 1000.0 if n else None
     return {
         "concurrency": conc,
@@ -1138,6 +1140,7 @@ def _fast_load(port, duration, conc=8, req_timeout=1.0):
         "wall_s": round(wall, 3),
         "rps": round(n / wall, 1) if wall > 0 else 0.0,
         "p50_ms": round(p50, 3) if p50 is not None else None,
+        "p95_ms": round(p95, 3) if p95 is not None else None,
         "p99_ms": round(p99, 3) if p99 is not None else None,
         "max_ms": round(xs[-1] * 1000.0, 3) if n else None,
     }
@@ -1227,7 +1230,95 @@ def _mixed_slow_load(port, duration, slow_count, conc=4, req_timeout=1.0):
     }
 
 
-def slow_probe(port, nslow=4, timeout=1.5, mixed_duration=1.5):
+def _open_slow(port, nslow, partial=b"GET /health HTTP/1.1\r\nHost: x\r\n"):
+    """Open slow partial-header clients; return (sockets, connect_failures)."""
+    socks = []
+    failed = 0
+    for _ in range(nslow):
+        s = None
+        try:
+            s = socket.create_connection(("127.0.0.1", port), timeout=1.0)
+            s.sendall(partial)
+            socks.append(s)
+        except OSError:
+            failed += 1
+            if s is not None:
+                try:
+                    s.close()
+                except OSError:
+                    pass
+    return socks, failed
+
+def _close_socks(socks, abort=False):
+    for s in socks:
+        if abort:
+            try:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER,
+                             struct.pack("ii", 1, 0))
+            except OSError:
+                pass
+        try:
+            s.close()
+        except OSError:
+            pass
+
+def _saturation_probe(port, nslow=128, duration=1.5, conc=8, timeout=1.0):
+    """Fast /health load while the server holds N slow partial-header clients."""
+    socks, failed = _open_slow(port, nslow)
+    connected = len(socks)
+    try:
+        time.sleep(0.25)
+        fast = _fast_load(port, duration, conc, timeout)
+    finally:
+        _close_socks(socks)
+    recovery_ok, recovery_s = _health_request(port, timeout)
+    return {
+        "slow_connections": nslow,
+        "slow_connected": connected,
+        "connect_failures": failed,
+        "fast": fast,
+        "recovery_ok": recovery_ok,
+        "recovery_ms": round(recovery_s * 1000.0, 3),
+    }
+
+def _disconnect_probe(port, rounds=3, per_round=16, timeout=1.0):
+    """Abrupt disconnects (RST and mid-request close) must not wedge the server."""
+    aborted = 0
+    health_ok = 0
+    fast = {}
+    for r in range(rounds):
+        socks, _ = _open_slow(port, per_round)
+        aborted += len(socks)
+        _close_socks(socks, abort=True)
+        for _ in range(per_round):
+            try:
+                s = socket.create_connection(("127.0.0.1", port), timeout=1.0)
+                s.sendall(b"GET /health HTTP/1.1\r\nHost: x\r\n\r\n")
+            except OSError:
+                continue
+            if r % 2 == 0:
+                try:
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER,
+                                 struct.pack("ii", 1, 0))
+                except OSError:
+                    pass
+            try:
+                s.close()
+            except OSError:
+                pass
+        ok, _ = _health_request(port, timeout)
+        health_ok += 1 if ok else 0
+        if r == rounds - 1:
+            fast = _fast_load(port, 0.5, 4, timeout)
+    return {
+        "rounds": rounds,
+        "connections_aborted": aborted,
+        "fast_health_ok": health_ok,
+        "post_disconnect_load": fast,
+    }
+
+def slow_probe(port, nslow=4, timeout=1.5, mixed_duration=1.5,
+               saturation_slow=128, disconnect_rounds=3):
     """Measure slow-client detection, fast-request isolation/recovery and mixed load."""
     detect_idle = _slow_detection(port, nslow, trickle=False, max_wait=timeout + 1.5)
     recovery_after_timeout_ok, recovery_after_timeout_s = _health_request(port, timeout)
@@ -1252,6 +1343,8 @@ def slow_probe(port, nslow=4, timeout=1.5, mixed_duration=1.5):
                 pass
     recovery_ok, recovery_s = _health_request(port, timeout)
     mixed = _mixed_slow_load(port, mixed_duration, slow_count=16)
+    saturation = _saturation_probe(port, nslow=saturation_slow)
+    disconnect = _disconnect_probe(port, rounds=disconnect_rounds)
     first_ok, first_dt = fast_samples[0] if fast_samples else (False, 0.0)
     return {
         "slow_connections": nslow,
@@ -1267,6 +1360,8 @@ def slow_probe(port, nslow=4, timeout=1.5, mixed_duration=1.5):
         "recovery_after_close_ok": recovery_ok,
         "recovery_after_close_s": round(recovery_s, 4),
         "mixed_slow_load": mixed,
+        "saturation": saturation,
+        "disconnect": disconnect,
     }
 
 
@@ -1493,10 +1588,18 @@ def bench_server(binps, impls, profile="full", http_profiles=None,
                            "orders": probe_plan["rounds"]}
         for impl in probe_plan["rounds"][0]:
             res[impl]["rss_after_load"] = proc_mem(procs[impl].pid)
+            before = proc_mem(procs[impl].pid)
             try:
-                res[impl]["slow_client_probe"] = slow_probe(ports[impl])
+                probe = slow_probe(ports[impl])
             except Exception as e:
-                res[impl]["slow_client_probe"] = {"error": repr(e)}
+                probe = {"error": repr(e)}
+            after = proc_mem(procs[impl].pid)
+            probe["rss_before_kb"] = before.get("vm_rss_kb")
+            probe["rss_after_kb"] = after.get("vm_rss_kb")
+            probe["rss_hwm_kb"] = after.get("vm_hwm_kb")
+            if before.get("vm_rss_kb") is not None and after.get("vm_rss_kb") is not None:
+                probe["rss_delta_kb"] = after["vm_rss_kb"] - before["vm_rss_kb"]
+            res[impl]["slow_client_probe"] = probe
             res[impl]["alive_after_bench"] = procs[impl].poll() is None
     finally:
         for impl, proc in procs.items():
@@ -1813,6 +1916,22 @@ def print_summary(results, equivalence, generated_project=None):
                     ml.get("clean", {}).get("rps", -1), ml.get("clean", {}).get("p99_ms") or -1,
                     ml.get("mixed", {}).get("rps", -1), ml.get("mixed", {}).get("p99_ms") or -1,
                     ml.get("mixed", {}).get("errors", -1), ml.get("rps_ratio_mixed_to_clean")))
+            sat = sp.get("saturation", {})
+            if sat:
+                sf = sat.get("fast", {})
+                print("        saturation slow c%d connected=%d fail=%d: fast=%.0f rps p50=%.3f p95=%.3f p99=%.3f ms err=%d recovery=%s rss_delta=%s kB" % (
+                    sat.get("slow_connections", 0), sat.get("slow_connected", 0),
+                    sat.get("connect_failures", 0), sf.get("rps", -1),
+                    sf.get("p50_ms") or -1, sf.get("p95_ms") or -1,
+                    sf.get("p99_ms") or -1, sf.get("errors", -1),
+                    sat.get("recovery_ok"), sp.get("rss_delta_kb")))
+            dc = sp.get("disconnect", {})
+            if dc:
+                pl = dc.get("post_disconnect_load", {})
+                print("        disconnect aborted=%d rounds=%d health=%d/%d post=%.0f rps p95=%.3f ms err=%d" % (
+                    dc.get("connections_aborted", 0), dc.get("rounds", 0),
+                    dc.get("fast_health_ok", 0), dc.get("rounds", 0),
+                    pl.get("rps", -1), pl.get("p95_ms") or -1, pl.get("errors", -1)))
         st = s.get("stability")
         if st:
             print("        stability %.1fs rps=%.1f p95=%.3f p99=%.3f err=%d rss=%s->%s kB max=%s" % (

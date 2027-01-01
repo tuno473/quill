@@ -11,6 +11,7 @@
 
 use crate::ast::{Expr, ExprKind, FnDecl, Pat, PatFields, Program, Stmt, Ty};
 use crate::codegen::Diagnostic;
+use crate::lexer::{Tok, Token};
 use crate::lint::Lint;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -1091,6 +1092,1836 @@ fn completion_json(doc: Option<&Doc>) -> String {
     format!("{{\"isIncomplete\":false,\"items\":[{}]}}", items.join(","))
 }
 
+/* ---------------- contextual completion ---------------- */
+
+type BFn = (&'static str, &'static str, &'static str);
+
+const JSON_FNS: &[BFn] = &[
+    ("parse", "fn parse(raw: str) -> Json", "Json"),
+    ("try_parse", "fn try_parse(raw: str) -> Result[Json, str]", "Result"),
+    ("is_valid", "fn is_valid(raw: str) -> bool", "bool"),
+    ("stringify", "fn stringify(v: Json) -> str", "str"),
+    ("null", "fn null() -> Json", "Json"),
+    ("bool", "fn bool(b: bool) -> Json", "Json"),
+    ("int", "fn int(n: int) -> Json", "Json"),
+    ("float", "fn float(x: float) -> Json", "Json"),
+    ("str", "fn str(s: str) -> Json", "Json"),
+    ("object", "fn object() -> Json", "Json"),
+    ("array", "fn array() -> Json", "Json"),
+];
+const FS_FNS: &[BFn] = &[
+    ("read", "fn read(path: str) -> str", "str"),
+    ("try_read", "fn try_read(path: str) -> Result[str, str]", "Result"),
+    ("write", "fn write(path: str, data: str) -> bool", "bool"),
+    ("write_atomic", "fn write_atomic(path: str, data: str) -> bool", "bool"),
+    ("append", "fn append(path: str, data: str) -> bool", "bool"),
+    ("exists", "fn exists(path: str) -> bool", "bool"),
+    ("is_dir", "fn is_dir(path: str) -> bool", "bool"),
+    ("is_symlink", "fn is_symlink(path: str) -> bool", "bool"),
+    ("remove", "fn remove(path: str) -> bool", "bool"),
+    ("mkdir", "fn mkdir(path: str) -> bool", "bool"),
+    ("list_dir", "fn list_dir(path: str) -> [str]", "[str]"),
+    ("list", "fn list(path: str) -> [str]", "[str]"),
+];
+const OS_FNS: &[BFn] = &[
+    ("args", "fn args() -> [str]", "[str]"),
+    ("env", "fn env(name: str) -> str", "str"),
+    ("getenv", "fn getenv(name: str) -> str", "str"),
+    ("cwd", "fn cwd() -> str", "str"),
+    ("platform", "fn platform() -> str", "str"),
+    ("exit", "fn exit(code: int) -> never", "never"),
+    ("sleep_ms", "fn sleep_ms(ms: int)", "()"),
+];
+const TIME_FNS: &[BFn] = &[
+    ("clock_ms", "fn clock_ms() -> int", "int"),
+    ("unix", "fn unix() -> int", "int"),
+    ("now", "fn now() -> int", "int"),
+    ("sleep_ms", "fn sleep_ms(ms: int)", "()"),
+];
+const MATH_FNS: &[BFn] = &[
+    ("pi", "fn pi() -> float", "float"),
+    ("e", "fn e() -> float", "float"),
+    ("abs", "fn abs(x: float) -> float", "float"),
+    ("min", "fn min(a: float, b: float) -> float", "float"),
+    ("max", "fn max(a: float, b: float) -> float", "float"),
+    ("sqrt", "fn sqrt(x: float) -> float", "float"),
+    ("pow", "fn pow(x: float, y: float) -> float", "float"),
+    ("floor", "fn floor(x: float) -> float", "float"),
+    ("ceil", "fn ceil(x: float) -> float", "float"),
+    ("round", "fn round(x: float) -> float", "float"),
+    ("sin", "fn sin(x: float) -> float", "float"),
+    ("cos", "fn cos(x: float) -> float", "float"),
+    ("tan", "fn tan(x: float) -> float", "float"),
+    ("log", "fn log(x: float) -> float", "float"),
+    ("log2", "fn log2(x: float) -> float", "float"),
+    ("log10", "fn log10(x: float) -> float", "float"),
+    ("exp", "fn exp(x: float) -> float", "float"),
+    ("atan2", "fn atan2(y: float, x: float) -> float", "float"),
+];
+const THREAD_FNS: &[BFn] = &[
+    ("spawn", "fn spawn(f: fn() -> ()) -> int", "int"),
+    ("join", "fn join(handle: int)", "()"),
+];
+const NET_FNS: &[BFn] = &[
+    ("tcp_connect", "fn tcp_connect(host: str, port: int) -> int", "int"),
+    ("tcp_connect_timeout", "fn tcp_connect_timeout(host: str, port: int, ms: int) -> int", "int"),
+    ("tcp_listen", "fn tcp_listen(port: int) -> int", "int"),
+    ("tcp_listen_shared", "fn tcp_listen_shared(port: int) -> int", "int"),
+    ("accept", "fn accept(listen_fd: int) -> int", "int"),
+    ("send", "fn send(fd: int, data: str) -> int", "int"),
+    ("recv", "fn recv(fd: int, max_bytes: int) -> str", "str"),
+    ("try_recv", "fn try_recv(fd: int, max_bytes: int) -> Result[str, str]", "Result"),
+    ("set_nonblocking", "fn set_nonblocking(fd: int, on: bool) -> bool", "bool"),
+    ("try_send", "fn try_send(fd: int, data: str) -> Result[int, str]", "Result"),
+    ("poll_read", "fn poll_read(fds: [int], timeout_ms: int) -> [int]", "[int]"),
+    ("poll_write", "fn poll_write(fds: [int], timeout_ms: int) -> [int]", "[int]"),
+    ("set_timeout", "fn set_timeout(fd: int, ms: int) -> bool", "bool"),
+    ("shutdown", "fn shutdown(fd: int, how: int) -> bool", "bool"),
+    ("close", "fn close(fd: int)", "()"),
+];
+
+const STR_METHODS: &[BFn] = &[
+    ("len", "fn len() -> int", "int"),
+    ("is_empty", "fn is_empty() -> bool", "bool"),
+    ("trim", "fn trim() -> str", "str"),
+    ("trim_start", "fn trim_start() -> str", "str"),
+    ("trim_end", "fn trim_end() -> str", "str"),
+    ("upper", "fn upper() -> str", "str"),
+    ("to_upper", "fn to_upper() -> str", "str"),
+    ("lower", "fn lower() -> str", "str"),
+    ("to_lower", "fn to_lower() -> str", "str"),
+    ("find", "fn find(needle: str) -> int", "int"),
+    ("index_of", "fn index_of(needle: str) -> int", "int"),
+    ("contains", "fn contains(needle: str) -> bool", "bool"),
+    ("starts_with", "fn starts_with(prefix: str) -> bool", "bool"),
+    ("ends_with", "fn ends_with(suffix: str) -> bool", "bool"),
+    ("replace", "fn replace(from: str, to: str) -> str", "str"),
+    ("repeat", "fn repeat(n: int) -> str", "str"),
+    ("slice", "fn slice(start: int, end: int) -> str", "str"),
+    ("substr", "fn substr(start: int, end: int) -> str", "str"),
+    ("char_at", "fn char_at(index: int) -> str", "str"),
+    ("split", "fn split(sep: str) -> [str]", "[str]"),
+    ("chars", "fn chars() -> [str]", "[str]"),
+    ("char_len", "fn char_len() -> int", "int"),
+    ("chars_count", "fn chars_count() -> int", "int"),
+    ("lines", "fn lines() -> [str]", "[str]"),
+    ("to_int", "fn to_int() -> int", "int"),
+    ("parse_int", "fn parse_int() -> int", "int"),
+    ("to_float", "fn to_float() -> float", "float"),
+    ("parse_float", "fn parse_float() -> float", "float"),
+    ("to_str", "fn to_str() -> str", "str"),
+];
+const ARRAY_METHODS: &[BFn] = &[
+    ("len", "fn len() -> int", "int"),
+    ("is_empty", "fn is_empty() -> bool", "bool"),
+    ("push", "fn push(value: T)", "()"),
+    ("pop", "fn pop() -> T", "$E"),
+    ("get", "fn get(index: int) -> T", "$E"),
+    ("first", "fn first() -> T", "$E"),
+    ("last", "fn last() -> T", "$E"),
+    ("clear", "fn clear()", "()"),
+    ("copy", "fn copy() -> [T]", "$SELF"),
+    ("slice", "fn slice(start: int, end: int) -> [T]", "$SELF"),
+    ("join", "fn join(sep: str) -> str", "str"),
+    ("sort", "fn sort()", "()"),
+    ("reverse", "fn reverse()", "()"),
+    ("contains", "fn contains(value: T) -> bool", "bool"),
+    ("index_of", "fn index_of(value: T) -> int", "int"),
+    ("remove", "fn remove(index: int) -> T", "$E"),
+    ("insert", "fn insert(index: int, value: T)", "()"),
+    ("reserve", "fn reserve(capacity: int)", "()"),
+];
+const MAP_METHODS: &[BFn] = &[
+    ("len", "fn len() -> int", "int"),
+    ("is_empty", "fn is_empty() -> bool", "bool"),
+    ("has", "fn has(key: K) -> bool", "bool"),
+    ("get", "fn get(key: K) -> V", "$V"),
+    ("get_or", "fn get_or(key: K, default: V) -> V", "$V"),
+    ("set", "fn set(key: K, value: V)", "()"),
+    ("remove", "fn remove(key: K) -> bool", "bool"),
+    ("keys", "fn keys() -> [K]", "$ARR_K"),
+    ("values", "fn values() -> [V]", "$ARR_V"),
+    ("clear", "fn clear()", "()"),
+    ("reserve", "fn reserve(capacity: int)", "()"),
+];
+const OPTION_METHODS: &[BFn] = &[
+    ("is_some", "fn is_some() -> bool", "bool"),
+    ("is_none", "fn is_none() -> bool", "bool"),
+    ("unwrap", "fn unwrap() -> T", "$E"),
+    ("expect", "fn expect(msg: str) -> T", "$E"),
+    ("unwrap_or", "fn unwrap_or(default: T) -> T", "$E"),
+    ("ok_or", "fn ok_or(err: E) -> Result[T, E]", "Result"),
+];
+const RESULT_METHODS: &[BFn] = &[
+    ("is_ok", "fn is_ok() -> bool", "bool"),
+    ("is_err", "fn is_err() -> bool", "bool"),
+    ("unwrap", "fn unwrap() -> T", "$OK"),
+    ("expect", "fn expect(msg: str) -> T", "$OK"),
+    ("unwrap_err", "fn unwrap_err() -> E", "$ERR"),
+    ("unwrap_or", "fn unwrap_or(default: T) -> T", "$OK"),
+    ("ok", "fn ok() -> Option[T]", "$OPT_OK"),
+    ("err", "fn err() -> Option[E]", "$OPT_ERR"),
+];
+const JSON_METHODS: &[BFn] = &[
+    ("kind", "fn kind() -> str", "str"),
+    ("is_null", "fn is_null() -> bool", "bool"),
+    ("len", "fn len() -> int", "int"),
+    ("as_int", "fn as_int() -> int", "int"),
+    ("as_float", "fn as_float() -> float", "float"),
+    ("as_bool", "fn as_bool() -> bool", "bool"),
+    ("as_str", "fn as_str() -> str", "str"),
+    ("get", "fn get(key: str) -> Json", "Json"),
+    ("get_or", "fn get_or(key: str, default: Json) -> Json", "Json"),
+    ("has", "fn has(key: str) -> bool", "bool"),
+    ("at", "fn at(index: int) -> Json", "Json"),
+    ("set", "fn set(key: str, value: Json)", "()"),
+    ("push", "fn push(value: Json)", "()"),
+    ("stringify", "fn stringify() -> str", "str"),
+    ("pretty", "fn pretty() -> str", "str"),
+];
+const INT_METHODS: &[BFn] = &[
+    ("abs", "fn abs() -> int", "int"),
+    ("to_str", "fn to_str() -> str", "str"),
+    ("to_float", "fn to_float() -> float", "float"),
+    ("min", "fn min(other: int) -> int", "int"),
+    ("max", "fn max(other: int) -> int", "int"),
+    ("wrapping_add", "fn wrapping_add(other: int) -> int", "int"),
+    ("wrapping_sub", "fn wrapping_sub(other: int) -> int", "int"),
+    ("wrapping_mul", "fn wrapping_mul(other: int) -> int", "int"),
+    ("saturating_add", "fn saturating_add(other: int) -> int", "int"),
+    ("saturating_sub", "fn saturating_sub(other: int) -> int", "int"),
+    ("saturating_mul", "fn saturating_mul(other: int) -> int", "int"),
+];
+const FLOAT_METHODS: &[BFn] = &[
+    ("abs", "fn abs() -> float", "float"),
+    ("to_int", "fn to_int() -> int", "int"),
+    ("to_str", "fn to_str() -> str", "str"),
+    ("round", "fn round() -> float", "float"),
+    ("floor", "fn floor() -> float", "float"),
+    ("ceil", "fn ceil() -> float", "float"),
+    ("fmt", "fn fmt(decimals: int) -> str", "str"),
+];
+const BOOL_METHODS: &[BFn] = &[("to_str", "fn to_str() -> str", "str")];
+
+fn builtin_module_key(name: &str) -> Option<&'static str> {
+    match name {
+        "json" => Some("json"),
+        "fs" => Some("fs"),
+        "os" | "cli" => Some("os"),
+        "time" => Some("time"),
+        "math" => Some("math"),
+        "thread" => Some("thread"),
+        "net" => Some("net"),
+        _ => None,
+    }
+}
+
+fn builtin_module_fns(key: &str) -> &'static [BFn] {
+    match key {
+        "json" => JSON_FNS,
+        "fs" => FS_FNS,
+        "os" => OS_FNS,
+        "time" => TIME_FNS,
+        "math" => MATH_FNS,
+        "thread" => THREAD_FNS,
+        "net" => NET_FNS,
+        _ => &[],
+    }
+}
+
+fn builtin_module_fn_ret(key: &str, name: &str) -> Option<String> {
+    let (_, _, ret) = builtin_module_fns(key).iter().find(|(n, _, _)| *n == name)?;
+    match *ret {
+        "()" | "never" => None,
+        r => Some(r.to_string()),
+    }
+}
+
+fn split_top_level(s: &str, sep: char) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut cur = String::new();
+    for c in s.chars() {
+        match c {
+            '(' | '[' | '{' => { depth += 1; cur.push(c); }
+            ')' | ']' | '}' => { depth -= 1; cur.push(c); }
+            _ if c == sep && depth == 0 => {
+                out.push(cur.trim().to_string());
+                cur.clear();
+            }
+            _ => cur.push(c),
+        }
+    }
+    if !cur.trim().is_empty() {
+        out.push(cur.trim().to_string());
+    }
+    out
+}
+
+fn type_args_of(ty: &str, head: &str) -> Vec<String> {
+    let t = ty.trim();
+    let Some(rest) = t.strip_prefix(head) else { return Vec::new(); };
+    let Some(inner) = rest.strip_prefix('[').and_then(|r| r.strip_suffix(']')) else {
+        return Vec::new();
+    };
+    split_top_level(inner, ',')
+}
+
+fn array_elem(ty: &str) -> Option<String> {
+    let t = ty.trim();
+    if !t.starts_with('[') || !t.ends_with(']') {
+        return None;
+    }
+    let inner = &t[1..t.len() - 1];
+    split_top_level(inner, ';').into_iter().next().filter(|s| !s.is_empty())
+}
+
+fn type_cat(ty: &str) -> &'static str {
+    let t = ty.trim();
+    match t {
+        "str" | "string" => "str",
+        "int" | "i32" | "i64" | "u8" | "u32" | "u64" => "int",
+        "float" | "f32" => "float",
+        "bool" => "bool",
+        "Json" => "Json",
+        _ if t == "Option" || t.starts_with("Option[") => "Option",
+        _ if t == "Result" || t.starts_with("Result[") => "Result",
+        _ if t == "Map" || t.starts_with("Map[") => "Map",
+        _ if t.starts_with('[') => "array",
+        _ => "struct",
+    }
+}
+
+fn builtin_method_table(cat: &str) -> &'static [BFn] {
+    match cat {
+        "str" => STR_METHODS,
+        "int" => INT_METHODS,
+        "float" => FLOAT_METHODS,
+        "bool" => BOOL_METHODS,
+        "array" => ARRAY_METHODS,
+        "Map" => MAP_METHODS,
+        "Option" => OPTION_METHODS,
+        "Result" => RESULT_METHODS,
+        "Json" => JSON_METHODS,
+        _ => &[],
+    }
+}
+
+fn method_return(ty: &str, name: &str) -> Option<String> {
+    let t = ty.trim();
+    let cat = type_cat(t);
+    if cat == "struct" {
+        return None;
+    }
+    let (_, _, ret) = builtin_method_table(cat)
+        .iter()
+        .find(|(n, _, _)| *n == name)?;
+    let out = match *ret {
+        "$E" => array_elem(t)
+            .or_else(|| type_args_of(t, "Option").into_iter().next())?,
+        "$SELF" => t.to_string(),
+        "$V" => type_args_of(t, "Map").get(1)?.clone(),
+        "$OK" => type_args_of(t, "Result").into_iter().next()?,
+        "$ERR" => type_args_of(t, "Result").get(1)?.clone(),
+        "$ARR_K" => format!("[{}]", type_args_of(t, "Map").into_iter().next()?),
+        "$ARR_V" => format!("[{}]", type_args_of(t, "Map").get(1)?),
+        "$OPT_OK" => format!("Option[{}]", type_args_of(t, "Result").into_iter().next()?),
+        "$OPT_ERR" => format!("Option[{}]", type_args_of(t, "Result").get(1)?),
+        "()" | "never" => return None,
+        other => other.to_string(),
+    };
+    Some(out)
+}
+
+/* ---------------- contextual completion ---------------- */
+
+#[derive(Clone, Debug, Default)]
+struct Maps {
+    close: HashMap<usize, usize>,
+}
+
+impl Maps {
+    fn close_of(&self, i: usize) -> Option<usize> {
+        self.close.get(&i).copied()
+    }
+}
+
+fn token_maps(toks: &[Token]) -> Maps {
+    let mut stack: Vec<(usize, Tok)> = Vec::new();
+    let mut close = HashMap::new();
+    for (i, t) in toks.iter().enumerate() {
+        let want = match t.tok {
+            Tok::LParen => Some(Tok::RParen),
+            Tok::LBracket => Some(Tok::RBracket),
+            Tok::LBrace => Some(Tok::RBrace),
+            _ => None,
+        };
+        if let Some(want) = want {
+            stack.push((i, want));
+        } else if matches!(t.tok, Tok::RParen | Tok::RBracket | Tok::RBrace) {
+            if let Some((_, top)) = stack.last() {
+                if *top == t.tok {
+                    let (open, _) = stack.pop().unwrap();
+                    close.insert(open, i);
+                }
+            }
+        }
+    }
+    Maps { close }
+}
+
+fn lex_tokens(src: &str) -> Vec<Token> {
+    let mut lx = crate::lexer::Lexer::new(src);
+    match lx.lex() {
+        Ok(mut v) => {
+            v.retain(|t| !matches!(t.tok, Tok::Eof));
+            v
+        }
+        Err(_) => Vec::new(),
+    }
+}
+
+fn ident_at(toks: &[Token], i: usize) -> Option<&str> {
+    match toks.get(i).map(|t| &t.tok) {
+        Some(Tok::Ident(s)) => Some(s.as_str()),
+        _ => None,
+    }
+}
+
+fn ident_or_str_at(toks: &[Token], i: usize) -> Option<String> {
+    match toks.get(i).map(|t| &t.tok) {
+        Some(Tok::Ident(s)) | Some(Tok::Str(s)) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+fn tokens_type_string(toks: &[Token], start: usize, end: usize) -> String {
+    let mut out = String::new();
+    if start >= end || end > toks.len() {
+        return out;
+    }
+    for t in &toks[start..end] {
+        match &t.tok {
+            Tok::Ident(s) | Tok::Str(s) => out.push_str(s),
+            Tok::Int(n) => out.push_str(&n.to_string()),
+            Tok::LBracket => out.push('['),
+            Tok::RBracket => out.push(']'),
+            Tok::LParen => out.push('('),
+            Tok::RParen => out.push(')'),
+            Tok::Comma => out.push(','),
+            Tok::Arrow => out.push_str("->"),
+            Tok::Semi => out.push(';'),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn render_type_compact(src: &str, toks: &[Token], start: usize, end: usize) -> String {
+    if start >= end || end > toks.len() {
+        return String::new();
+    }
+    let a = toks[start].span.start.min(src.len());
+    let b = toks[end - 1].span.end.min(src.len());
+    if a > b || !src.is_char_boundary(a) || !src.is_char_boundary(b) {
+        return String::new();
+    }
+    src[a..b].chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+fn parse_param_segments(src: &str, toks: &[Token], start: usize, end: usize) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut seg = start;
+    let mut i = start;
+    while i <= end {
+        let split = i == end
+            || (depth == 0 && matches!(toks.get(i).map(|t| &t.tok), Some(Tok::Comma)));
+        if split {
+            if seg < i {
+                if let Some(name) = ident_at(toks, seg) {
+                    let mut colon = None;
+                    let mut d = 0i32;
+                    for k in seg + 1..i {
+                        match toks[k].tok {
+                            Tok::LParen | Tok::LBracket | Tok::LBrace => d += 1,
+                            Tok::RParen | Tok::RBracket | Tok::RBrace => d -= 1,
+                            Tok::Colon if d == 0 => {
+                                colon = Some(k);
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
+                    let ty = match colon {
+                        Some(c) => render_type_compact(src, toks, c + 1, i),
+                        None if name == "self" => "Self".to_string(),
+                        None => String::new(),
+                    };
+                    if !ty.is_empty() {
+                        out.push((name.to_string(), ty));
+                    }
+                }
+            }
+            seg = i + 1;
+        } else {
+            match toks[i].tok {
+                Tok::LParen | Tok::LBracket | Tok::LBrace => depth += 1,
+                Tok::RParen | Tok::RBracket | Tok::RBrace => depth -= 1,
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+fn split_token_segments(toks: &[Token], start: usize, end: usize) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut seg = start;
+    let mut i = start;
+    while i <= end {
+        let split = i == end
+            || (depth == 0 && matches!(toks.get(i).map(|t| &t.tok), Some(Tok::Comma)));
+        if split {
+            if seg < i {
+                out.push((seg, i));
+            }
+            seg = i + 1;
+        } else {
+            match toks[i].tok {
+                Tok::LParen | Tok::LBracket | Tok::LBrace => depth += 1,
+                Tok::RParen | Tok::RBracket | Tok::RBrace => depth -= 1,
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+#[derive(Clone, Debug)]
+struct FnInfo {
+    name: String,
+    params: Vec<(String, String)>,
+    ret: String,
+    sig: String,
+    body_open: Option<usize>,
+    body_close: Option<usize>,
+    body_start: usize,
+    body_end: usize,
+    impl_ty: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Defs {
+    structs: HashMap<String, Vec<(String, String)>>,
+    enums: HashMap<String, Vec<String>>,
+    impls: HashMap<String, Vec<(String, String)>>,
+    impl_rets: HashMap<String, HashMap<String, String>>,
+    fns: HashMap<String, (String, String)>,
+    fn_infos: Vec<FnInfo>,
+    imports: Vec<(String, String)>,
+}
+
+fn parse_fn_item(
+    src: &str,
+    toks: &[Token],
+    maps: &Maps,
+    start: usize,
+    impl_ty: Option<String>,
+) -> Option<(FnInfo, usize)> {
+    let mut k = start;
+    if matches!(toks.get(k).map(|t| &t.tok), Some(Tok::Extern)) {
+        k += 1;
+    }
+    if !matches!(toks.get(k).map(|t| &t.tok), Some(Tok::Fn)) {
+        return None;
+    }
+    let name = ident_at(toks, k + 1)?.to_string();
+    k += 2;
+    if matches!(toks.get(k).map(|t| &t.tok), Some(Tok::LBracket)) {
+        k = maps.close_of(k).map(|c| c + 1).unwrap_or(toks.len());
+    }
+    let mut params = Vec::new();
+    if matches!(toks.get(k).map(|t| &t.tok), Some(Tok::LParen)) {
+        let open = k;
+        let close = maps.close_of(open).unwrap_or(toks.len());
+        params = parse_param_segments(src, toks, open + 1, close);
+        k = if close < toks.len() { close + 1 } else { toks.len() };
+    }
+    let mut ret = "()".to_string();
+    if matches!(toks.get(k).map(|t| &t.tok), Some(Tok::Arrow)) {
+        let rs = k + 1;
+        let mut re = rs;
+        let mut depth = 0i32;
+        while re < toks.len() {
+            match toks[re].tok {
+                Tok::LParen | Tok::LBracket => depth += 1,
+                Tok::RParen | Tok::RBracket => depth -= 1,
+                Tok::LBrace | Tok::Requires | Tok::Ensures | Tok::Semi if depth == 0 => break,
+                _ => {}
+            }
+            re += 1;
+        }
+        ret = render_type_compact(src, toks, rs, re);
+        if ret.is_empty() {
+            ret = "()".to_string();
+        }
+        k = re;
+    }
+    let param_text: Vec<String> = params
+        .iter()
+        .map(|(n, t)| {
+            if n == "self" && t == "Self" {
+                "self".to_string()
+            } else {
+                format!("{}: {}", n, t)
+            }
+        })
+        .collect();
+    let sig = if ret == "()" {
+        format!("fn {}({})", name, param_text.join(", "))
+    } else {
+        format!("fn {}({}) -> {}", name, param_text.join(", "), ret)
+    };
+    while k < toks.len() {
+        match toks[k].tok {
+            Tok::Requires | Tok::Ensures => {
+                k += 1;
+                if matches!(toks.get(k).map(|t| &t.tok), Some(Tok::LBrace)) {
+                    k = maps.close_of(k).map(|c| c + 1).unwrap_or(toks.len());
+                }
+            }
+            _ => break,
+        }
+    }
+    let mut body_open = None;
+    let mut body_close = None;
+    let mut body_start = 0usize;
+    let mut body_end = src.len();
+    let next = if matches!(toks.get(k).map(|t| &t.tok), Some(Tok::LBrace)) {
+        body_open = Some(k);
+        body_start = toks[k].span.end;
+        if let Some(c) = maps.close_of(k) {
+            body_close = Some(c);
+            body_end = toks[c].span.start;
+            c + 1
+        } else {
+            body_end = src.len();
+            toks.len()
+        }
+    } else if matches!(toks.get(k).map(|t| &t.tok), Some(Tok::Semi)) {
+        k + 1
+    } else {
+        k
+    };
+    Some((
+        FnInfo {
+            name,
+            params,
+            ret,
+            sig,
+            body_open,
+            body_close,
+            body_start,
+            body_end,
+            impl_ty,
+        },
+        next,
+    ))
+}
+
+fn parse_struct_item(
+    src: &str,
+    toks: &[Token],
+    maps: &Maps,
+    start: usize,
+) -> Option<(String, Vec<(String, String)>, usize)> {
+    let name = ident_at(toks, start + 1)?.to_string();
+    let mut j = start + 2;
+    if matches!(toks.get(j).map(|t| &t.tok), Some(Tok::LBracket)) {
+        j = maps.close_of(j).map(|c| c + 1).unwrap_or(toks.len());
+    }
+    let open = if matches!(toks.get(j).map(|t| &t.tok), Some(Tok::LBrace)) {
+        j
+    } else {
+        (j..toks.len()).find(|&x| matches!(toks[x].tok, Tok::LBrace))?
+    };
+    let close = maps.close_of(open).unwrap_or(toks.len());
+    let mut fields = Vec::new();
+    for (a, b) in split_token_segments(toks, open + 1, close) {
+        let Some(fname) = ident_at(toks, a) else { continue };
+        let Some(colon) = (a + 1..b).find(|&x| matches!(toks[x].tok, Tok::Colon)) else {
+            continue;
+        };
+        let ty = render_type_compact(src, toks, colon + 1, b);
+        if !ty.is_empty() {
+            fields.push((fname.to_string(), ty));
+        }
+    }
+    let next = if close < toks.len() { close + 1 } else { toks.len() };
+    Some((name, fields, next))
+}
+
+fn parse_enum_item(
+    toks: &[Token],
+    maps: &Maps,
+    start: usize,
+) -> Option<(String, Vec<String>, usize)> {
+    let name = ident_at(toks, start + 1)?.to_string();
+    let mut j = start + 2;
+    if matches!(toks.get(j).map(|t| &t.tok), Some(Tok::LBracket)) {
+        j = maps.close_of(j).map(|c| c + 1).unwrap_or(toks.len());
+    }
+    let open = if matches!(toks.get(j).map(|t| &t.tok), Some(Tok::LBrace)) {
+        j
+    } else {
+        (j..toks.len()).find(|&x| matches!(toks[x].tok, Tok::LBrace))?
+    };
+    let close = maps.close_of(open).unwrap_or(toks.len());
+    let mut variants = Vec::new();
+    for (a, b) in split_token_segments(toks, open + 1, close) {
+        if let Some(v) = ident_at(toks, a) {
+            if a < b {
+                variants.push(v.to_string());
+            }
+        }
+    }
+    let next = if close < toks.len() { close + 1 } else { toks.len() };
+    Some((name, variants, next))
+}
+
+fn scan_impl_item(
+    src: &str,
+    toks: &[Token],
+    maps: &Maps,
+    start: usize,
+    defs: &mut Defs,
+) -> usize {
+    let mut j = start + 1;
+    if matches!(toks.get(j).map(|t| &t.tok), Some(Tok::LBracket)) {
+        j = maps.close_of(j).map(|c| c + 1).unwrap_or(toks.len());
+    }
+    let mut brace = j;
+    while brace < toks.len() && !matches!(toks[brace].tok, Tok::LBrace) {
+        brace += 1;
+    }
+    if brace >= toks.len() {
+        return toks.len();
+    }
+    let for_pos = (j..brace).find(|&x| matches!(toks[x].tok, Tok::For));
+    let target_range = match for_pos {
+        Some(p) => (p + 1, brace),
+        None => (j, brace),
+    };
+    let target = {
+        let mut found = None;
+        let mut k = target_range.0;
+        while k < target_range.1 {
+            if let Some(s) = ident_at(toks, k) {
+                found = Some(s.to_string());
+                if matches!(toks.get(k + 1).map(|t| &t.tok), Some(Tok::LBracket)) {
+                    break;
+                }
+            }
+            k += 1;
+        }
+        found
+    };
+    let Some(target) = target else { return brace + 1 };
+    let close = maps.close_of(brace).unwrap_or(toks.len());
+    let mut k = brace + 1;
+    while k < close {
+        if matches!(toks[k].tok, Tok::Fn) {
+            if let Some((info, next)) =
+                parse_fn_item(src, toks, maps, k, Some(target.clone()))
+            {
+                defs.impls
+                    .entry(target.clone())
+                    .or_default()
+                    .push((info.name.clone(), info.sig.clone()));
+                let ret = if info.ret == "Self" { target.clone() } else { info.ret.clone() };
+                defs.impl_rets
+                    .entry(target.clone())
+                    .or_default()
+                    .insert(info.name.clone(), ret);
+                defs.fn_infos.push(info);
+                k = next.max(k + 1);
+                continue;
+            }
+        }
+        k += 1;
+    }
+    if close < toks.len() { close + 1 } else { toks.len() }
+}
+
+fn scan_definitions(src: &str, toks: &[Token], maps: &Maps) -> Defs {
+    let mut defs = Defs::default();
+    let mut i = 0usize;
+    while i < toks.len() {
+        match &toks[i].tok {
+            Tok::Import => {
+                let mut j = i + 1;
+                if let Some(path) = ident_or_str_at(toks, j) {
+                    j += 1;
+                    let mut alias = path
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or(&path)
+                        .trim_end_matches(".quill")
+                        .to_string();
+                    if matches!(toks.get(j).map(|t| &t.tok), Some(Tok::As)) {
+                        if let Some(a) = ident_at(toks, j + 1) {
+                            alias = a.to_string();
+                            j += 1;
+                        }
+                        j += 1;
+                    }
+                    defs.imports.push((path, alias));
+                }
+                if matches!(toks.get(j).map(|t| &t.tok), Some(Tok::Semi)) {
+                    j += 1;
+                }
+                i = j.max(i + 1);
+            }
+            Tok::Struct => {
+                if let Some((name, fields, next)) = parse_struct_item(src, toks, maps, i) {
+                    defs.structs.insert(name, fields);
+                    i = next.max(i + 1);
+                } else {
+                    i += 1;
+                }
+            }
+            Tok::Enum => {
+                if let Some((name, variants, next)) = parse_enum_item(toks, maps, i) {
+                    defs.enums.insert(name, variants);
+                    i = next.max(i + 1);
+                } else {
+                    i += 1;
+                }
+            }
+            Tok::Impl => {
+                i = scan_impl_item(src, toks, maps, i, &mut defs).max(i + 1);
+            }
+            Tok::Fn | Tok::Extern => {
+                if let Some((info, next)) = parse_fn_item(src, toks, maps, i, None) {
+                    defs.fns
+                        .insert(info.name.clone(), (info.sig.clone(), info.ret.clone()));
+                    defs.fn_infos.push(info);
+                    i = next.max(i + 1);
+                } else {
+                    i += 1;
+                }
+            }
+            Tok::Trait => {
+                let mut j = i + 1;
+                while j < toks.len() && !matches!(toks[j].tok, Tok::LBrace) {
+                    j += 1;
+                }
+                i = maps.close_of(j).map(|c| c + 1).unwrap_or(toks.len()).max(i + 1);
+            }
+            Tok::Macro => {
+                let mut j = i + 1;
+                while j < toks.len() && !matches!(toks[j].tok, Tok::LBrace) {
+                    j += 1;
+                }
+                i = maps.close_of(j).map(|c| c + 1).unwrap_or(toks.len()).max(i + 1);
+            }
+            _ => i += 1,
+        }
+    }
+    defs
+}
+
+fn strip_type_head(ty: &str) -> String {
+    let t = ty.trim();
+    let base = t.split('[').next().unwrap_or(t);
+    base.rsplit('.').next().unwrap_or(base).to_string()
+}
+
+fn find_struct_fields(defs: &Defs, imported: &[ImportedMod], ty: &str) -> Vec<(String, String)> {
+    let key = strip_type_head(ty);
+    if let Some(f) = defs.structs.get(&key) {
+        return f.clone();
+    }
+    for m in imported {
+        if let Some(f) = m.defs.structs.get(&key) {
+            return f.clone();
+        }
+    }
+    Vec::new()
+}
+
+fn find_impl_methods(defs: &Defs, imported: &[ImportedMod], ty: &str) -> Vec<(String, String)> {
+    let key = strip_type_head(ty);
+    let mut out = Vec::new();
+    if let Some(v) = defs.impls.get(&key) {
+        out.extend(v.iter().cloned());
+    }
+    for m in imported {
+        if let Some(v) = m.defs.impls.get(&key) {
+            out.extend(v.iter().cloned());
+        }
+    }
+    out
+}
+
+fn lookup_field_type(defs: &Defs, imported: &[ImportedMod], ty: &str, field: &str) -> Option<String> {
+    let key = strip_type_head(ty);
+    let check = |d: &Defs| -> Option<String> {
+        d.structs
+            .get(&key)
+            .and_then(|fs| fs.iter().find(|(n, _)| n == field).map(|(_, t)| t.clone()))
+    };
+    if let Some(t) = check(defs) {
+        return Some(t);
+    }
+    for m in imported {
+        if let Some(t) = check(&m.defs) {
+            return Some(t);
+        }
+    }
+    None
+}
+
+fn lookup_impl_method_ret(
+    defs: &Defs,
+    imported: &[ImportedMod],
+    ty: &str,
+    name: &str,
+) -> Option<String> {
+    let key = strip_type_head(ty);
+    if let Some(r) = defs
+        .impl_rets
+        .get(&key)
+        .and_then(|m| m.get(name))
+        .cloned()
+    {
+        return Some(r);
+    }
+    for m in imported {
+        if let Some(r) = m
+            .defs
+            .impl_rets
+            .get(&key)
+            .and_then(|mm| mm.get(name))
+            .cloned()
+        {
+            return Some(r);
+        }
+    }
+    None
+}
+
+fn import_path_safe(path: &str) -> bool {
+    if path.is_empty() || path.contains('\0') || path.contains('\\') {
+        return false;
+    }
+    if path.starts_with('/') || path.starts_with('.') {
+        return false;
+    }
+    let b = path.as_bytes();
+    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+        return false;
+    }
+    for comp in Path::new(path).components() {
+        if !matches!(comp, std::path::Component::Normal(_)) {
+            return false;
+        }
+    }
+    true
+}
+
+fn resolve_import_path(
+    dir: &Path,
+    root: &Path,
+    path: &str,
+    overlay: &HashMap<PathBuf, String>,
+) -> Option<(PathBuf, String)> {
+    if !import_path_safe(path) {
+        return None;
+    }
+    let root_canon = canonical_key(root);
+    let candidates = [
+        dir.join(format!("{}.quill", path)),
+        dir.join(path).join("mod.quill"),
+        root_canon.join("src").join(format!("{}.quill", path)),
+    ];
+    for c in candidates {
+        if let Ok(md) = std::fs::symlink_metadata(&c) {
+            if md.file_type().is_symlink() {
+                continue;
+            }
+        }
+        let Some(resolved) = resolve_canonical(&c) else {
+            continue;
+        };
+        if !resolved.starts_with(&root_canon) {
+            continue;
+        }
+        if let Some(buf) = overlay.get(&resolved) {
+            return Some((resolved, buf.clone()));
+        }
+        if let Ok((real, text)) = read_source_safe(&c, &root_canon) {
+            return Some((real, text));
+        }
+    }
+    None
+}
+
+#[derive(Clone, Debug)]
+struct ImportedMod {
+    alias: String,
+    builtin: Option<&'static str>,
+    defs: Defs,
+}
+
+#[derive(Clone, Debug)]
+enum Val {
+    Ty(String),
+    BuiltinMod(&'static str),
+    ImportMod(String),
+    Unknown,
+}
+
+struct EvalEnv<'a> {
+    defs: &'a Defs,
+    imported: &'a [ImportedMod],
+    locals: &'a HashMap<String, String>,
+    self_ty: Option<&'a str>,
+}
+
+struct Ctx {
+    defs: Defs,
+    imported: Vec<ImportedMod>,
+    locals: HashMap<String, String>,
+    self_ty: Option<String>,
+}
+
+impl Ctx {
+    fn env(&self) -> EvalEnv<'_> {
+        EvalEnv {
+            defs: &self.defs,
+            imported: &self.imported,
+            locals: &self.locals,
+            self_ty: self.self_ty.as_deref(),
+        }
+    }
+}
+
+fn builtin_global_ret(name: &str) -> Option<&'static str> {
+    match name {
+        "str" | "to_str" | "read_line" | "read_file" => Some("str"),
+        "int" | "len" | "clock_ms" | "random" | "rand" => Some("int"),
+        "float" => Some("float"),
+        "args" => Some("[str]"),
+        "write_file" | "exists" | "remove_file" | "mkdir" | "is_dir" => Some("bool"),
+        "abs" | "sqrt" | "pow" | "floor" | "ceil" | "round" | "sin" | "cos" | "tan"
+        | "log" | "log2" | "log10" | "exp" | "atan2" => Some("float"),
+        _ => None,
+    }
+}
+
+fn resolve_ident_no_call(env: &EvalEnv, name: &str) -> Option<Val> {
+    if let Some(t) = env.locals.get(name) {
+        return Some(Val::Ty(t.clone()));
+    }
+    if name == "self" {
+        return env.self_ty.map(|t| Val::Ty(t.to_string()));
+    }
+    if let Some(m) = env.imported.iter().find(|m| m.alias == name) {
+        return Some(match m.builtin {
+            Some(k) => Val::BuiltinMod(k),
+            None => Val::ImportMod(name.to_string()),
+        });
+    }
+    if let Some(k) = builtin_module_key(name) {
+        return Some(Val::BuiltinMod(k));
+    }
+    if name == "Map" || name == "Option" || name == "Result" {
+        return Some(Val::Ty(name.to_string()));
+    }
+    if name == "Some" || name == "None" {
+        return Some(Val::Ty("Option".to_string()));
+    }
+    if name == "Ok" || name == "Err" {
+        return Some(Val::Ty("Result".to_string()));
+    }
+    if env.defs.structs.contains_key(name)
+        || env.defs.enums.contains_key(name)
+        || env
+            .imported
+            .iter()
+            .any(|m| m.defs.structs.contains_key(name) || m.defs.enums.contains_key(name))
+    {
+        return Some(Val::Ty(name.to_string()));
+    }
+    None
+}
+
+fn eval_call_arg_ty(
+    toks: &[Token],
+    open: usize,
+    maps: &Maps,
+    env: &EvalEnv,
+) -> Option<String> {
+    let close = maps.close_of(open)?;
+    if open + 1 >= close {
+        return None;
+    }
+    match eval_expr_prefix(toks, open + 1, maps, env) {
+        Some((Val::Ty(t), next)) if next <= close => Some(t),
+        _ => None,
+    }
+}
+
+fn eval_expr_prefix(
+    toks: &[Token],
+    start: usize,
+    maps: &Maps,
+    env: &EvalEnv,
+) -> Option<(Val, usize)> {
+    if start >= toks.len() {
+        return None;
+    }
+    let mut i = start;
+    let mut val;
+    match &toks[i].tok {
+        Tok::Int(_) => {
+            val = Val::Ty("int".to_string());
+            i += 1;
+        }
+        Tok::BigInt(_) => {
+            val = Val::Ty("int".to_string());
+            i += 1;
+        }
+        Tok::Float(_) => {
+            val = Val::Ty("float".to_string());
+            i += 1;
+        }
+        Tok::Str(_) => {
+            val = Val::Ty("str".to_string());
+            i += 1;
+        }
+        Tok::True | Tok::False => {
+            val = Val::Ty("bool".to_string());
+            i += 1;
+        }
+        Tok::Minus => {
+            let next = toks.get(i + 1).map(|t| &t.tok);
+            match next {
+                Some(Tok::Int(_)) | Some(Tok::BigInt(_)) => {
+                    val = Val::Ty("int".to_string());
+                    i += 2;
+                }
+                Some(Tok::Float(_)) => {
+                    val = Val::Ty("float".to_string());
+                    i += 2;
+                }
+                _ => return None,
+            }
+        }
+        Tok::LParen => {
+            let close = maps.close_of(i)?;
+            let (inner, next) = eval_expr_prefix(toks, i + 1, maps, env)?;
+            if next != close {
+                return None;
+            }
+            val = inner;
+            i = close + 1;
+        }
+        Tok::LBracket => {
+            let close = maps.close_of(i)?;
+            let elem = if i + 1 < close {
+                match eval_expr_prefix(toks, i + 1, maps, env) {
+                    Some((Val::Ty(t), _)) => t,
+                    _ => String::new(),
+                }
+            } else {
+                String::new()
+            };
+            val = if elem.is_empty() {
+                Val::Ty("[]".to_string())
+            } else {
+                Val::Ty(format!("[{}]", elem))
+            };
+            i = close + 1;
+        }
+        Tok::Ident(name) => {
+            let name = name.clone();
+            let next_tok = toks.get(i + 1).map(|t| &t.tok);
+            // Explicit generic type constructor such as `Map[str, int].new()`.
+            if matches!(name.as_str(), "Map" | "Option" | "Result")
+                && matches!(next_tok, Some(Tok::LBracket))
+            {
+                if let Some(close) = maps.close_of(i + 1) {
+                    let ty = tokens_type_string(toks, i, close + 1);
+                    val = Val::Ty(ty);
+                    i = close + 1;
+                } else {
+                    val = Val::Ty(name.clone());
+                    i += 1;
+                }
+            } else if matches!(next_tok, Some(Tok::LBrace))
+                && (env.defs.structs.contains_key(&name)
+                    || env
+                        .imported
+                        .iter()
+                        .any(|m| m.defs.structs.contains_key(&name)))
+            {
+                let open = i + 1;
+                val = Val::Ty(name.clone());
+                i = maps.close_of(open).map(|c| c + 1).unwrap_or(toks.len());
+            } else if matches!(next_tok, Some(Tok::LParen)) {
+                let open = i + 1;
+                val = if name == "Some" {
+                    let ty = eval_call_arg_ty(toks, open, maps, env)
+                        .map(|t| format!("Option[{}]", t))
+                        .unwrap_or_else(|| "Option".to_string());
+                    Val::Ty(ty)
+                } else if name == "Ok" {
+                    let ty = eval_call_arg_ty(toks, open, maps, env)
+                        .map(|t| format!("Result[{},str]", t))
+                        .unwrap_or_else(|| "Result".to_string());
+                    Val::Ty(ty)
+                } else if name == "Err" {
+                    let ty = eval_call_arg_ty(toks, open, maps, env)
+                        .map(|t| format!("Result[str,{}]", t))
+                        .unwrap_or_else(|| "Result".to_string());
+                    Val::Ty(ty)
+                } else if let Some((_, ret)) = env.defs.fns.get(&name) {
+                    if ret == "()" || ret == "never" {
+                        Val::Unknown
+                    } else {
+                        Val::Ty(ret.clone())
+                    }
+                } else if let Some(ret) = builtin_global_ret(&name) {
+                    Val::Ty(ret.to_string())
+                } else {
+                    Val::Unknown
+                };
+                i = maps.close_of(open).map(|c| c + 1).unwrap_or(toks.len());
+            } else {
+                val = resolve_ident_no_call(env, &name).unwrap_or(Val::Unknown);
+                i += 1;
+            }
+        }
+        _ => return None,
+    }
+
+    loop {
+        if i >= toks.len() {
+            break;
+        }
+        match toks[i].tok {
+            Tok::Dot => {
+                let Some(member) = ident_at(toks, i + 1).map(|s| s.to_string()) else {
+                    break;
+                };
+                let member_idx = i + 1;
+                let is_call = matches!(toks.get(member_idx + 1).map(|t| &t.tok), Some(Tok::LParen));
+                if is_call {
+                    let open = member_idx + 1;
+                    let close = maps.close_of(open);
+                    let next_val = match &val {
+                        Val::BuiltinMod(key) => builtin_module_fn_ret(key, &member)
+                            .map(Val::Ty)
+                            .unwrap_or(Val::Unknown),
+                        Val::ImportMod(alias) => {
+                            let ret = env
+                                .imported
+                                .iter()
+                                .find(|m| m.alias == *alias)
+                                .and_then(|m| m.defs.fns.get(&member))
+                                .map(|(_, r)| r.clone());
+                            match ret {
+                                Some(r) if r != "()" && r != "never" => Val::Ty(r),
+                                _ => Val::Unknown,
+                            }
+                        }
+                        Val::Ty(ty) => {
+                            let cat = type_cat(ty);
+                            let ret = if matches!(member.as_str(), "Some" | "Ok" | "Err") {
+                                let arg = eval_call_arg_ty(toks, open, maps, env);
+                                match (cat, member.as_str(), arg) {
+                                    ("Option", "Some", Some(t)) => {
+                                        Some(format!("Option[{}]", t))
+                                    }
+                                    ("Result", "Ok", Some(t)) => {
+                                        Some(format!("Result[{},str]", t))
+                                    }
+                                    ("Result", "Err", Some(t)) => {
+                                        Some(format!("Result[str,{}]", t))
+                                    }
+                                    _ => None,
+                                }
+                            } else if member == "new"
+                                && matches!(cat, "Map" | "Option" | "Result")
+                            {
+                                Some(ty.clone())
+                            } else {
+                                lookup_impl_method_ret(env.defs, env.imported, ty, &member)
+                                    .or_else(|| method_return(ty, &member))
+                            };
+                            match ret {
+                                Some(r) if r != "()" && r != "never" => Val::Ty(r),
+                                _ => Val::Unknown,
+                            }
+                        }
+                        Val::Unknown => Val::Unknown,
+                    };
+                    val = next_val;
+                    i = close.map(|c| c + 1).unwrap_or(toks.len());
+                } else {
+                    val = match &val {
+                        Val::Ty(ty) => lookup_field_type(env.defs, env.imported, ty, &member)
+                            .map(Val::Ty)
+                            .unwrap_or(Val::Unknown),
+                        _ => Val::Unknown,
+                    };
+                    i = member_idx + 1;
+                }
+            }
+            Tok::LBracket => {
+                let Some(close) = maps.close_of(i) else { break };
+                val = match &val {
+                    Val::Ty(ty) => array_elem(ty)
+                        .or_else(|| type_args_of(ty, "Map").get(1).cloned())
+                        .map(Val::Ty)
+                        .unwrap_or(Val::Unknown),
+                    _ => Val::Unknown,
+                };
+                i = close + 1;
+            }
+            Tok::Question => {
+                val = match &val {
+                    Val::Ty(ty) => {
+                        if let Some(ok) = type_args_of(ty, "Result").into_iter().next() {
+                            Val::Ty(ok)
+                        } else if let Some(v) = type_args_of(ty, "Option").into_iter().next() {
+                            Val::Ty(v)
+                        } else {
+                            Val::Unknown
+                        }
+                    }
+                    _ => Val::Unknown,
+                };
+                i += 1;
+            }
+            _ => break,
+        }
+    }
+    Some((val, i))
+}
+
+fn build_ctx(
+    doc: &Doc,
+    root: Option<&Path>,
+    overlay: &HashMap<PathBuf, String>,
+    toks: &[Token],
+    maps: &Maps,
+    defs: Defs,
+    off: usize,
+) -> Ctx {
+    let fallback_root = doc.path.parent().unwrap_or_else(|| Path::new("."));
+    let root = root.unwrap_or(fallback_root);
+    let dir = doc.path.parent().unwrap_or_else(|| Path::new("."));
+    let mut imported = Vec::new();
+    for (path, alias) in &defs.imports {
+        if let Some(key) = builtin_module_key(path) {
+            imported.push(ImportedMod {
+                alias: alias.clone(),
+                builtin: Some(key),
+                defs: Defs::default(),
+            });
+            continue;
+        }
+        if let Some((_, text)) = resolve_import_path(dir, root, path, overlay) {
+            let itoks = lex_tokens(&text);
+            let imaps = token_maps(&itoks);
+            let idefs = scan_definitions(&text, &itoks, &imaps);
+            imported.push(ImportedMod {
+                alias: alias.clone(),
+                builtin: None,
+                defs: idefs,
+            });
+        }
+    }
+
+    let mut enclosing: Option<&FnInfo> = None;
+    let mut best_width = usize::MAX;
+    for f in &defs.fn_infos {
+        if f.body_open.is_none() {
+            continue;
+        }
+        if f.body_start <= off && off <= f.body_end {
+            let width = f.body_end.saturating_sub(f.body_start);
+            if width < best_width {
+                best_width = width;
+                enclosing = Some(f);
+            }
+        }
+    }
+    let self_ty = enclosing.and_then(|f| f.impl_ty.clone());
+    let mut locals: HashMap<String, String> = HashMap::new();
+    if let Some(f) = enclosing {
+        for (n, t) in &f.params {
+            if n == "self" {
+                continue;
+            }
+            let ty = if t == "Self" {
+                self_ty.clone().unwrap_or_else(|| t.clone())
+            } else {
+                t.clone()
+            };
+            locals.insert(n.clone(), ty);
+        }
+        if let Some(open) = f.body_open {
+            let limit = toks
+                .iter()
+                .position(|t| t.span.start >= off)
+                .unwrap_or(toks.len());
+            let end_tok = f.body_close.map(|c| limit.min(c)).unwrap_or(limit);
+            let mut i = open + 1;
+            while i < end_tok {
+                if matches!(toks[i].tok, Tok::Let | Tok::Var) {
+                    if let Some(name) = ident_at(toks, i + 1).map(|s| s.to_string()) {
+                        let j = i + 2;
+                        if matches!(toks.get(j).map(|t| &t.tok), Some(Tok::Colon)) {
+                            let ts = j + 1;
+                            let mut te = ts;
+                            let mut depth = 0i32;
+                            while te < end_tok {
+                                match toks[te].tok {
+                                    Tok::LParen | Tok::LBracket | Tok::LBrace => depth += 1,
+                                    Tok::RParen | Tok::RBracket | Tok::RBrace => {
+                                        if depth == 0 {
+                                            break;
+                                        }
+                                        depth -= 1;
+                                    }
+                                    Tok::Eq | Tok::Semi if depth == 0 => break,
+                                    _ => {}
+                                }
+                                te += 1;
+                            }
+                            let ty = render_type_compact(&doc.text, toks, ts, te);
+                            if !ty.is_empty() {
+                                locals.insert(name, ty);
+                            }
+                            i = te.max(i + 1);
+                            continue;
+                        }
+                        if matches!(toks.get(j).map(|t| &t.tok), Some(Tok::Eq)) {
+                            let init = j + 1;
+                            if init < end_tok {
+                                let env = EvalEnv {
+                                    defs: &defs,
+                                    imported: &imported,
+                                    locals: &locals,
+                                    self_ty: self_ty.as_deref(),
+                                };
+                                if let Some((Val::Ty(ty), _)) =
+                                    eval_expr_prefix(toks, init, maps, &env)
+                                {
+                                    locals.insert(name, ty);
+                                }
+                            }
+                        }
+                    }
+                }
+                i += 1;
+            }
+        }
+    }
+    Ctx {
+        defs,
+        imported,
+        locals,
+        self_ty,
+    }
+}
+
+fn line_prefix_at(doc: &Doc, off: usize) -> &str {
+    let start = doc.text[..off].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    &doc.text[start..off]
+}
+
+fn import_prefix(line: &str) -> Option<String> {
+    let t = line.trim_start();
+    let rest = t.strip_prefix("import")?;
+    if !rest.starts_with(|c: char| c.is_whitespace()) {
+        return None;
+    }
+    let rest = rest.trim_start();
+    if rest.is_empty() {
+        return Some(String::new());
+    }
+    if rest.contains(';') || rest.chars().any(|c| c.is_whitespace()) {
+        return None;
+    }
+    let p = rest.strip_prefix('"').unwrap_or(rest);
+    if p.is_empty() {
+        return Some(String::new());
+    }
+    if p.contains('"') {
+        return None;
+    }
+    if p
+        .chars()
+        .any(|c| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '/' | '.')))
+    {
+        return None;
+    }
+    Some(p.to_string())
+}
+
+fn member_context(doc: &Doc, toks: &[Token], off: usize) -> Option<(usize, String)> {
+    if toks.is_empty() {
+        return None;
+    }
+    let k = toks.iter().position(|t| t.span.start >= off).unwrap_or(toks.len());
+    if k == 0 {
+        return None;
+    }
+    let last = &toks[k - 1];
+    if let Tok::Ident(name) = &last.tok {
+        if last.span.start < off && off <= last.span.end {
+            let mut prefix = name.clone();
+            if last.span.start < off && off <= doc.text.len() && doc.text.is_char_boundary(off) {
+                prefix = doc.text[last.span.start..off].to_string();
+            }
+            if k >= 2 && matches!(toks[k - 2].tok, Tok::Dot) {
+                return Some((k - 2, prefix));
+            }
+        } else if matches!(last.tok, Tok::Dot) {
+            return Some((k - 1, String::new()));
+        }
+    } else if matches!(last.tok, Tok::Dot) {
+        return Some((k - 1, String::new()));
+    }
+    None
+}
+
+fn completion_wrap(items: Vec<(String, u8, String)>, prefix: &str) -> String {
+    let mut filtered: Vec<(String, u8, String)> = items
+        .into_iter()
+        .filter(|(l, _, _)| l.starts_with(prefix))
+        .collect();
+    filtered.sort_by(|a, b| {
+        let af = if a.1 == 5 { 0 } else { 1 };
+        let bf = if b.1 == 5 { 0 } else { 1 };
+        af.cmp(&bf)
+            .then_with(|| a.0.cmp(&b.0))
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut out = Vec::new();
+    for (label, kind, detail) in filtered {
+        if !seen.insert(label.clone()) {
+            continue;
+        }
+        out.push(format!(
+            "{{\"label\":{},\"kind\":{},\"detail\":{}}}",
+            jstr(&label),
+            kind,
+            jstr(&detail)
+        ));
+    }
+    format!("{{\"isIncomplete\":false,\"items\":[{}]}}", out.join(","))
+}
+
+fn member_items(ctx: &Ctx, val: &Val) -> Vec<(String, u8, String)> {
+    let mut out = Vec::new();
+    match val {
+        Val::Ty(ty) => {
+            let cat = type_cat(ty);
+            if cat == "struct" {
+                for (name, t) in find_struct_fields(&ctx.defs, &ctx.imported, ty) {
+                    out.push((name, 5, t));
+                }
+                for (name, sig) in find_impl_methods(&ctx.defs, &ctx.imported, ty) {
+                    out.push((name, 2, sig));
+                }
+            } else {
+                for (name, detail, _) in builtin_method_table(cat) {
+                    out.push(((*name).to_string(), 2, (*detail).to_string()));
+                }
+            }
+        }
+        Val::BuiltinMod(key) => {
+            for (name, detail, _) in builtin_module_fns(key) {
+                out.push(((*name).to_string(), 3, (*detail).to_string()));
+            }
+        }
+        Val::ImportMod(alias) => {
+            if let Some(m) = ctx.imported.iter().find(|m| m.alias == *alias) {
+                for (name, (sig, _)) in &m.defs.fns {
+                    out.push((name.clone(), 3, sig.clone()));
+                }
+                for (name, fields) in &m.defs.structs {
+                    let fs: Vec<String> =
+                        fields.iter().map(|(n, t)| format!("{}: {}", n, t)).collect();
+                    out.push((
+                        name.clone(),
+                        22,
+                        format!("struct {} {{ {} }}", name, fs.join(", ")),
+                    ));
+                }
+                for (name, variants) in &m.defs.enums {
+                    out.push((
+                        name.clone(),
+                        13,
+                        format!("enum {} {{ {} }}", name, variants.join(", ")),
+                    ));
+                }
+            }
+        }
+        Val::Unknown => {}
+    }
+    out
+}
+
+fn completion_member_json(ctx: &Ctx, toks: &[Token], maps: &Maps, dot: usize, prefix: &str) -> String {
+    let env = ctx.env();
+    let window = dot.saturating_sub(96);
+    let mut receiver: Option<Val> = None;
+    let prefix_toks = &toks[..dot];
+    for s in window..dot {
+        if let Some((v, next)) = eval_expr_prefix(prefix_toks, s, maps, &env) {
+            if next == dot && !matches!(v, Val::Unknown) {
+                receiver = Some(v);
+                break;
+            }
+        }
+    }
+    let items = match receiver {
+        Some(v) => member_items(ctx, &v),
+        None => Vec::new(),
+    };
+    completion_wrap(items, prefix)
+}
+
+fn workspace_quill_files(root: &Path) -> Vec<PathBuf> {
+    let root_canon = canonical_key(root);
+    let mut out = Vec::new();
+    let mut stack = vec![root_canon.clone()];
+    while let Some(dir) = stack.pop() {
+        if out.len() >= 500 {
+            break;
+        }
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        let mut entries: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
+        entries.sort();
+        let mut subdirs = Vec::new();
+        for p in entries {
+            if out.len() >= 500 {
+                break;
+            }
+            let Ok(md) = std::fs::symlink_metadata(&p) else { continue };
+            if md.file_type().is_symlink() {
+                continue;
+            }
+            if md.is_dir() {
+                if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                    if matches!(name, ".quill" | ".git" | "target" | "node_modules") {
+                        continue;
+                    }
+                }
+                subdirs.push(p);
+            } else if md.is_file() && p.extension().and_then(|e| e.to_str()) == Some("quill") {
+                if let Ok(real) = std::fs::canonicalize(&p) {
+                    if real.starts_with(&root_canon) {
+                        out.push(real);
+                    }
+                }
+            }
+        }
+        for d in subdirs.into_iter().rev() {
+            stack.push(d);
+        }
+    }
+    out.sort();
+    out.dedup();
+    out.truncate(500);
+    out
+}
+
+fn import_path_items(root: &Path, doc_dir: &Path, doc_path: &Path) -> Vec<(String, u8, String)> {
+    let root_canon = canonical_key(root);
+    let doc_dir = canonical_key(doc_dir);
+    let self_key = canonical_key(doc_path);
+    let root_src = root_canon.join("src");
+    workspace_quill_files(&root_canon)
+        .into_iter()
+        .filter_map(|p| {
+            if canonical_key(&p) == self_key {
+                return None;
+            }
+            let rel = p
+                .strip_prefix(&doc_dir)
+                .ok()
+                .or_else(|| p.strip_prefix(&root_src).ok())?;
+            let s = rel.to_string_lossy().replace('\\', "/");
+            let stem = s.strip_suffix(".quill")?;
+            let name = stem.strip_suffix("/mod").unwrap_or(stem);
+            if name.is_empty() || name.starts_with("..") {
+                return None;
+            }
+            // The label is the module name; nested names need quotes in the
+            // source, which the completion's textEdit supplies.
+            Some((name.to_string(), 9, "module".to_string()))
+        })
+        .collect()
+}
+
+fn import_new_text(name: &str) -> String {
+    if name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        name.to_string()
+    } else {
+        format!("\"{}\"", name)
+    }
+}
+
+fn completion_json_at(
+    doc: &Doc,
+    line: usize,
+    character: usize,
+    root: Option<&Path>,
+    overlay: &HashMap<PathBuf, String>,
+    _docs: &HashMap<String, Doc>,
+) -> String {
+    let Some(off) = cursor_byte_offset(&doc.text, line, character) else {
+        return completion_json(Some(doc));
+    };
+    let prefix_line = line_prefix_at(doc, off);
+    if let Some(partial) = import_prefix(prefix_line) {
+        let doc_dir = doc.path.parent().unwrap_or_else(|| Path::new("."));
+        let items = match root {
+            Some(r) => import_path_items(r, doc_dir, &doc.path),
+            None => Vec::new(),
+        };
+        let t = prefix_line.trim_start();
+        let lead = prefix_line.len() - t.len();
+        let after_raw = &t["import".len()..];
+        let after = after_raw.trim_start();
+        let ws = after_raw.len() - after.len();
+        let token_start = (off - prefix_line.len()) + lead + "import".len() + ws;
+        let edit = range_from_offsets(&doc.text, token_start, off);
+        let mut filtered: Vec<(String, u8, String)> = items
+            .into_iter()
+            .filter(|(l, _, _)| l.starts_with(&partial))
+            .collect();
+        filtered.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut out = Vec::new();
+        for (label, kind, detail) in filtered {
+            if !seen.insert(label.clone()) {
+                continue;
+            }
+            out.push(format!(
+                "{{\"label\":{},\"kind\":{},\"detail\":{},\"textEdit\":{{\"range\":{},\"newText\":{}}}}}",
+                jstr(&label),
+                kind,
+                jstr(&detail),
+                edit,
+                jstr(&import_new_text(&label))
+            ));
+        }
+        return format!("{{\"isIncomplete\":false,\"items\":[{}]}}", out.join(","));
+    }
+    let toks = lex_tokens(&doc.text);
+    if toks.is_empty() {
+        return completion_json(Some(doc));
+    }
+    let maps = token_maps(&toks);
+    let Some((dot, partial)) = member_context(doc, &toks, off) else {
+        return completion_json(Some(doc));
+    };
+    let defs = scan_definitions(&doc.text, &toks, &maps);
+    let ctx = build_ctx(doc, root, overlay, &toks, &maps, defs, off);
+    completion_member_json(&ctx, &toks, &maps, dot, &partial)
+}
+
+fn workspace_symbols_json(
+    root: &Path,
+    overlay: &HashMap<PathBuf, String>,
+    docs: &HashMap<String, Doc>,
+    query: &str,
+) -> String {
+    let root_canon = canonical_key(root);
+    let mut sources: BTreeMap<PathBuf, (String, Option<String>)> = BTreeMap::new();
+    let mut open_by_path: BTreeMap<PathBuf, &Doc> = BTreeMap::new();
+    for d in docs.values() {
+        let key = canonical_key(&d.path);
+        match open_by_path.get(&key) {
+            Some(prev) if prev.uri <= d.uri => {}
+            _ => {
+                open_by_path.insert(key, d);
+            }
+        }
+    }
+    for (path, d) in open_by_path {
+        if path.starts_with(&root_canon) {
+            sources.insert(path, (d.text.clone(), Some(d.uri.clone())));
+        }
+    }
+    for p in workspace_quill_files(&root_canon) {
+        if sources.contains_key(&p) {
+            continue;
+        }
+        let text = match overlay.get(&p) {
+            Some(t) => Some(t.clone()),
+            None => read_source_safe(&p, &root_canon).ok().map(|(_, t)| t),
+        };
+        if let Some(t) = text {
+            sources.insert(p, (t, None));
+        }
+    }
+    let q = query.to_lowercase();
+    let mut results: Vec<(PathBuf, usize, String)> = Vec::new();
+    for (idx, (path, (text, open_uri))) in sources.into_iter().enumerate() {
+        if idx >= 500 {
+            break;
+        }
+        let Ok(prog) = crate::lex_and_parse(&text, &path.to_string_lossy()) else {
+            continue;
+        };
+        let uri = open_uri.unwrap_or_else(|| path_to_uri(&path));
+        let mut decls: Vec<(usize, String, u8)> = Vec::new();
+        for f in &prog.fns {
+            decls.push((f.span.start, f.name.clone(), 12));
+        }
+        for s in &prog.structs {
+            decls.push((s.span.start, s.name.clone(), 23));
+        }
+        for e in &prog.enums {
+            decls.push((e.span.start, e.name.clone(), 10));
+        }
+        decls.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        for (start, name, kind) in decls {
+            if !q.is_empty() && !name.to_lowercase().contains(&q) {
+                continue;
+            }
+            let (s, e) = item_range(&text, &prog, start);
+            let obj = format!(
+                "{{\"name\":{},\"kind\":{},\"location\":{{\"uri\":{},\"range\":{}}}}}",
+                jstr(&name),
+                kind,
+                jstr(&uri),
+                range_from_offsets(&text, s, e)
+            );
+            results.push((path.clone(), start, obj));
+        }
+    }
+    results.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    let out: Vec<String> = results.into_iter().map(|(_, _, s)| s).collect();
+    format!("[{}]", out.join(","))
+}
+
 /* ---------------- navigation ---------------- */
 
 struct ModuleText {
@@ -2124,7 +3955,7 @@ pub fn run() -> i32 {
                 ws = Workspace::from_initialize(params);
                 if let Some(id) = &id {
                     let result = format!(
-                        "{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"renameProvider\":true,\"documentSymbolProvider\":true,\"completionProvider\":{{\"triggerCharacters\":[\".\",\":\"]}}}},\"serverInfo\":{{\"name\":\"quill-lsp\",\"version\":{}}}}}",
+                        "{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"renameProvider\":true,\"documentSymbolProvider\":true,\"workspaceSymbolProvider\":true,\"completionProvider\":{{\"triggerCharacters\":[\".\",\":\"]}}}},\"serverInfo\":{{\"name\":\"quill-lsp\",\"version\":{}}}}}",
                         jstr(crate::VERSION)
                     );
                     send_result(&mut out, id, &result);
@@ -2278,8 +4109,44 @@ pub fn run() -> i32 {
                         .and_then(|t| t.get("uri"))
                         .and_then(|u| u.as_str())
                         .unwrap_or("");
-                    result = completion_json(docs.get(uri));
+                    let line = p
+                        .get("position")
+                        .and_then(|q| q.get("line"))
+                        .and_then(|x| x.as_i64())
+                        .unwrap_or(0)
+                        .max(0) as usize;
+                    let ch = p
+                        .get("position")
+                        .and_then(|q| q.get("character"))
+                        .and_then(|x| x.as_i64())
+                        .unwrap_or(0)
+                        .max(0) as usize;
+                    if let Some(doc) = docs.get(uri) {
+                        result = completion_json_at(
+                            doc,
+                            line,
+                            ch,
+                            ws.root.as_deref(),
+                            &overlay,
+                            &docs,
+                        );
+                    }
                 }
+                if let Some(id) = &id {
+                    send_result(&mut out, id, &result);
+                }
+            }
+            "workspace/symbol" => {
+                let result = match ws.root.as_deref() {
+                    Some(root) => {
+                        let query = params
+                            .and_then(|p| p.get("query"))
+                            .and_then(|q| q.as_str())
+                            .unwrap_or("");
+                        workspace_symbols_json(root, &overlay, &docs, query)
+                    }
+                    None => "[]".to_string(),
+                };
                 if let Some(id) = &id {
                     send_result(&mut out, id, &result);
                 }

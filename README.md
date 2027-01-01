@@ -50,6 +50,33 @@ verified evidence and accepted limitations.
 > **Experimental release.** Quill 0.1.0 is a young language implementation;
 > expect rough edges and avoid assuming production readiness.
 
+## Update 2027-01-01 — phase 18: nonblocking net, LSP completion/workspace symbols, MCP impact tools, cache and boundary hardening
+
+Phase-18 work (waves 2–3, on top of the phase-17 release):
+
+- **Nonblocking network primitives:** `net.set_nonblocking`, `net.poll_read`,
+  `net.poll_write`, `net.try_send` and `net.try_recv`; runtime C tests with
+  sanitizers (`tests/security/runtime_net_poll.c`) and Quill-level Result
+  tests (`tests/net_poll_test.quill`); the HTTP example server now uses a
+  `poll`-based event loop.
+- **LSP:** contextual completion after `.` (struct fields, impl and builtin
+  methods, module functions, `self`, chains) and after `import` (workspace
+  module names as quoted edits), `workspace/symbol`, rename, and
+  overlay-aware navigation with UTF-16 positions and bounded workspace scans.
+- **MCP:** `quill_dependencies` (module graph, edges, bounded elementary
+  cycles) and `quill_impact` (reverse-transitive affected modules, changed
+  symbols, conservative textual references), plus bounded load memoization
+  (at most 8 entries, invalidated by re-reading entry and modules).
+- **Boundary hardening:** sealed cache entries with a cross-process lock and
+  bounded pruning; `fmt` atomic writes via `dirfd`-relative rename rejecting
+  swapped ancestors and changed targets; atomic `q_cycle_check_enabled`;
+  runtime tests for JSON depth, NUL paths and TLS pools.
+- Validation on this tree: `scripts/validate.sh --fast` passes all stages with
+  the three expected skips (exit 77); `cargo test --release` 196 passed;
+  `quill test tests/` 36 passed, 3 skipped; security runtime 133/133; build
+  regressions 251/251; security build 35/35; SSG 208/208; apps security 40/40
+  and shared 343/343.
+
 ## Update 2026-12-31 — phase 17: real-model evaluation, hardening, runtime/codegen tuning and clean benchmarks
 
 Phase-17 final evidence. The 5-language suite, Quill-vs-Blood 0.0.26, real
@@ -299,9 +326,10 @@ temperatures are in
   `fmt --json` without writes, an embedded skill bundle (`quill skills`),
   `quill help <cmd>` and a generated project `AGENTS.md`.
 - **Read-only MCP server (`quill mcp`):** line-delimited JSON-RPC 2.0 over
-  stdio with 7 tools (`quill_context`, `quill_check`, `quill_verify`,
-  `quill_symbols`, `quill_ast`, `quill_format`, `quill_skills`), workspace
-  confinement, rejection of absolute paths, `..`, NUL and symlink escapes,
+  stdio with 9 tools (`quill_context`, `quill_check`, `quill_verify`,
+  `quill_symbols`, `quill_ast`, `quill_format`, `quill_skills`,
+  `quill_dependencies`, `quill_impact`), workspace confinement, rejection of
+  absolute paths, `..`, NUL and symlink escapes, bounded load memoization,
   4 MiB request / 1 MiB line limits, deterministic JSON and no subprocess,
   network or write capability.
 - **Red-team hardening:** only a regular `quill.toml` anchors a project root; a

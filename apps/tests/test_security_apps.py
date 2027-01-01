@@ -10,9 +10,11 @@ and checks the shared documented policy:
   * JSON processor trims only ASCII space/tab/CR/LF and folds only ASCII A-Z/a-z;
   * JSON processor accepts -0 as integer 0; rejects lone surrogates, invalid
     UTF-8, NUL in group keys, and over-deep nesting;
-  * NET-05 pins the documented four-worker blocking model: stalled/trickling
-    clients get 408 within the bounded deadline, and four stalled clients delay
-    /health only by a bounded timeout-scaled amount (see apps/http_server/README.md).
+  * NET-05 pins the documented concurrency models: stalled/trickling
+    clients get 408 within the bounded deadline, and four stalled clients
+    delay /health only by a bounded timeout-scaled amount on the blocking
+    C/Rust examples; Quill's nonblocking event loop must still serve a fast
+    request while 128 slow clients are held open (see apps/http_server/README.md).
 
 Usage: python3 apps/tests/test_security_apps.py [impl ...]
 """
@@ -345,6 +347,31 @@ def test_http(impl, binp, rep):
                     pass
         ck("4 stalled clients delay /health bounded", code == 200 and dt < 6.0,
            f"code={code} elapsed={dt:.2f}s")
+
+        # Quill's event loop keeps slow clients in connection state instead of
+        # blocking worker threads, so 128 simultaneous slow clients must not
+        # delay a fast request.
+        if impl == "quill":
+            many = []
+            try:
+                for _ in range(128):
+                    s = socket.create_connection(("127.0.0.1", port), timeout=3.0)
+                    s.sendall(b"GET /health HTTP/1.1\r\nHost: x\r\nX-Fill: ")
+                    many.append(s)
+                time.sleep(0.1)
+                t0 = time.monotonic()
+                code, _ = raw_status(port, b"GET /health HTTP/1.1\r\nHost: x\r\n\r\n",
+                                     timeout=2.0)
+                dt = time.monotonic() - t0
+            finally:
+                for s in many:
+                    try:
+                        s.close()
+                    except OSError:
+                        pass
+            ck("quill serves fast request with 128 slow clients",
+               code == 200 and dt < 1.0,
+               f"code={code} elapsed={dt:.2f}s")
     finally:
         if proc is not None:
             proc.terminate()
