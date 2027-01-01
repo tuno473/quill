@@ -2596,8 +2596,15 @@ later rejects with `E020`; (3) a test cannot import `src/<module>.quill` as
 `skills projects`/`testing` document; (4) `check` takes one file; (5) `fmt`
 leaves one-line minified input unchanged and still reports formatted; (6)
 `test --json` `passed` counts files, not test functions (documented, easy
-to misread). These are open; no claim of agent superiority is made beyond
-this single evaluation.
+to misread). Follow-up (phase 19, after the measured tree): `quill test
+--json <missing>` now emits a `quill-test/1` failure row naming the missing
+path (exit 2); `quill test` builds against the project root so tests can
+import `src/<module>.quill` and `quill check` / `quill test` agree on missing
+imports (`E020`); `quill fmt` prints `ok <file>` when nothing changes.
+Still open: `check` takes one file, `fmt` only indents newlines, and
+`test --json` counts files not test functions. The blind evaluation has not
+been re-run on these fixes; no claim of agent superiority is made beyond
+that single evaluation.
 
 ### 19.8 Validation and limits
 

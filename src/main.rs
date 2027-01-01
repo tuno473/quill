@@ -2938,7 +2938,21 @@ fn cmd_test(args: &[String]) -> i32 {
         }
     }
     if files.is_empty() {
-        eprintln!("error: no tests found (looked in ./tests)");
+        let msg = match target_ref {
+            Some(t) if !t.exists() => format!("no tests found: '{}' does not exist", t.display()),
+            Some(t) => format!("no tests found in '{}'", t.display()),
+            None => "no tests found (looked in ./tests)".to_string(),
+        };
+        if flags.json {
+            let file = target_ref.map(|t| t.to_string_lossy().to_string()).unwrap_or_else(|| "tests".to_string());
+            let row = test_result_json(&file, "fail", 0, Some(&msg));
+            println!(
+                "{{\"schema\":\"quill-test/1\",\"passed\":0,\"failed\":1,\"skipped\":0,\"results\":[{}]}}",
+                row
+            );
+        } else {
+            eprintln!("error: {}", msg);
+        }
         return 2;
     }
     let legacy = env::var("QUILL_BACKEND").as_deref() == Ok("legacy");
@@ -3030,11 +3044,13 @@ fn cmd_test(args: &[String]) -> i32 {
         let transformed = test_source_for(f, &src);
         let stem = f.file_stem().and_then(|s| s.to_str()).unwrap_or("test");
         // Compile next to the original file so relative `import`s resolve, with a
-        // unique name so parallel or nested tests do not collide.
+        // unique name so parallel or nested tests do not collide. The build root
+        // stays the project root so tests can import `src/<module>.quill` and
+        // share the project `.quill` cache like any other entry.
         let dir = f.parent().unwrap_or(Path::new(".")).to_path_buf();
         let tmp_stem = format!(".quill_test_{}_{}", stem, unique_suffix());
         let mut tmp = dir.join(format!("{}.quill", tmp_stem));
-        let mut test_root = dir.clone();
+        let mut test_root = root.clone();
         // BUILD3-01: never write/delete through project-writable `.quill/tests`.
         // Fallback for a read-only source tree, or a test reached through a
         // symlink resolving outside the project root, uses a private temp dir
@@ -3278,7 +3294,11 @@ fn cmd_fmt(args: &[String]) -> i32 {
             written
         );
     } else {
-        println!("formatted {}", rel);
+        if changed {
+            println!("formatted {}", rel);
+        } else {
+            println!("ok {}", rel);
+        }
     }
     0
 }

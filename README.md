@@ -88,6 +88,13 @@ Phase-18 work (waves 2–3, on top of the phase-17 release):
   AI-first evaluation (first run 5/5, error actionability 4/5, JSON fidelity
   3/5, learnability 4/5, loop efficiency 4/5) with open friction on `check`
   imports, `test --json <missing>` and `src/` import resolution from tests.
+- **Phase-19 AI-first follow-up (from the blind evaluation):** `quill test
+  --json <missing>` emits a `quill-test/1` failure row naming the missing
+  path (exit 2; previously plain text with the wrong cause); `quill test`
+  builds temp tests against the project root so `import lib;` resolves
+  `src/lib.quill` and `quill check`/`quill test` agree on imports; `quill
+  fmt` prints `ok <file>` when nothing changed. Tooling tests extended with
+  five regression checks.
 
 ## Update 2026-12-31 — phase 17: real-model evaluation, hardening, runtime/codegen tuning and clean benchmarks
 

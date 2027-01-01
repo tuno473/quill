@@ -486,10 +486,11 @@ claims of a fix.
   actionability 4/5, machine-readable fidelity 3/5, self-contained
   learnability 4/5, loop efficiency 4/5. Tasks passed: `hello, quill` +
   `sum=55` in 3 commands; `count_even(xs)` with 3 tests passed.
-- [ ] Fix blind-evaluation friction: `quill test --json nope.quill` ignores
-  JSON mode and reports the wrong cause; `quill check --json` exits 0 on a
-  missing import (`test` reports `E020`); tests cannot import `<src>/<mod>.quill`
-  as documented; `check` takes one file; `fmt` leaves one-line minified files
-  unchanged while reporting formatted; `test --json` counts files not test
-  functions.
+- [x] Fix blind-evaluation friction (phase 19): `quill test --json nope.quill`
+  emits a `quill-test/1` failure row naming the missing path (exit 2);
+  `quill test` builds against the project root so `import lib;` resolves
+  `src/lib.quill` and `check`/`test` agree on missing imports (`E020` both);
+  `quill fmt` prints `ok <file>` when nothing changes. Remaining: `check`
+  still takes one file; `fmt` still only indents newlines (now truthful);
+  `test --json` still counts files, not test functions (documented).
 - [ ] Re-run the blind evaluation after those fixes.

@@ -112,6 +112,8 @@ would be needed. `--json` prints:
 
 `changed` is true when formatting would alter the file. `written` is true
 only when the file was actually rewritten; it is always false with `--check`.
+Without `--check` and `--json`, human mode prints `formatted <file>` when the
+file changed and `ok <file>` when it was already formatted.
 Only `.quill` files are formatted. Source is parsed before formatting; a parse
 failure exits 1 and, with `--json`, emits NDJSON diagnostics. Exit 1 on
 read/parse/format/write failure, 2 on usage.
@@ -119,8 +121,10 @@ read/parse/format/write failure, 2 on usage.
 ### 4.5 `quill test [file|dir] [--json]`
 
 When tests are found, `--json` prints a single valid JSON object on stdout (no
-mixed lines). When no tests are found, it prints an error to stderr and exits
-2 with no JSON object:
+mixed lines). When no tests are found and `--json` is passed, it still prints
+a `quill-test/1` object with one `fail` row (`tests: 0`) whose `message` names
+the missing target or empty directory, and exits 2; without `--json` it prints
+an error to stderr and exits 2:
 
 ```text
 {"schema":"quill-test/1","passed":N,"failed":N,"skipped":N,
@@ -136,6 +140,9 @@ mixed lines). When no tests are found, it prints an error to stderr and exits
 - Without a target, an empty `tests/` directory falls back to `src/main.quill`
   when it exists: a file with `main` runs as a program, otherwise its `test_*`
   functions run through the harness.
+- Test files build against the project root, so `import lib;` resolves
+  `src/lib.quill` (and modules beside the test file) exactly as `quill check`
+  does on the same file.
 - Exit 0 when nothing failed, 1 when a test failed, 2 when no tests are found
   or usage is invalid.
 

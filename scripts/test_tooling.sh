@@ -1260,6 +1260,70 @@ else
     bad "test --json build failure (rc=$rc): $out"
 fi
 
+mkdir -p testimport/src testimport/tests
+printf '[package]\nname = "testimport"\nversion = "0.1.0"\n' > testimport/quill.toml
+printf 'fn main() {}\n' > testimport/src/main.quill
+cat > testimport/src/lib.quill <<'QEOF'
+fn count_even(xs: [int]) -> int {
+    var count = 0;
+    for x in xs {
+        if x % 2 == 0 {
+            count += 1;
+        }
+    }
+    return count;
+}
+QEOF
+cat > testimport/tests/count_even_test.quill <<'QEOF'
+import lib;
+fn test_count_even() {
+    assert(lib.count_even([1, 2, 3, 4]) == 2);
+}
+QEOF
+out="$(cd testimport && run_bounded "$Q" test --json tests/count_even_test.quill 2>/dev/null)"; rc=$?
+if [ $rc -eq 0 ] && printf '%s' "$out" | grep -q '"passed":1' \
+    && printf '%s' "$out" | grep -q '"tests":1' \
+    && ! ls -a testimport/tests | grep -q '\.quill_test_'; then
+    pass "test imports src/<module>.quill and leaves no temp file"
+else
+    bad "test src import (rc=$rc): $out"
+fi
+out="$(cd testimport && run_bounded "$Q" check --json tests/count_even_test.quill 2>/dev/null)"; rc=$?
+if [ $rc -eq 0 ] && [ -z "$out" ]; then
+    pass "check agrees with test on resolvable src/ imports"
+else
+    bad "check src import (rc=$rc): $out"
+fi
+cat > testimport/tests/missing_test.quill <<'QEOF'
+import nosuch;
+fn test_x() {
+}
+QEOF
+out_check="$(cd testimport && run_bounded "$Q" check --json tests/missing_test.quill 2>/dev/null)"; rc_c=$?
+out_test="$(cd testimport && run_bounded "$Q" test --json tests/missing_test.quill 2>/dev/null)"; rc_t=$?
+if [ $rc_c -eq 1 ] && [ $rc_t -eq 1 ] \
+    && printf '%s' "$out_check" | grep -q 'E020' \
+    && printf '%s' "$out_test" | grep -q 'E020'; then
+    pass "check and test both reject a missing import"
+else
+    bad "missing import consistency (check rc=$rc_c: $out_check; test rc=$rc_t: $out_test)"
+fi
+out="$(cd testimport && run_bounded "$Q" test --json nope.quill 2>/dev/null)"; rc=$?
+if [ $rc -eq 2 ] && printf '%s' "$out" | grep -q '"schema":"quill-test/1"' \
+    && printf '%s' "$out" | grep -q 'nope.quill' \
+    && printf '%s' "$out" | grep -q 'does not exist'; then
+    pass "test --json missing target reports the path in JSON"
+else
+    bad "test --json missing target (rc=$rc): $out"
+fi
+run_bounded "$Q" fmt testimport/tests/count_even_test.quill >/dev/null 2>&1
+out="$(run_bounded "$Q" fmt testimport/tests/count_even_test.quill 2>&1)"; rc=$?
+if [ $rc -eq 0 ] && [ "$out" = "ok tests/count_even_test.quill" ]; then
+    pass "fmt reports ok when the file is already formatted"
+else
+    bad "fmt unchanged message (rc=$rc): $out"
+fi
+
 if [ $fail -ne 0 ]; then
     echo "FAIL tooling tests"
     exit 1
