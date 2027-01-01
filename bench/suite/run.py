@@ -22,7 +22,7 @@ RESULTS_DIR = os.path.join(SUITE, "results")
 QUILL = os.path.join(ROOT, "target", "release", "quill")
 
 COMPILER_FLAGS = {
-    "quill": "--release (-std=c11 -O3 -DNDEBUG; runtime-only LTO: -flto=thin for clang, -flto for gcc)",
+    "quill": "--release (-std=c11 -O3 -DNDEBUG; clang ThinLTO across runtime and user modules: -flto=thin; gcc runtime-only -flto)",
     "c": "gcc -std=c11 -D_POSIX_C_SOURCE=200809L -O3 -lm; -fwrapv on scalar workloads",
     "cpp": "g++ -std=c++20 -O3; -fwrapv on scalar workloads",
     "rust": "rustc -O; -C overflow-checks=off on scalar workloads",
@@ -73,7 +73,9 @@ def compiler_flags(cc_choice=None):
     chosen = selected_compilers(cc_choice)
     lto = "-flto=thin" if "clang" in os.path.basename(chosen["quill"]).lower() else "-flto"
     return {
-        "quill": f"--release ({chosen['quill']} -std=c11 -O3 -DNDEBUG; runtime-only LTO: {lto})",
+        "quill": f"--release ({chosen['quill']} -std=c11 -O3 -DNDEBUG; "
+        + ("ThinLTO across runtime and user modules" if "clang" in os.path.basename(chosen["quill"]).lower() else "runtime-only LTO")
+        + f": {lto})",
         "c": f"{chosen['c']} -std=c11 -D_POSIX_C_SOURCE=200809L -O3 -lm; -fwrapv on scalar workloads",
         "cpp": f"{chosen['cpp']} -std=c++20 -O3; -fwrapv on scalar workloads",
         "rust": "rustc -O; -C overflow-checks=off on scalar workloads",
