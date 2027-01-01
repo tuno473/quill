@@ -502,6 +502,7 @@ claims of a fix.
   keeps the OS cause for unreadable files; `skills --json` reports unknown
   references/flags as `quill-skills/1` `ok:false` JSON (exit 2); bundled
   `cli`/`testing`/`language` references match the current behavior; tooling
-  tests cover all three. Remaining: `check` takes one file, `fmt` takes one
-  file and only indents newlines, `context` omits modules unreachable from
-  the entry, `test --json` counts files not test functions.
+  tests cover all three. `scripts/validate.sh --fast` passed on `3422502`
+  with the 3 expected skips (exit 77). Remaining: `check` takes one file,
+  `fmt` takes one file and only indents newlines, `context` omits modules
+  unreachable from the entry, `test --json` counts files not test functions.
