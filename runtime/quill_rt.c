@@ -6614,6 +6614,9 @@ static QArr *q_net_poll_impl(QArr *fds, int64_t timeout_ms, bool want_write) {
             rc = -1;
             break;
         }
+        if (sr == 0 && timeout_ms >= 0 && q_clock_ms() - start < timeout_ms) {
+            continue;
+        }
         if (sr == 0) { rc = 0; break; }
         for (size_t j = 0; j < m; j++) {
             pfds[j].revents = 0;
@@ -6635,6 +6638,8 @@ static QArr *q_net_poll_impl(QArr *fds, int64_t timeout_ms, bool want_write) {
                 attempts++;
                 continue;
             }
+        } else if (rc == 0 && timeout_ms >= 0 && q_clock_ms() - start < timeout_ms) {
+            continue;
         }
         break;
 #else
@@ -6644,6 +6649,8 @@ static QArr *q_net_poll_impl(QArr *fds, int64_t timeout_ms, bool want_write) {
                 attempts++;
                 continue;
             }
+        } else if (rc == 0 && timeout_ms >= 0 && q_clock_ms() - start < timeout_ms) {
+            continue;
         }
         break;
 #endif

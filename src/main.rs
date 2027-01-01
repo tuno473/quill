@@ -1628,6 +1628,7 @@ mod atomic_ffi {
     }
 
     pub const O_WRONLY: c_int = 1;
+    pub const O_RDWR: c_int = 2;
     #[cfg(target_os = "linux")]
     pub const O_CREAT: c_int = 0o100;
     #[cfg(not(target_os = "linux"))]
@@ -1692,10 +1693,13 @@ fn write_atomic_dirfd(
 
     // Refuse to replace a symlink or non-regular destination, and (for fmt)
     // verify the directory entry still names the file we opened for reading.
-    let flags = 0 | crate::cache::O_NOFOLLOW | crate::cache::O_NONBLOCK | crate::cache::O_CLOEXEC;
+    // The expected (fmt) case writes through the verified fd instead of
+    // renameat, so a path swapped after the check can never be overwritten.
+    let flags = crate::cache::O_NOFOLLOW | crate::cache::O_NONBLOCK | crate::cache::O_CLOEXEC
+        | if expected.is_some() { atomic_ffi::O_RDWR } else { 0 };
     let check_fd = unsafe { atomic_ffi::openat(dirfd, cname.as_ptr(), flags) };
     if check_fd >= 0 {
-        let f = unsafe { fs::File::from_raw_fd(check_fd) };
+        let mut f = unsafe { fs::File::from_raw_fd(check_fd) };
         let md = f
             .metadata()
             .map_err(|e| format!("cannot inspect {}: {}", path.display(), e))?;
@@ -1709,6 +1713,10 @@ fn write_atomic_dirfd(
             if exp.dev() != md.dev() || exp.ino() != md.ino() {
                 return Err(format!("refusing to replace changed target {}", path.display()));
             }
+            if let Err(e) = f.write_all(bytes).and_then(|_| f.set_len(bytes.len() as u64)) {
+                return Err(format!("cannot write {}: {}", path.display(), e));
+            }
+            return Ok(());
         }
     } else {
         let err = std::io::Error::last_os_error();

@@ -373,6 +373,9 @@ const MAX_HEADER_LINE_BYTES: usize = 8 * 1024;
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_MODULE_BYTES: u64 = 16 * 1024 * 1024;
+// Cumulative source budget for one workspace/symbol request; files are
+// streamed one at a time so peak memory stays near one file plus results.
+const MAX_WORKSPACE_SYMBOL_BYTES: u64 = 64 * 1024 * 1024;
 
 fn protocol_err(msg: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg)
@@ -2853,44 +2856,61 @@ fn workspace_symbols_json(
     query: &str,
 ) -> String {
     let root_canon = canonical_key(root);
-    let mut sources: BTreeMap<PathBuf, (String, Option<String>)> = BTreeMap::new();
-    let mut open_by_path: BTreeMap<PathBuf, &Doc> = BTreeMap::new();
+    let mut candidates: BTreeMap<PathBuf, Option<&Doc>> = BTreeMap::new();
     for d in docs.values() {
         let key = canonical_key(&d.path);
-        match open_by_path.get(&key) {
-            Some(prev) if prev.uri <= d.uri => {}
-            _ => {
-                open_by_path.insert(key, d);
+        if key.starts_with(&root_canon) {
+            match candidates.get(&key) {
+                Some(Some(prev)) if prev.uri <= d.uri => {}
+                _ => {
+                    candidates.insert(key, Some(d));
+                }
             }
         }
     }
-    for (path, d) in open_by_path {
-        if path.starts_with(&root_canon) {
-            sources.insert(path, (d.text.clone(), Some(d.uri.clone())));
-        }
-    }
     for p in workspace_quill_files(&root_canon) {
-        if sources.contains_key(&p) {
-            continue;
-        }
-        let text = match overlay.get(&p) {
-            Some(t) => Some(t.clone()),
-            None => read_source_safe(&p, &root_canon).ok().map(|(_, t)| t),
-        };
-        if let Some(t) = text {
-            sources.insert(p, (t, None));
-        }
+        candidates.entry(p).or_insert(None);
     }
     let q = query.to_lowercase();
     let mut results: Vec<(PathBuf, usize, String)> = Vec::new();
-    for (idx, (path, (text, open_uri))) in sources.into_iter().enumerate() {
+    let mut remaining = MAX_WORKSPACE_SYMBOL_BYTES;
+    for (idx, (path, open_doc)) in candidates.into_iter().enumerate() {
         if idx >= 500 {
             break;
         }
+        let (text, uri) = match open_doc {
+            Some(d) => {
+                let len = d.text.len() as u64;
+                if len > remaining {
+                    continue;
+                }
+                remaining -= len;
+                (d.text.clone(), d.uri.clone())
+            }
+            None => match overlay.get(&path) {
+                Some(t) => {
+                    let len = t.len() as u64;
+                    if len > remaining {
+                        continue;
+                    }
+                    remaining -= len;
+                    (t.clone(), path_to_uri(&path))
+                }
+                None => {
+                    let limit = remaining.min(MAX_MODULE_BYTES);
+                    match read_source_safe_limited(&path, &root_canon, limit) {
+                        Ok((_, t)) => {
+                            remaining -= t.len() as u64;
+                            (t, path_to_uri(&path))
+                        }
+                        Err(_) => continue,
+                    }
+                }
+            },
+        };
         let Ok(prog) = crate::lex_and_parse(&text, &path.to_string_lossy()) else {
             continue;
         };
-        let uri = open_uri.unwrap_or_else(|| path_to_uri(&path));
         let mut decls: Vec<(usize, String, u8)> = Vec::new();
         for f in &prog.fns {
             decls.push((f.span.start, f.name.clone(), 12));
@@ -2935,6 +2955,10 @@ struct ModuleText {
 // regular-file-only fstat, nlink == 1 on Unix, 16 MiB cap before reading, and
 // confirmation that the opened fd resolves inside the canonical root.
 fn read_source_safe(path: &Path, root: &Path) -> io::Result<(PathBuf, String)> {
+    read_source_safe_limited(path, root, MAX_MODULE_BYTES)
+}
+
+fn read_source_safe_limited(path: &Path, root: &Path, max_bytes: u64) -> io::Result<(PathBuf, String)> {
     let md = std::fs::symlink_metadata(path)?;
     if md.file_type().is_symlink() || !md.is_file() {
         return Err(protocol_err("refusing non-regular or symbolic link source"));
@@ -2962,7 +2986,7 @@ fn read_source_safe(path: &Path, root: &Path) -> io::Result<(PathBuf, String)> {
             return Err(protocol_err("refusing hard-linked source"));
         }
     }
-    if fmd.len() > MAX_MODULE_BYTES {
+    if fmd.len() > max_bytes {
         return Err(protocol_err("refusing oversized source"));
     }
     let root_canon = canonical_key(root);
@@ -2981,8 +3005,8 @@ fn read_source_safe(path: &Path, root: &Path) -> io::Result<(PathBuf, String)> {
         return Err(protocol_err("refusing source outside project root"));
     }
     let mut buf = Vec::new();
-    (&mut file).take(MAX_MODULE_BYTES + 1).read_to_end(&mut buf)?;
-    if buf.len() as u64 > MAX_MODULE_BYTES {
+    (&mut file).take(max_bytes + 1).read_to_end(&mut buf)?;
+    if buf.len() as u64 > max_bytes {
         return Err(protocol_err("refusing oversized source"));
     }
     let text = String::from_utf8(buf).map_err(|_| protocol_err("refusing non-UTF-8 source"))?;
@@ -4383,6 +4407,9 @@ mod tests {
         let (real, text) = read_source_safe(&inside, &root).unwrap();
         assert_eq!(real, std::fs::canonicalize(&inside).unwrap());
         assert_eq!(text, "fn ok() -> int { return 1; }\n");
+        let len = text.len() as u64;
+        assert!(read_source_safe_limited(&inside, &root, len).is_ok());
+        assert!(read_source_safe_limited(&inside, &root, len - 1).is_err());
 
         let outside = TempDir::new("outside");
         let secret = write_file(&outside.0, "secret.quill", "fn leak_symbol() {}\n");
