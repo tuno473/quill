@@ -206,29 +206,26 @@ summarized in [docs/PERFORMANCE_REPORT.md](docs/PERFORMANCE_REPORT.md) §19:
 
 - **Versus C/C++/Rust/Go**: Quill had the lowest median on **6/10** workloads
   and lowest-or-equal peak RSS on **10/10**.
-- **Re-measured at `a6007af`** (clean tree): `bench/suite/results/phase19.json`
-  again shows 6/10 lowest medians and 10/10 lowest-or-equal RSS versus
-  C/C++/Rust/Go; losses are `mem_rc`, `containers`, `scalar_mul_mod` and
-  `scalar_branch`.
-- **Versus Blood 0.0.30**: Quill won **5/10** workloads (`scalar` was a tie),
-  had lower RSS on 4/10, compiled faster on 9/10 and produced smaller
-  binaries. Re-measured at `5707b5f` (`bench/blood/results/phase19.json`):
-  Quill wins **6/10**; Blood wins `startup`, `json_rt`, `scalar_neg_div` and
-  `scalar_branch`; Quill RSS is lowest-or-equal on 5/10.
-- **Versus Rattle 0.1.0-preview.4**: Quill won **6/10** workloads; Rattle won
-  `startup`, `mem_rc`, `containers` and narrowly `str_ops`, and had lower RSS
-  on all 10. The `startup` gap is mainly linking: Rattle ships a `static-pie`
-  binary while Quill is a dynamic PIE like a typical C binary; `mem_rc`
-  reflects ownership drops versus Quill's atomic RC. Re-measured at
-  `5707b5f` (`bench/rattle/results/phase19.json`): Quill wins **6/10**, Rattle
-  keeps the same four wins and lower RSS on 10/10.
+- **Re-measured at `1091664`** (clean tree, 15 rounds, cooling pause 80 °C):
+  `bench/suite/results/phase20.json` shows **6/10** lowest medians and 10/10
+  lowest-or-equal RSS versus C/C++/Rust/Go; losses are `mem_rc`, `containers`,
+  `scalar_mul_mod` and `scalar_branch`.
+- **Versus Blood 0.0.30**: Quill won **5/10** workloads at phase 18. At
+  `1091664` (`bench/blood/results/phase20.json`): Quill wins **6/10**; Blood
+  wins `scalar`, `json_rt`, `scalar_neg_div` and `scalar_branch`; Quill RSS is
+  lowest-or-equal on 5/10.
+- **Versus Rattle 0.1.0-preview.4**: Quill won **6/10** workloads at phase 18;
+  Rattle ships a `static-pie` binary (explaining most of the `startup` gap)
+  and its ownership drops beat Quill's atomic RC on `mem_rc`. At `1091664`
+  (`bench/rattle/results/phase20.json`): Quill wins **7/10**, Rattle wins
+  `startup`, `mem_rc` and `containers`, and Rattle RSS is lower on 10/10.
 - **Zero 0.21.2**: only a flow probe was measured (`test`, `verify`, `audit`
   and MCP tool count), not the full performance suite.
 
 These are per-host measurements, not a general superiority claim. Open
-performance gaps include `startup`, `json_rt`, `scalar_neg_div` and
-`scalar_branch` versus Blood, and `startup`, `mem_rc`, `containers` and
-`str_ops` versus Rattle.
+performance gaps include `scalar`, `json_rt`, `scalar_neg_div` and
+`scalar_branch` versus Blood, and `startup`, `mem_rc` and `containers` versus
+Rattle.
 
 ## Testing and validation
 
@@ -248,15 +245,17 @@ Quill tests, sanitizer/security suites, apps/SSG tests, cross-compile, tooling
 and feature tests, then fuzzing, mutation testing and benchmarks. It exits `77`
 with `VALIDATION INCOMPLETE` when any prerequisite is skipped (for example
 `validate.sh --fast` skips fuzzing/mutation/benchmarks). On the primary
-validated environment, full `scripts/validate.sh` passed on `442d99b` with
-`VALIDATION OK` (exit 0), including ASan/UBSan/LSan, TSan, security suites,
-apps/SSG, fuzzing, mutation testing and benchmarks; `cargo test --release`
-reported 197 passed/1 ignored and `quill test tests/` 36 passed/3 skipped.
-The sanitized log is archived at `docs/evidence/validation_442d99b.log` with a
-SHA-256 sidecar. The 5-language matrix was re-measured at `a6007af`;
-Blood/Rattle were re-measured on the clean tree at `5707b5f`
-(`bench/{blood,rattle}/results/phase19.json`). Zero remains a workflow probe
-only (see `docs/PERFORMANCE_REPORT.md` §19).
+validated environment, full `scripts/validate.sh` passed on the candidate code
+commit `1091664` with `VALIDATION OK` (exit 0, 35 PASS, 0 SKIP), including
+ASan/UBSan/LSan, TSan, security suites, apps/SSG, fuzzing, mutation testing and
+benchmarks; `cargo test --release` reported 197 passed/1 ignored and
+`quill test tests/` 36 passed/3 skipped. The sanitized log with commit,
+toolchain and binary hash is archived at
+`docs/evidence/validation_1091664.log` with a SHA-256 sidecar.
+The 5-language matrix, Blood and Rattle comparisons and the scripted agent
+evaluation were re-measured on the clean tree at `1091664`
+(`bench/*/results/phase20.json`). Zero remains a workflow probe only (see
+`docs/PERFORMANCE_REPORT.md` §19).
 
 ## Repository layout
 

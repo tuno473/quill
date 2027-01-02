@@ -1,0 +1,2465 @@
+{
+  "meta": {
+    "timestamp": "2027-01-02T01:30:37Z",
+    "git_commit": "109166488a3c7d1acaad00919232c2e373882fca",
+    "source": {
+      "git_commit": "109166488a3c7d1acaad00919232c2e373882fca",
+      "git_tree": "735773bcbf17f031cb362af38330f75fe9c2d800",
+      "worktree_sha256": "5dc7259ef0480d6ad6b53a0aa137dedbb04e31c7d738129a8f91438dcefa26de",
+      "worktree_dirty": false,
+      "dirty_paths": 0
+    },
+    "platform": "Linux-7.3.10-2-ai-hw-x86_64-with-glibc2.44",
+    "machine": "x86_64",
+    "os_release": {
+      "ID": "cachyos",
+      "PRETTY_NAME": "CachyOS"
+    },
+    "libc": "glibc 2.44",
+    "kernel": "7.3.10-2-ai-hw",
+    "hardware": {
+      "cpu_model": "11th Gen Intel(R) Core(TM) i5-11400H @ 2.70GHz",
+      "cpu_count": 12,
+      "mem_total_kib": 16102168,
+      "kernel": "7.3.10-2-ai-hw"
+    },
+    "loadavg_start": [
+      1.4,
+      1.39,
+      1.46
+    ],
+    "cpu_control": {
+      "governor": "powersave",
+      "energy_performance_preference": "performance",
+      "scaling_driver": "intel_pstate",
+      "cpu_max_freq_khz": 4500000
+    },
+    "rounds": 15,
+    "warmup": 3,
+    "statistics": {
+      "primary": "median",
+      "ci95": "exact distribution-free order-statistic interval for the median",
+      "rounds_ci95_coverage": 0.964844
+    },
+    "taskset": null,
+    "cool_below_c": 80.0,
+    "cool_timeout_s": 300.0,
+    "thermal_gate_c": 95.0,
+    "cc_override": null,
+    "selected_compilers": {
+      "quill": "clang",
+      "c": "clang",
+      "cpp": "clang++"
+    },
+    "order": {
+      "seed": 20261230,
+      "algorithm": "ABBA/BAAB randomized pairs",
+      "workload_order": [
+        "startup",
+        "scalar",
+        "mem_rc",
+        "containers",
+        "str_ops",
+        "json_rt",
+        "scalar_mod_var",
+        "scalar_mul_mod",
+        "scalar_neg_div",
+        "scalar_branch"
+      ]
+    },
+    "quill_flags": "--release (clang -std=c11 -O3 -DNDEBUG; ThinLTO across runtime and user modules: -flto=thin); no --native",
+    "quill_target": "default portable x86-64 (no --native)",
+    "quill_cc": "clang",
+    "quill_cc_version": "clang version 23.1.5",
+    "rattle_flags": "build.sh (rattle build --unproved) -O3 against prebuilt std; no proofs checked; scalar workloads use wrapping_*; #[dialect(Rust)] for drop semantics",
+    "scalar_overflow_policy": "64-bit signed two's-complement wrapping on scalar workloads: Quill explicit wrapping_*, Rattle wrapping_*, Blood @overflow(wrap), C/C++ -fwrapv, Rust -C overflow-checks=off, Go native; division checks stay per language",
+    "rattle_target": "x86_64-linux (default)",
+    "quill_version": "quill 0.1.0",
+    "rattle_version": "rattle 0.1.0-preview.4 (commit 9e57822798fe1ee3dd8db771fc9cd88ac631c053, target x86_64-linux)",
+    "compilers": {
+      "quill": "quill 0.1.0",
+      "rattle": "rattle 0.1.0-preview.4 (commit 9e57822798fe1ee3dd8db771fc9cd88ac631c053, target x86_64-linux)",
+      "selected": {
+        "quill_cc": {
+          "command": "clang",
+          "version": "clang version 23.1.5"
+        }
+      },
+      "cc": "cc (GCC) 16.2.1 20260810",
+      "gcc": "gcc (GCC) 16.2.1 20260810",
+      "clang": "clang version 23.1.5"
+    },
+    "binaries": {
+      "quill_compiler": {
+        "path": "target/release/quill",
+        "sha256": "0bccc0d5759dbb13bbbce1e1c7bc9a57663639032dbf9953ef64ce4b42cb4868"
+      },
+      "rattle_compiler": {
+        "path": "<rattle-dir>/rattle",
+        "sha256": "92172bca5632c6940f13a93da7af946df35c637191c1d41e501b0d5a80ff3570"
+      }
+    }
+  },
+  "workloads": {
+    "startup": {
+      "quill": {
+        "compiler": "clang",
+        "binary_bytes": 16272,
+        "binary_sha256": "62d303b6b22470bdb64712f7babaacd7ca8ad0f4278e535d0d06634625f30a4c",
+        "build_ms": 97.06,
+        "samples_ms": [
+          0.301,
+          0.33,
+          0.375,
+          0.315,
+          0.321,
+          0.316,
+          0.319,
+          0.336,
+          0.313,
+          0.321,
+          0.323,
+          0.382,
+          0.3,
+          0.32,
+          0.402
+        ],
+        "rss_kib": [
+          1816,
+          1816,
+          1816,
+          1816,
+          1812,
+          1816,
+          1816,
+          1816,
+          1816,
+          1816,
+          1816,
+          1816,
+          1816,
+          1816,
+          1816
+        ],
+        "median_ms": 0.321,
+        "median_ci95_ms": [
+          0.315,
+          0.336
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 0.332,
+        "min_ms": 0.3,
+        "max_ms": 0.402,
+        "iqr_ms": 0.021,
+        "stdev_ms": 0.03,
+        "ci95_ms": [
+          0.315,
+          0.336
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          0.315,
+          0.348
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1816,
+        "stdout": "ok"
+      },
+      "rattle": {
+        "compiler": "rattle",
+        "binary_bytes": 82280,
+        "binary_sha256": "eaf7be0a561d3d79addf58329654ea196157df8abdd5f6a7f6a5e8d2773ed0a2",
+        "build_ms": 90.14,
+        "samples_ms": [
+          0.117,
+          0.097,
+          0.103,
+          0.121,
+          0.115,
+          0.109,
+          0.105,
+          0.097,
+          0.106,
+          0.106,
+          0.097,
+          0.115,
+          0.106,
+          0.11,
+          0.115
+        ],
+        "rss_kib": [
+          1688,
+          1592,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688
+        ],
+        "median_ms": 0.106,
+        "median_ci95_ms": [
+          0.103,
+          0.115
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 0.108,
+        "min_ms": 0.097,
+        "max_ms": 0.121,
+        "iqr_ms": 0.012,
+        "stdev_ms": 0.008,
+        "ci95_ms": [
+          0.103,
+          0.115
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          0.104,
+          0.112
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1688,
+        "stdout": "ok"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 800000,
+          "median": 3296869.0,
+          "max": 3978574
+        },
+        "package_temp_c": {
+          "min": 80.0,
+          "median": 80.0,
+          "max": 80.0
+        },
+        "loadavg_1m": {
+          "min": 1.4,
+          "median": 1.4,
+          "max": 1.4
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 12713977923960689597,
+        "warmup": [
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ]
+        ],
+        "rounds": [
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "quill",
+            "rattle"
+          ]
+        ]
+      },
+      "cool_before_c": 80.0
+    },
+    "scalar": {
+      "quill": {
+        "compiler": "clang",
+        "binary_bytes": 16448,
+        "binary_sha256": "5c6e3d90efbb2ee2b204b0bbcfedb82184e6f519f18f0cafb1a575ead7b38257",
+        "build_ms": 98.81,
+        "samples_ms": [
+          76.323,
+          76.706,
+          76.187,
+          75.546,
+          76.057,
+          75.93,
+          76.545,
+          76.249,
+          75.603,
+          75.847,
+          76.0,
+          76.174,
+          75.642,
+          77.672,
+          75.862
+        ],
+        "rss_kib": [
+          1944,
+          1940,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944
+        ],
+        "median_ms": 76.057,
+        "median_ci95_ms": [
+          75.847,
+          76.323
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 76.156,
+        "min_ms": 75.546,
+        "max_ms": 77.672,
+        "iqr_ms": 0.476,
+        "stdev_ms": 0.534,
+        "ci95_ms": [
+          75.847,
+          76.323
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          75.86,
+          76.452
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944,
+        "stdout": "599999994 5702887"
+      },
+      "rattle": {
+        "compiler": "rattle",
+        "binary_bytes": 91312,
+        "binary_sha256": "7d8c1d0e0377dc2a8ddd090238c63bc03689051b81fdb1fb68462ac88e0ef1c7",
+        "build_ms": 118.43,
+        "samples_ms": [
+          155.904,
+          155.489,
+          157.057,
+          155.423,
+          155.254,
+          156.155,
+          155.506,
+          155.22,
+          155.531,
+          155.162,
+          157.577,
+          155.755,
+          156.021,
+          155.404,
+          157.355
+        ],
+        "rss_kib": [
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1684,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1684,
+          1684,
+          1688
+        ],
+        "median_ms": 155.531,
+        "median_ci95_ms": [
+          155.404,
+          156.155
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 155.921,
+        "min_ms": 155.162,
+        "max_ms": 157.577,
+        "iqr_ms": 0.751,
+        "stdev_ms": 0.789,
+        "ci95_ms": [
+          155.404,
+          156.155
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          155.484,
+          156.358
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1688,
+        "stdout": "599999994 5702887"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 793915,
+          "median": 2119244.0,
+          "max": 4519480
+        },
+        "package_temp_c": {
+          "min": 73.0,
+          "median": 85.0,
+          "max": 94.0
+        },
+        "loadavg_1m": {
+          "min": 1.37,
+          "median": 1.37,
+          "max": 1.4
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 6769611778864273566,
+        "warmup": [
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "quill",
+            "rattle"
+          ]
+        ],
+        "rounds": [
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "quill",
+            "rattle"
+          ]
+        ]
+      },
+      "cool_before_c": 80.0
+    },
+    "mem_rc": {
+      "quill": {
+        "compiler": "clang",
+        "binary_bytes": 26640,
+        "binary_sha256": "5be61c98f0610305c346981b4e86ed1e50cb858ca05af2cfedd9044dfb5fc75a",
+        "build_ms": 152.72,
+        "samples_ms": [
+          6.295,
+          6.166,
+          6.261,
+          6.244,
+          6.711,
+          6.256,
+          6.267,
+          6.247,
+          6.416,
+          7.272,
+          6.233,
+          6.262,
+          6.032,
+          6.05,
+          6.759
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1936,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1908,
+          1944,
+          1944
+        ],
+        "median_ms": 6.261,
+        "median_ci95_ms": [
+          6.233,
+          6.416
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 6.365,
+        "min_ms": 6.032,
+        "max_ms": 7.272,
+        "iqr_ms": 0.183,
+        "stdev_ms": 0.321,
+        "ci95_ms": [
+          6.233,
+          6.416
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          6.187,
+          6.543
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944,
+        "stdout": "8"
+      },
+      "rattle": {
+        "compiler": "rattle",
+        "binary_bytes": 136576,
+        "binary_sha256": "b1596e7c9eab94597ee5fd0c440d8429ebcf600180a408f5c0e4a98f73a3a3ca",
+        "build_ms": 115.17,
+        "samples_ms": [
+          1.614,
+          1.651,
+          1.932,
+          1.725,
+          2.22,
+          1.731,
+          1.789,
+          1.858,
+          1.924,
+          1.913,
+          2.952,
+          1.902,
+          1.906,
+          1.928,
+          1.738
+        ],
+        "rss_kib": [
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1680,
+          1684,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688
+        ],
+        "median_ms": 1.902,
+        "median_ci95_ms": [
+          1.731,
+          1.928
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 1.919,
+        "min_ms": 1.614,
+        "max_ms": 2.952,
+        "iqr_ms": 0.197,
+        "stdev_ms": 0.322,
+        "ci95_ms": [
+          1.731,
+          1.928
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          1.741,
+          2.097
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1688,
+        "stdout": "8"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 798079,
+          "median": 1996359.0,
+          "max": 4265105
+        },
+        "package_temp_c": {
+          "min": 77.0,
+          "median": 77.0,
+          "max": 77.0
+        },
+        "loadavg_1m": {
+          "min": 1.37,
+          "median": 1.37,
+          "max": 1.37
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 17601830280451637894,
+        "warmup": [
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ]
+        ],
+        "rounds": [
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "quill",
+            "rattle"
+          ]
+        ]
+      },
+      "cool_before_c": 77.0
+    },
+    "containers": {
+      "quill": {
+        "compiler": "clang",
+        "binary_bytes": 31112,
+        "binary_sha256": "6454370b7db52855ee412e2e0e6fbb19898f8d38d226f0ef82ceaa53b02d2ef8",
+        "build_ms": 177.74,
+        "samples_ms": [
+          16.04,
+          15.354,
+          16.203,
+          15.824,
+          17.118,
+          15.652,
+          15.729,
+          16.102,
+          15.989,
+          15.606,
+          15.779,
+          16.798,
+          16.081,
+          16.133,
+          15.642
+        ],
+        "rss_kib": [
+          2072,
+          2072,
+          2072,
+          2072,
+          2072,
+          2072,
+          2072,
+          2072,
+          2068,
+          2072,
+          2072,
+          2072,
+          2072,
+          2072,
+          2072
+        ],
+        "median_ms": 15.989,
+        "median_ci95_ms": [
+          15.652,
+          16.133
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 16.003,
+        "min_ms": 15.354,
+        "max_ms": 17.118,
+        "iqr_ms": 0.481,
+        "stdev_ms": 0.458,
+        "ci95_ms": [
+          15.652,
+          16.133
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          15.75,
+          16.257
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 2072,
+        "stdout": "3999999999879 60 16 1000 2000001"
+      },
+      "rattle": {
+        "compiler": "rattle",
+        "binary_bytes": 148440,
+        "binary_sha256": "8e6dd7a3a84cd926de365b0c8bc63f68f1b210ee45931cb4631664ecda40b36a",
+        "build_ms": 169.16,
+        "samples_ms": [
+          12.3,
+          12.459,
+          12.196,
+          12.306,
+          12.183,
+          12.11,
+          12.394,
+          12.314,
+          12.321,
+          12.256,
+          12.239,
+          12.481,
+          13.173,
+          12.24,
+          12.128
+        ],
+        "rss_kib": [
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688
+        ],
+        "median_ms": 12.3,
+        "median_ci95_ms": [
+          12.196,
+          12.394
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 12.34,
+        "min_ms": 12.11,
+        "max_ms": 13.173,
+        "iqr_ms": 0.198,
+        "stdev_ms": 0.254,
+        "ci95_ms": [
+          12.196,
+          12.394
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          12.199,
+          12.481
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1688,
+        "stdout": "3999999999879 60 16 1000 2000001"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 799628,
+          "median": 1103512.0,
+          "max": 4484582
+        },
+        "package_temp_c": {
+          "min": 67.0,
+          "median": 67.0,
+          "max": 67.0
+        },
+        "loadavg_1m": {
+          "min": 1.37,
+          "median": 1.37,
+          "max": 1.37
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 222021810197908227,
+        "warmup": [
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ]
+        ],
+        "rounds": [
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "quill",
+            "rattle"
+          ]
+        ]
+      },
+      "cool_before_c": 77.0
+    },
+    "str_ops": {
+      "quill": {
+        "compiler": "clang",
+        "binary_bytes": 39744,
+        "binary_sha256": "5959561a6bb32defce2e078da4ede0eb5a1f0c1a719f8cc9be8dd1c798b60ea3",
+        "build_ms": 228.71,
+        "samples_ms": [
+          1.014,
+          0.997,
+          0.955,
+          0.99,
+          0.956,
+          0.993,
+          1.107,
+          0.994,
+          0.982,
+          0.97,
+          1.012,
+          1.033,
+          1.064,
+          1.018,
+          1.051
+        ],
+        "rss_kib": [
+          3096,
+          3096,
+          3096,
+          3096,
+          3096,
+          3096,
+          3096,
+          3092,
+          3096,
+          3096,
+          3096,
+          3096,
+          3096,
+          3096,
+          3096
+        ],
+        "median_ms": 0.997,
+        "median_ci95_ms": [
+          0.982,
+          1.033
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 1.009,
+        "min_ms": 0.955,
+        "max_ms": 1.107,
+        "iqr_ms": 0.051,
+        "stdev_ms": 0.041,
+        "ci95_ms": [
+          0.982,
+          1.033
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          0.986,
+          1.032
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 3096,
+        "stdout": "20001 340000 340000"
+      },
+      "rattle": {
+        "compiler": "rattle",
+        "binary_bytes": 140584,
+        "binary_sha256": "47cb652f2ca43857c688202acf26613bad1b6f2e75c822bc16f0d9f865d0645b",
+        "build_ms": 146.58,
+        "samples_ms": [
+          1.037,
+          0.961,
+          0.988,
+          1.007,
+          1.011,
+          0.946,
+          0.969,
+          0.965,
+          1.016,
+          0.956,
+          1.07,
+          1.002,
+          1.155,
+          0.984,
+          1.078
+        ],
+        "rss_kib": [
+          1920,
+          1920,
+          1920,
+          1920,
+          1920,
+          1920,
+          1920,
+          1920,
+          1920,
+          1920,
+          1920,
+          1920,
+          1920,
+          1920,
+          1920
+        ],
+        "median_ms": 1.002,
+        "median_ci95_ms": [
+          0.965,
+          1.037
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 1.01,
+        "min_ms": 0.946,
+        "max_ms": 1.155,
+        "iqr_ms": 0.072,
+        "stdev_ms": 0.056,
+        "ci95_ms": [
+          0.965,
+          1.037
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          0.978,
+          1.041
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1920,
+        "stdout": "20001 340000 340000"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 800000,
+          "median": 3596919.5,
+          "max": 4110704
+        },
+        "package_temp_c": {
+          "min": 70.0,
+          "median": 70.0,
+          "max": 70.0
+        },
+        "loadavg_1m": {
+          "min": 1.34,
+          "median": 1.34,
+          "max": 1.34
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 17714701774112760432,
+        "warmup": [
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ]
+        ],
+        "rounds": [
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "quill",
+            "rattle"
+          ]
+        ]
+      },
+      "cool_before_c": 67.0
+    },
+    "json_rt": {
+      "quill": {
+        "compiler": "clang",
+        "binary_bytes": 57368,
+        "binary_sha256": "5a3413a11e76ad8357ca3b2478cb3ecec3b080de532d03f0dcfb48d2f37ae883",
+        "build_ms": 321.52,
+        "samples_ms": [
+          6.381,
+          6.037,
+          5.928,
+          5.814,
+          6.099,
+          5.931,
+          5.749,
+          6.087,
+          5.962,
+          5.973,
+          5.872,
+          6.132,
+          6.068,
+          6.013,
+          5.979
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1940,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1940
+        ],
+        "median_ms": 5.979,
+        "median_ci95_ms": [
+          5.928,
+          6.087
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 6.002,
+        "min_ms": 5.749,
+        "max_ms": 6.381,
+        "iqr_ms": 0.159,
+        "stdev_ms": 0.149,
+        "ci95_ms": [
+          5.928,
+          6.087
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          5.919,
+          6.084
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944,
+        "stdout": "60000 87"
+      },
+      "rattle": {
+        "compiler": "rattle",
+        "binary_bytes": 207808,
+        "binary_sha256": "ff63fcfe756685e8718bf5ddb76d0da55f899a511a9b5db2ddbcbf02acde27b6",
+        "build_ms": 167.0,
+        "samples_ms": [
+          6.226,
+          6.17,
+          6.166,
+          6.239,
+          6.273,
+          6.117,
+          6.209,
+          6.096,
+          6.085,
+          6.171,
+          6.178,
+          6.334,
+          6.249,
+          6.219,
+          6.254
+        ],
+        "rss_kib": [
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1684,
+          1684,
+          1688
+        ],
+        "median_ms": 6.209,
+        "median_ci95_ms": [
+          6.166,
+          6.249
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 6.199,
+        "min_ms": 6.085,
+        "max_ms": 6.334,
+        "iqr_ms": 0.083,
+        "stdev_ms": 0.068,
+        "ci95_ms": [
+          6.166,
+          6.249
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          6.161,
+          6.237
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1688,
+        "stdout": "60000 87"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 796571,
+          "median": 1821559.5,
+          "max": 4235500
+        },
+        "package_temp_c": {
+          "min": 68.0,
+          "median": 68.0,
+          "max": 68.0
+        },
+        "loadavg_1m": {
+          "min": 1.34,
+          "median": 1.34,
+          "max": 1.34
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 14873148194344860087,
+        "warmup": [
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "rattle",
+            "quill"
+          ]
+        ],
+        "rounds": [
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "quill",
+            "rattle"
+          ]
+        ]
+      },
+      "cool_before_c": 70.0
+    },
+    "scalar_mod_var": {
+      "quill": {
+        "compiler": "clang",
+        "binary_bytes": 16232,
+        "binary_sha256": "5d0db9828a1d8514359326d7830c3078078e40cc7876caeda9c7ba2bbabf3891",
+        "build_ms": 99.88,
+        "samples_ms": [
+          65.457,
+          65.526,
+          66.181,
+          65.53,
+          65.183,
+          65.196,
+          65.107,
+          65.424,
+          65.971,
+          65.487,
+          65.529,
+          65.151,
+          67.722,
+          65.639,
+          65.327
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1768,
+          1944,
+          1848,
+          1944,
+          1944
+        ],
+        "median_ms": 65.487,
+        "median_ci95_ms": [
+          65.196,
+          65.639
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 65.629,
+        "min_ms": 65.107,
+        "max_ms": 67.722,
+        "iqr_ms": 0.443,
+        "stdev_ms": 0.649,
+        "ci95_ms": [
+          65.196,
+          65.639
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          65.269,
+          65.988
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944,
+        "stdout": "479791219"
+      },
+      "rattle": {
+        "compiler": "rattle",
+        "binary_bytes": 91344,
+        "binary_sha256": "cc82ed21f74ab99744716a3444231aafca77aac2698218f20f1d0813651a9be7",
+        "build_ms": 96.88,
+        "samples_ms": [
+          73.53,
+          73.794,
+          73.41,
+          72.745,
+          73.167,
+          73.802,
+          72.956,
+          73.155,
+          73.666,
+          73.028,
+          73.413,
+          74.961,
+          73.594,
+          73.312,
+          72.911
+        ],
+        "rss_kib": [
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1684,
+          1688,
+          1688,
+          1684,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688
+        ],
+        "median_ms": 73.41,
+        "median_ci95_ms": [
+          73.028,
+          73.666
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 73.43,
+        "min_ms": 72.745,
+        "max_ms": 74.961,
+        "iqr_ms": 0.638,
+        "stdev_ms": 0.534,
+        "ci95_ms": [
+          73.028,
+          73.666
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          73.134,
+          73.725
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1688,
+        "stdout": "479791219"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 800000,
+          "median": 1947818.5,
+          "max": 4500000
+        },
+        "package_temp_c": {
+          "min": 68.0,
+          "median": 72.0,
+          "max": 76.0
+        },
+        "loadavg_1m": {
+          "min": 1.34,
+          "median": 1.34,
+          "max": 1.34
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 4447109480895069478,
+        "warmup": [
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ]
+        ],
+        "rounds": [
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "rattle",
+            "quill"
+          ]
+        ]
+      },
+      "cool_before_c": 68.0
+    },
+    "scalar_mul_mod": {
+      "quill": {
+        "compiler": "clang",
+        "binary_bytes": 16232,
+        "binary_sha256": "d0a15407495eb246a5179be17f9bfbf2d7905daa74500a4236fe2cfed12b9aea",
+        "build_ms": 96.82,
+        "samples_ms": [
+          65.81,
+          65.566,
+          65.872,
+          65.68,
+          65.758,
+          65.791,
+          65.8,
+          65.408,
+          65.82,
+          65.934,
+          65.979,
+          65.582,
+          65.736,
+          65.339,
+          65.886
+        ],
+        "rss_kib": [
+          1940,
+          1944,
+          1944,
+          1768,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1940,
+          1944,
+          1944,
+          1944
+        ],
+        "median_ms": 65.791,
+        "median_ci95_ms": [
+          65.582,
+          65.872
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 65.731,
+        "min_ms": 65.339,
+        "max_ms": 65.979,
+        "iqr_ms": 0.29,
+        "stdev_ms": 0.185,
+        "ci95_ms": [
+          65.582,
+          65.872
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          65.628,
+          65.833
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944,
+        "stdout": "803493042"
+      },
+      "rattle": {
+        "compiler": "rattle",
+        "binary_bytes": 91288,
+        "binary_sha256": "39c7b03e76495ac57d2c70e9d096a75cdd39a2ab59c4f3d4dc2a2a43ee0c7848",
+        "build_ms": 102.1,
+        "samples_ms": [
+          68.694,
+          68.585,
+          69.109,
+          68.997,
+          69.613,
+          68.97,
+          68.885,
+          69.147,
+          69.316,
+          68.488,
+          68.359,
+          68.466,
+          69.747,
+          68.86,
+          69.748
+        ],
+        "rss_kib": [
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688
+        ],
+        "median_ms": 68.97,
+        "median_ci95_ms": [
+          68.585,
+          69.316
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 68.999,
+        "min_ms": 68.359,
+        "max_ms": 69.748,
+        "iqr_ms": 0.731,
+        "stdev_ms": 0.454,
+        "ci95_ms": [
+          68.585,
+          69.316
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          68.748,
+          69.25
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1688,
+        "stdout": "803493042"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 770712,
+          "median": 2297115.0,
+          "max": 4478498
+        },
+        "package_temp_c": {
+          "min": 68.0,
+          "median": 70.0,
+          "max": 72.0
+        },
+        "loadavg_1m": {
+          "min": 1.31,
+          "median": 1.31,
+          "max": 1.34
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 2335022989076115582,
+        "warmup": [
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ]
+        ],
+        "rounds": [
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "rattle",
+            "quill"
+          ]
+        ]
+      },
+      "cool_before_c": 72.0
+    },
+    "scalar_neg_div": {
+      "quill": {
+        "compiler": "clang",
+        "binary_bytes": 16232,
+        "binary_sha256": "c36ee70a7f47fab59decb5b53e3b625f7569813ce2b242463b41037395b169d6",
+        "build_ms": 99.6,
+        "samples_ms": [
+          13.938,
+          13.892,
+          14.395,
+          13.901,
+          14.162,
+          13.942,
+          14.397,
+          14.099,
+          14.03,
+          14.96,
+          14.136,
+          14.851,
+          13.989,
+          13.618,
+          14.535
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1768,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944
+        ],
+        "median_ms": 14.099,
+        "median_ci95_ms": [
+          13.938,
+          14.397
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 14.19,
+        "min_ms": 13.618,
+        "max_ms": 14.96,
+        "iqr_ms": 0.459,
+        "stdev_ms": 0.372,
+        "ci95_ms": [
+          13.938,
+          14.397
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          13.984,
+          14.396
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944,
+        "stdout": "-64285789285710"
+      },
+      "rattle": {
+        "compiler": "rattle",
+        "binary_bytes": 91288,
+        "binary_sha256": "41eabe60808057a3694420bf20ec6ca8bc58eb6b1dda5748a0eccf8c9ccf2e44",
+        "build_ms": 98.16,
+        "samples_ms": [
+          27.336,
+          28.159,
+          27.618,
+          27.663,
+          27.684,
+          28.412,
+          28.06,
+          27.579,
+          27.243,
+          28.241,
+          27.376,
+          27.622,
+          27.694,
+          27.534,
+          27.005
+        ],
+        "rss_kib": [
+          1688,
+          1688,
+          1684,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1668,
+          1688,
+          1688
+        ],
+        "median_ms": 27.622,
+        "median_ci95_ms": [
+          27.376,
+          28.06
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 27.682,
+        "min_ms": 27.005,
+        "max_ms": 28.412,
+        "iqr_ms": 0.684,
+        "stdev_ms": 0.389,
+        "ci95_ms": [
+          27.376,
+          28.06
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          27.466,
+          27.897
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1688,
+        "stdout": "-64285789285710"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 778426,
+          "median": 1689250.5,
+          "max": 4471239
+        },
+        "package_temp_c": {
+          "min": 68.0,
+          "median": 77.0,
+          "max": 77.0
+        },
+        "loadavg_1m": {
+          "min": 1.31,
+          "median": 1.31,
+          "max": 1.31
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 6270991668918487800,
+        "warmup": [
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ]
+        ],
+        "rounds": [
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ]
+        ]
+      },
+      "cool_before_c": 68.0
+    },
+    "scalar_branch": {
+      "quill": {
+        "compiler": "clang",
+        "binary_bytes": 16232,
+        "binary_sha256": "20789861c544e7697b199b96b99b83a73804310f1abfa390f13352aad1ea2a61",
+        "build_ms": 97.38,
+        "samples_ms": [
+          222.893,
+          223.471,
+          222.368,
+          223.682,
+          223.141,
+          222.465,
+          224.519,
+          224.978,
+          225.574,
+          223.533,
+          223.512,
+          222.788,
+          223.136,
+          223.449,
+          223.604
+        ],
+        "rss_kib": [
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1768,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1944,
+          1912
+        ],
+        "median_ms": 223.471,
+        "median_ci95_ms": [
+          222.893,
+          223.682
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 223.541,
+        "min_ms": 222.368,
+        "max_ms": 225.574,
+        "iqr_ms": 0.789,
+        "stdev_ms": 0.888,
+        "ci95_ms": [
+          222.893,
+          223.682
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          223.049,
+          224.033
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1944,
+        "stdout": "277182223"
+      },
+      "rattle": {
+        "compiler": "rattle",
+        "binary_bytes": 91288,
+        "binary_sha256": "11903db2fb7a83aa24af15bef5c7832665535f3586cb36ebea7ad3d65df76bec",
+        "build_ms": 99.98,
+        "samples_ms": [
+          382.263,
+          384.815,
+          385.686,
+          386.543,
+          384.601,
+          384.631,
+          382.269,
+          392.848,
+          383.253,
+          389.121,
+          383.144,
+          383.696,
+          383.235,
+          382.395,
+          383.099
+        ],
+        "rss_kib": [
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1688,
+          1684,
+          1688,
+          1688,
+          1688,
+          1688
+        ],
+        "median_ms": 383.696,
+        "median_ci95_ms": [
+          383.099,
+          385.686
+        ],
+        "median_ci95_coverage": 0.964844,
+        "median_ci95_rank": [
+          4,
+          12
+        ],
+        "median_ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ms": 384.773,
+        "min_ms": 382.263,
+        "max_ms": 392.848,
+        "iqr_ms": 2.587,
+        "stdev_ms": 2.899,
+        "ci95_ms": [
+          383.099,
+          385.686
+        ],
+        "ci95_method": "exact distribution-free order-statistic interval [x(4), x(12)], n=15, coverage=96.48%",
+        "mean_ci95_ms": [
+          383.168,
+          386.379
+        ],
+        "mean_ci95_method": "two-sided Student t interval for the mean (95%)",
+        "peak_rss_kib": 1688,
+        "stdout": "277182223"
+      },
+      "telemetry": {
+        "freq_khz": {
+          "min": 800000,
+          "median": 1632553.0,
+          "max": 4500000
+        },
+        "package_temp_c": {
+          "min": 69.0,
+          "median": 79.0,
+          "max": 80.0
+        },
+        "loadavg_1m": {
+          "min": 1.26,
+          "median": 1.28,
+          "max": 1.31
+        }
+      },
+      "execution_order": {
+        "scheme": "abba/baab pairs randomized",
+        "seed": 15699205612094996233,
+        "warmup": [
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ]
+        ],
+        "rounds": [
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "quill",
+            "rattle"
+          ],
+          [
+            "rattle",
+            "quill"
+          ],
+          [
+            "rattle",
+            "quill"
+          ]
+        ]
+      },
+      "cool_before_c": 77.0
+    }
+  }
+}

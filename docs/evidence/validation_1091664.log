@@ -1,0 +1,1711 @@
+== quill validation log ==
+commit: 109166488a3c7d1acaad00919232c2e373882fca
+tree: 735773bcbf17f031cb362af38330f75fe9c2d800
+date_utc: 2027-01-02T00:59:20Z
+rustc: rustc 1.99.1 (58cf8f9c3 2026-10-13)
+cargo: cargo 1.99.1 (5f94df478 2026-08-27)
+gcc: gcc (GCC) 16.2.1 20260810
+clang: clang version 23.1.5
+python: Python 3.14.10
+os: Linux 7.3.10-2-ai-hw x86_64 CachyOS
+== build compiler (cargo build --release)
+   Compiling quill v0.1.0 (.)
+warning: variable does not need to be mutable
+    --> src/transform.rs:1511:13
+     |
+1511 |         let mut out_fns = Vec::new();
+     |             ----^^^^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+    --> src/transform.rs:2162:21
+     |
+2162 |                 let mut args: Vec<Expr> =
+     |                     ----^^^^
+     |                     |
+     |                     help: remove this `mut`
+
+warning: field `span` is never read
+   --> src/ast.rs:269:9
+    |
+265 | pub struct TraitMethod {
+    |            ----------- field in this struct
+...
+269 |     pub span: Span,
+    |         ^^^^
+    |
+    = note: `TraitMethod` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `to_json` is never used
+  --> src/lint.rs:43:12
+   |
+34 | impl Lint {
+   | --------- method in this implementation
+...
+43 |     pub fn to_json(&self) -> String {
+   |            ^^^^^^^
+
+warning: field `lambda_counts` is never read
+    --> src/transform.rs:3255:5
+     |
+3250 | struct ClosureConv<'a> {
+     |        ----------- field in this struct
+...
+3255 |     lambda_counts: HashMap<String, usize>,
+     |     ^^^^^^^^^^^^^
+
+warning: method `is_global` is never used
+    --> src/transform.rs:3343:8
+     |
+3263 | impl<'a> ClosureConv<'a> {
+     | ------------------------ method in this implementation
+...
+3343 |     fn is_global(&self, n: &str) -> bool {
+     |        ^^^^^^^^^
+
+warning: `quill` (bin "quill") generated 6 warnings (run `cargo fix --bin "quill" -p quill` to apply 2 suggestions)
+    Finished `release` profile [optimized] target(s) in 36.69s
+PASS build compiler (cargo build --release)
+== cargo tests
+   Compiling quill v0.1.0 (.)
+warning: variable does not need to be mutable
+    --> src/transform.rs:1511:13
+     |
+1511 |         let mut out_fns = Vec::new();
+     |             ----^^^^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+    --> src/transform.rs:2162:21
+     |
+2162 |                 let mut args: Vec<Expr> =
+     |                     ----^^^^
+     |                     |
+     |                     help: remove this `mut`
+
+warning: field `span` is never read
+   --> src/ast.rs:269:9
+    |
+265 | pub struct TraitMethod {
+    |            ----------- field in this struct
+...
+269 |     pub span: Span,
+    |         ^^^^
+    |
+    = note: `TraitMethod` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `lambda_counts` is never read
+    --> src/transform.rs:3255:5
+     |
+3250 | struct ClosureConv<'a> {
+     |        ----------- field in this struct
+...
+3255 |     lambda_counts: HashMap<String, usize>,
+     |     ^^^^^^^^^^^^^
+
+warning: method `is_global` is never used
+    --> src/transform.rs:3343:8
+     |
+3263 | impl<'a> ClosureConv<'a> {
+     | ------------------------ method in this implementation
+...
+3343 |     fn is_global(&self, n: &str) -> bool {
+     |        ^^^^^^^^^
+
+warning: `quill` (bin "quill" test) generated 5 warnings (run `cargo fix --bin "quill" -p quill --tests` to apply 2 suggestions)
+    Finished `release` profile [optimized] target(s) in 42.20s
+     Running unittests src/main.rs (target/release/deps/quill-2a1b458141575874)
+
+running 198 tests
+test ai_first_tests::parse_flags_enforces_per_command_allowlist ... ok
+test ai_first_tests::syntax_errors_carry_actionable_hints ... ok
+test ast_generalization_tests::generic_type_expr_syntax_is_rejected ... ok
+test ast_generalization_tests::ast_json_covers_new_nodes ... ok
+test ai_first_tests::relative_path_never_emits_absolute_paths ... ok
+test ast_generalization_tests::generic_type_syntax ... ok
+test ast_generalization_tests::try_analysis_predicates_are_conservative ... ok
+test ast_generalization_tests::try_postfix_precedence ... ok
+test ast_generalization_tests::backend_rejects_new_nodes_with_diagnostics_not_panics ... ok
+test ast_generalization_tests::variant_pattern_qualifier_is_preserved ... ok
+test ast_generalization_tests::unit_expression_and_pattern ... ok
+test cache::tests::helper_process_put ... ignored
+test ast_generalization_tests::malformed_generic_types_are_rejected ... ok
+test cache::tests::cache_lock_rejects_symlink_hardlink_and_weak_perms ... ok
+test ast_generalization_tests::try_chain_depth_limit_is_e012 ... ok
+test cache::tests::sha256_known_vectors ... ok
+test codegen::lifetime_tests::discard_since_emits_nothing ... ok
+test codegen::lifetime_tests::emit_temp_releases_respects_mark_and_moved ... ok
+test cache::tests::cache_rejects_writable_ancestor_and_symlinked_subdir ... ok
+test cache::tests::cache_put_enforces_strict_quota_and_size_limits ... ok
+test codegen::lifetime_tests::emit_temp_releases_is_non_destructive_and_newest_first ... ok
+test codegen::lifetime_tests::flush_since_leaves_outer_temps_untouched ... ok
+test codegen::lifetime_tests::mentions_ident_inspects_then_block ... ok
+test codegen::lifetime_tests::stmt_assign_always_counts_as_mutation ... ok
+test ai_first_tests::manifest_anchor_requires_regular_file ... ok
+test fuzz_tests::non_finite_float_literal_is_rejected ... ok
+test codegen::lifetime_tests::reassign_detection_sees_through_blocks_and_fields ... ok
+test fuzz_tests::ast_full_json_is_valid_for_control_chars ... ok
+test hardening_tests::context_json_does_not_reread_unsafe_module_paths ... ok
+test hardening_tests::atomic_write_rejects_swapped_ancestor_and_changed_target ... ok
+test hardening_tests::fmt_rejects_symlink_and_hardlink_targets ... ok
+test hir::check_tests::check_expected_type_propagation_and_coercions ... ok
+test hir::check_tests::check_formerly_unchecked_backend_errors ... ok
+test hir::check_tests::check_general_if_match_block_expressions_and_unit_if ... ok
+test hir::check_tests::check_module_before_builtin_lookup ... ok
+test fuzz_tests::parser_depth_boundary_and_error_location ... ok
+test cache::tests::cache_roundtrip_private_and_rejects_tampering ... ok
+test hardening_tests::build_lock_rejects_symlink_hardlink_and_fifo ... ok
+test hir::check_tests::check_nested_patterns_dup_bindings_and_deferred_m5_m6 ... ok
+test hir::check_tests::check_unannotated_map_new_and_empty_array_inference ... ok
+test hir::check_tests::check_unresolved_infer_diagnostics_deduplicated ... ok
+test hir::check_tests::check_two_pass_lub_symmetry ... ok
+test hardening_tests::safe_reader_rejects_hardlink_fifo_symlink_and_oversize ... ok
+test hir::check_tests::d2_loop_header_break_detection ... ok
+test hir::check_tests::d1_short_circuit_divergence_regression ... ok
+test hardening_tests::ensure_runtime_rejects_unsafe_cache_sources ... ok
+test hir::check_tests::d6_unifier_transactional_rollback_with_poison_infers ... ok
+test hir::check_tests::d4_verifier_cyclic_field_access_assign_target_terminates ... ok
+test hir::check_tests::d3_local_map_annotations_and_nested_hashability ... ok
+test hir::check_tests::lowering_shadowing_spans_and_struct_field_order ... ok
+test hir::check_tests::d5_independent_verifier_completeness ... ok
+test fuzz_tests::parser_pratt_precedence_and_associativity ... ok
+test hir::check_tests::d7_local_inference_pattern_bindings_and_error_poisoning ... ok
+test hir::check_tests::p1_order_independent_compute_lub ... ok
+test hir::check_tests::p3_unreachable_trailing_if_not_promoted_to_return_tail ... ok
+test hir::check_tests::p2_indexed_assignment_mutability_rules ... ok
+test hir::check_tests::p5_unifier_forbids_nested_never_binding ... ok
+test hir::check_tests::p4_qualified_variant_pattern_infers_scrutinee ... ok
+test hir::check_tests::review_fixes_regressions ... ok
+test hir::check_tests::review_hardening_regressions ... ok
+test hir::check_tests::unifier_basic_and_nested_composite ... ok
+test hir::check_tests::unifier_error_suppression_and_never_behavior ... ok
+test hir::check_tests::unifier_nominal_and_generic_arg_mismatch ... ok
+test hir::check_tests::unifier_occurs_check_and_infinite_types ... ok
+test hir::check_tests::verify_hir_catches_malformed_bodies ... ok
+test hir::compiler_security_tests::cmp01_c_ident_encoding_is_injective_and_inert ... ok
+test hir::compiler_security_tests::cmp02_dup_binder_diagnostic_is_preserved ... ok
+test hir::check_tests::lowering_deep_expr_500_never_overflows_stack ... ok
+test cache::tests::cache_prunes_stale_temps_and_excess_entries ... ok
+test cache::tests::cache_put_quota_strict_across_processes ... ok
+test cache::tests::cache_put_quota_strict_under_threads ... ok
+test hir::compiler_security_tests::cmp03_exported_symbol_error_units ... ok
+test hir::compiler_security_tests::cmp03_invalid_exports_get_frontend_e032 ... ok
+test fuzz_tests::parser_deep_nesting_never_overflows ... ok
+test hir::check_tests::integration_check_and_verify_existing_quill_suite ... ok
+test fuzz_tests::fuzz_frontend_never_panics ... ok
+test hir::compiler_security_tests::cmp2_01_mangle_type_polish_encodes_adt_names ... ok
+test hir::compiler_security_tests::cmp2_02_header_and_runtime_identifiers_rejected ... ok
+test hir::m4_tests::analysis_ensures_strategy_and_move_plan_protect_ensures_locals ... ok
+test hir::m4_tests::analysis_fusion_plan_accepts_safe_and_rejects_mutating ... ok
+test hir::m4_tests::analysis_read_only_and_borrow_escape ... ok
+test hir::check_tests::m3_perf_and_memory_measurements ... ok
+test hir::m4_tests::exhaust_bool_unit_int_str_and_guards ... ok
+test hir::m4_tests::exhaust_complete_and_incomplete_enum_with_witness ... ok
+test hir::m4_tests::exhaust_named_variant_omitted_fields ... ok
+test hir::m4_tests::exhaust_nested_patterns_and_unreachable_arms ... ok
+test hir::compiler_security_tests::cmp04_debug_line_filename_is_escaped ... ok
+test hir::compiler_security_tests::cmp03_valid_export_still_works ... ok
+test hir::m4_tests::mono_instantiates_nested_option_result_and_polish_mangling_is_injective ... ok
+test hir::m4_tests::mono_registers_user_enums_and_rewrites_bodies ... ok
+test hir::m4_tests::mono_rejects_non_concrete_types ... ok
+test hir::m4_tests::mono_topological_order_handles_by_value_and_indirect_recursion ... ok
+test hir::compiler_security_tests::cmp02_free_identifiers_and_prelude_patterns_still_work ... ok
+test hir::m4_tests::review_exhaust_budget_exceeded_emits_e187 ... ok
+test hir::compiler_security_tests::cmp02_original_capture_poc ... ok
+test hir::compiler_security_tests::cmp02_lambda_for_and_match_binders ... ok
+test hir::m4_tests::review_mono_dag_shaped_result_no_blowup ... ok
+test hir::m4_tests::review_move_plan_and_tail_move_plan_assertions ... ok
+test hir::m4_tests::verify_post_m4_rejects_malformed_state ... ok
+test hir::compiler_security_tests::cmp02_nested_macros_do_not_capture ... ok
+test hir::compiler_security_tests::cmp02_fresh_names_avoid_user_qhyg_identifiers ... ok
+test hir::m5_tests::m5_diagnostics_duplicate_binding_e317 ... ok
+test hir::m5_tests::m5_diagnostics_e180_e181_dedupe ... ok
+test hir::m5_tests::m5_diagnostics_e180_e181_inference ... ok
+test hir::m5_tests::m5_diagnostics_exhaustiveness_e187 ... ok
+test hir::m5_tests::m5_diagnostics_extern_e188_and_reserved_e029 ... ok
+test hir::compiler_security_tests::cmp02_shadowing_param_and_caller ... ok
+test hir::m5_tests::m5_diagnostics_unknown_method_and_invalid_constructors ... ok
+test hir::m5_tests::m5_legacy_backend_skips_hir_only_and_default_runs_them ... ok
+test hir::m4_tests::hir_backend_general_position_if_match_block_and_unit ... ok
+test hir::m4_tests::hir_backend_map_bool_unit_and_point_contains ... ok
+test hir::m4_tests::review_early_exits_and_range_edge_cases ... ok
+test hir::m4_tests::review_fusion_allows_nested_if_and_block_expr ... ok
+test hir::m4_tests::review_if_expr_then_tail_owned_temps ... ok
+test hir::compiler_security_tests::cmp2_01_hostile_module_name_generated_c_is_inert ... ok
+test hir::m5_tests::m5_unsupported_test_fns_helper_contract ... ok
+test hir::m6_tests::m6_analysis_ensures_strategy_and_e145 ... ok
+test hir::m5_tests::m5_complete_runtime_semantics ... ok
+test hir::m6_tests::m6_diagnostics_e182_e186_and_no_cascade ... ok
+test hir::m6_tests::m6_diagnostics_e185_contracts_and_discarded_defaults ... ok
+test hir::m5_tests::m5_diagnostics_never_receiver_and_ok_or_expected_mismatch ... ok
+test hir::m5_tests::hir_gen_emits_uint32_reduction_fast_path ... ok
+test hir::m6_tests::m6_fuzz_try_matrix_never_panics ... ok
+test hir::m6_tests::m6_compound_assignment_try_runtime ... ok
+test hir::m6_tests::m6_ensures_runs_on_try_early_return ... ok
+test hir::m5_tests::m5_quill_test_harness_handles_result_tests ... ok
+test hir::m6_tests::m6_main_result_try_failure_contract ... ok
+test hir::m6_tests::m6_statement_position_exhaustive_match_has_no_false_e145 ... ok
+test hir::m6_tests::m6_owned_payloads_args_containers_runtime ... ok
+test hir::m6_tests::m6_option_result_propagation_runtime ... ok
+test hir::compiler_security_tests::cmp01_special_module_names_generate_valid_c_and_run ... ok
+test hir::m5_tests::m5_quill_test_harness_rejects_unsupported_return_types ... ok
+test hir::m6_tests::m6_ensures_panic_on_failed_postcondition ... ok
+test hir::m6_tests::m6_sanitized_cleanup_paths ... ok
+test hir::m5_tests::m5_panic_paths_messages_and_exit ... ok
+test hir::m5_tests::m5_receiver_snapshot_before_argument_evaluation ... ok
+test hir::m4_tests::differential_parity_legacy_vs_hir_backend ... ok
+test hir::regression_tests::remediation_verifier_accepts_match_binder_in_ensures ... ok
+test hir::regression_tests::remediation_verifier_rejects_ensures_reading_nested_let ... ok
+test hir::tests::arena_alloc_identity_and_stability ... ok
+test hir::tests::arena_deeply_nested_body_drops_without_stack_overflow ... ok
+test hir::tests::arena_partial_lowering_and_drop_leave_no_shared_state ... ok
+test hir::tests::codegen_extern_fn_zero_params_emits_void_prototype ... ok
+test hir::tests::integration_lower_headers_on_existing_quill_suite ... ok
+test hir::tests::pass1_and_pass2_reject_all_reserved_prelude_names_with_e029 ... ok
+test hir::tests::pass1_collects_modules_cycles_and_leaves_headers_unresolved ... ok
+test hir::tests::pass1_errors_e020_e021_e022_e023_e024_e028 ... ok
+test hir::tests::pass1_import_edge_cases_and_dag_format_cap ... ok
+test hir::tests::pass2_main_signature_validation ... ok
+test hir::tests::pass2_resolves_cross_module_types_and_ambiguity ... ok
+test hir::tests::pass2_transitive_extern_fn_ban_e188 ... ok
+test hir::tests::pass2_unit_allowed_everywhere_and_enum_errors ... ok
+test hir::tests::perf_and_memory_measurements ... ok
+test hir::tests::ty_interner_does_not_collapse_distinct_nominal_types ... ok
+test hir::tests::ty_interner_primitives_and_structural_dedup ... ok
+test hir::tests::ty_interner_span_independent_and_deep_nesting_linear ... ok
+test hir::tests::verify_hir_headers_catches_injected_violations ... ok
+test import_security_tests::containment_is_component_aware ... ok
+test import_security_tests::import_path_rejects_absolute_and_windows_prefixes ... ok
+test import_security_tests::loader_refuses_escaping_imports_but_allows_inside_parent ... ok
+test lexer::tests::rejects_nul_byte_in_source ... ok
+test lexer::tests::rejects_unicode_escape_out_of_range_or_surrogate ... ok
+test lexer::tests::rejects_unterminated_unicode_escape ... ok
+test lexer::tests::scans_numbers_strings_and_columns ... ok
+test lint::tests::clean_program_has_no_lints ... ok
+test lint::tests::lint_json_shape_has_warning_severity ... ok
+test lint::tests::reports_unused_local_param_and_unreachable ... ok
+test lint::tests::underscore_prefix_and_contract_uses_are_respected ... ok
+test lsp::tests::imported_diagnostics_are_distributed_and_stale_entries_cleared ... ok
+test lsp::tests::module_texts_keeps_overlay_and_does_not_follow_fifo_or_symlink ... ok
+test lsp::tests::navigation_is_scope_aware_and_skips_homonyms_and_locals ... ok
+test lsp::tests::rename_is_scoped_utf16_correct_overlay_aware_and_rejects_bad_targets ... ok
+test lsp::tests::safe_reader_rejects_symlink_hardlink_fifo_and_oversize ... ok
+test lsp::tests::transport_rejects_oversized_and_malformed_headers ... ok
+test mcp::tests::all_tools_are_valid_deterministic_and_read_only ... ok
+test mcp::tests::context_does_not_follow_symlinked_project_dirs ... ok
+test mcp::tests::dependencies_and_impact_validate_arguments_and_confinement ... ok
+test mcp::tests::dependencies_graph_and_cycles_are_deterministic ... ok
+test mcp::tests::errors_reports_argument_validation_and_confinement ... ok
+test mcp::tests::impact_reports_reverse_closure_symbol_and_references ... ok
+test mcp::tests::impact_works_without_a_main_entry ... ok
+test mcp::tests::json_parser_is_strict ... ok
+test mcp::tests::line_reader_enforces_cap_and_keeps_serving ... ok
+test mcp::tests::load_cache_hits_invalidates_and_evicts ... ok
+test mcp::tests::oversized_report_becomes_tool_error ... ok
+test mcp::tests::protocol_methods_and_notifications ... ok
+test mcp::tests::rejects_hardlink_fifo_and_symlink_sources ... ok
+test hir::m5_tests::m5_panic_paths_sanitized_clean_before_abort ... ok
+test hir::regression_tests::remediation_h4_try_failure_releases_owned_temps_gcc_clang ... ok
+test hir::regression_tests::remediation_m2_array_repeat_single_evaluation_gcc_clang ... ok
+test hir::regression_tests::json_kind_literal_comparison_uses_direct_enum_gcc_clang ... ok
+test hir::regression_tests::remediation_h3_safe_zero_paths_gcc_clang ... ok
+test hir::regression_tests::remediation_h4_eval_order_gcc_clang_parity ... ok
+test hir::regression_tests::remediation_h4_try_effects_and_owned_cleanup_gcc_clang ... ok
+test hir::m5_tests::m5_main_result_exit_codes_and_stderr ... ok
+test hir::regression_tests::remediation_clean_panics_defined_behaviour_gcc_clang has been running for over 60 seconds
+test hir::regression_tests::remediation_h1_h2_sanitized_gcc_clang has been running for over 60 seconds
+test hir::regression_tests::remediation_clean_panics_defined_behaviour_gcc_clang ... ok
+test hir::regression_tests::remediation_h3_contract_failure_panics_cleanly_gcc_clang has been running for over 60 seconds
+test hir::regression_tests::remediation_h1_h2_sanitized_gcc_clang ... ok
+test hir::regression_tests::remediation_h3_contract_failure_panics_cleanly_gcc_clang ... ok
+
+test result: ok. 197 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 85.32s
+
+PASS cargo tests
+== quill tests
+ok   arith_edge_test.quill
+ok   array_field_assign_test.quill
+ok   basics_test.quill
+ok   map_edge_test.quill
+ok   map_order_test.quill
+ok   memory/arith_sanitized.quill
+ok   memory/borrow_params.quill
+ok   memory/borrowing.quill
+ok   memory/control_flow.quill
+ok   memory/lifetime_m0.quill
+ok   memory/move_opt.quill
+ok   memory/option_result.quill
+ok   memory/ownership.quill
+ok   memory/remediation_combined.quill
+ok   memory/remediation_h1_place_lifetime.quill
+ok   memory/remediation_h2_key_lifetime.quill
+ok   memory/remediation_h3_contract_zero.quill
+ok   memory/remediation_h4_eval_order.quill
+ok   memory/remediation_h4_try_effects.quill
+ok   memory/remediation_m2_array_repeat.quill
+ok   memory/short_circuit.quill
+ok   memory/string_identity.quill
+ok   memory/thread_pools.quill
+ok   memory/try_propagation.quill
+ok   memory/try_single_epilogue_leak.quill
+skip modules/a.quill (no main or test_* functions)
+skip modules/b.quill (no main or test_* functions)
+ok   modules/main.quill
+ok   net_poll_test.quill (4 tests)
+ok   option_result_test.quill (12 tests)
+ok   regression_test.quill
+ok   remediation_eval_order_test.quill (12 tests)
+ok   scalar_u32_audit_test.quill
+ok   stdlib_fallible_test.quill (3 tests)
+ok   stdlib_test.quill
+skip try_helper_mod.quill (no main or test_* functions)
+ok   try_main_result_test.quill
+ok   try_test.quill (6 tests)
+ok   types_test.quill
+
+36 passed, 0 failed, 3 skipped
+PASS quill tests
+== memory suite (GCC, ASan+UBSan+LSan)
+ok   tests/memory/arith_sanitized.quill
+ok   tests/memory/borrowing.quill
+ok   tests/memory/borrow_params.quill
+ok   tests/memory/control_flow.quill
+ok   tests/memory/lifetime_m0.quill
+ok   tests/memory/move_opt.quill
+ok   tests/memory/option_result.quill
+ok   tests/memory/ownership.quill
+ok   tests/memory/remediation_combined.quill
+ok   tests/memory/remediation_h1_place_lifetime.quill
+ok   tests/memory/remediation_h2_key_lifetime.quill
+ok   tests/memory/remediation_h3_contract_zero.quill
+ok   tests/memory/remediation_h4_eval_order.quill
+ok   tests/memory/remediation_h4_try_effects.quill
+ok   tests/memory/remediation_m2_array_repeat.quill
+ok   tests/memory/short_circuit.quill
+ok   tests/memory/string_identity.quill
+ok   tests/memory/thread_pools.quill
+ok   tests/memory/try_propagation.quill
+ok   tests/memory/try_single_epilogue_leak.quill
+PASS memory suite (GCC, ASan+UBSan+LSan)
+== memory suite (Clang, ASan+UBSan+LSan)
+ok   tests/memory/arith_sanitized.quill
+ok   tests/memory/borrowing.quill
+ok   tests/memory/borrow_params.quill
+ok   tests/memory/control_flow.quill
+ok   tests/memory/lifetime_m0.quill
+ok   tests/memory/move_opt.quill
+ok   tests/memory/option_result.quill
+ok   tests/memory/ownership.quill
+ok   tests/memory/remediation_combined.quill
+ok   tests/memory/remediation_h1_place_lifetime.quill
+ok   tests/memory/remediation_h2_key_lifetime.quill
+ok   tests/memory/remediation_h3_contract_zero.quill
+ok   tests/memory/remediation_h4_eval_order.quill
+ok   tests/memory/remediation_h4_try_effects.quill
+ok   tests/memory/remediation_m2_array_repeat.quill
+ok   tests/memory/short_circuit.quill
+ok   tests/memory/string_identity.quill
+ok   tests/memory/thread_pools.quill
+ok   tests/memory/try_propagation.quill
+ok   tests/memory/try_single_epilogue_leak.quill
+PASS memory suite (Clang, ASan+UBSan+LSan)
+== concurrency harness (pools, cross-thread transfer, TLS cleanup, TSan)
+== concurrency harness (ASan+UBSan+LSan)
+     ok   per-thread RNG seeds, deterministic main sequence and ranges
+     ok   json: deep tree released iteratively
+     ok   json: wide tree release grows work stack safely
+     ok   fs: atomic write preserves destination permissions
+     ok   fs: atomic write preserves setuid/setgid mode bits
+     ok   array hooks: drop/retain must be a pair
+     ok   fs: is_symlink detects links and rejects regular/missing paths
+     ok   net: sockets are created close-on-exec
+     ok   thread handles: double join, invalid and stale handles are no-ops
+     ok   tcp_listen_shared: uncached listeners do not leak fds
+     ok   net: out-of-range ports rejected and port 0 never cached
+     ok   tcp_connect_timeout with fd >= 1024 (fd=1030, 100 ms)
+     ok   shared read-only JSON graph (4 workers, local visited set)
+     ok   shared JSON get/at/as_str retained across 4 workers
+     ok   shared read-only QStr/QArr/QMap (4 workers, atomic retain/release)
+     ok   write_file_atomic: 1200 replacements with concurrent readers
+     ok   thread join: concurrent joiners wait for completion
+     ok   json: float stringify/parse roundtrip is exact
+     ok   json: is_valid and try_parse enforce strict surrogate policy
+     ok   indirect cycle across threads rejected (no stale visited mark)
+     ok   parallel pool stress (8 threads, deterministic checksum)
+     ok   cross-thread ownership transfer (500 bundles + consumer exit)
+     ok   TLS cleanup on return / pthread_exit / detached / q_thread_spawn
+     concurrency harness: OK
+ok   concurrency harness (ASan+UBSan+LSan)
+== concurrency harness (ThreadSanitizer)
+     ok   per-thread RNG seeds, deterministic main sequence and ranges
+     ok   json: deep tree released iteratively
+     ok   json: wide tree release grows work stack safely
+     ok   fs: atomic write preserves destination permissions
+     ok   fs: atomic write preserves setuid/setgid mode bits
+     skip hooks-pair under TSan
+     ok   fs: is_symlink detects links and rejects regular/missing paths
+     ok   net: sockets are created close-on-exec
+     ok   thread handles: double join, invalid and stale handles are no-ops
+     ok   tcp_listen_shared: uncached listeners do not leak fds
+     ok   net: out-of-range ports rejected and port 0 never cached
+     ok   tcp_connect_timeout with fd >= 1024 (fd=1030, 100 ms)
+     ok   shared read-only JSON graph (4 workers, local visited set)
+     ok   shared JSON get/at/as_str retained across 4 workers
+     ok   shared read-only QStr/QArr/QMap (4 workers, atomic retain/release)
+     ok   write_file_atomic: 1200 replacements with concurrent readers
+     ok   thread join: concurrent joiners wait for completion
+     ok   json: float stringify/parse roundtrip is exact
+     ok   json: is_valid and try_parse enforce strict surrogate policy
+     skip cycle-across-thread under TSan
+     ok   parallel pool stress (8 threads, deterministic checksum)
+     ok   cross-thread ownership transfer (500 bundles + consumer exit)
+     ok   TLS cleanup on return / pthread_exit / detached / q_thread_spawn
+     concurrency harness: OK
+ok   concurrency harness (ThreadSanitizer, no races)
+PASS concurrency harness (pools, cross-thread transfer, TLS cleanup, TSan)
+== arith panics (-O0 and -O3 -DNDEBUG)
+ok   add_overflow
+ok   sub_overflow
+ok   mul_overflow
+ok   neg_overflow
+ok   abs_overflow
+ok   method_abs_overflow
+ok   div_zero
+ok   rem_zero
+ok   div_min_neg1
+ok   rem_min_neg1
+ok   compound_add
+ok   compound_sub
+ok   compound_mul
+ok   compound_div
+ok   nested_overflow
+ok   recursion_overflow
+ok   float_nan
+ok   float_inf_pos
+ok   float_inf_neg
+ok   float_too_large
+ok   float_too_small
+ok   float_edge_high
+ok   float_edge_low
+ok   builtin_int_float
+ok   method_to_int
+ok   pow_to_int
+ok   float_loop
+ok   reduction_overflow_guard_fails
+ok   reduction_overflow_multiline
+ok   reduction_overflow_negative
+ok   reduction_rhs_mul_overflow
+ok   reduction_rhs_div_zero
+ok   reduction_rhs_rem_zero
+ok   reduction_rhs_min_div_neg1
+ok   reduction_rhs_min_rem_neg1
+ok   reduction_rhs_neg_min
+ok   div_zero_multiline
+ok   rem_zero_multiline
+ok   add_overflow_multiline
+ok   sub_overflow_multiline
+ok   mul_overflow_multiline
+ok   nested_outer_overflow_multiline
+ok   nested_div_zero_multiline
+ok   compound_add_multiline
+ok   compound_div_multiline
+ok   cast_multiline
+ok   method_abs_multiline
+ok   nested_cast_method_multiline
+ok   float_remainder
+ok   reduction_negative_safe
+ok   const_add
+ok   const_sub
+ok   const_mul
+ok   const_neg
+ok   const_div_zero
+ok   const_rem_zero
+ok   const_div_min
+ok   const_rem_min
+ok   const_add_multiline
+ok   const_div_zero_multiline
+ok   type_error_add_multiline
+ok   type_error_cmp_multiline
+ok   type_error_order_multiline
+ok   type_error_cast_multiline
+PASS arith panics (-O0 and -O3 -DNDEBUG)
+== security runtime (RT-01..RT-03)
+ok   gcc deep-release 300000
+ok   gcc deep-default -O2 300000
+ok   gcc deep-asan 40000
+ok   gcc cycle-release-asan
+ok   gcc json-null-default
+ok   gcc json-null-release
+ok   gcc json-null-asan
+ok   gcc json-null-parent-default
+ok   gcc json-null-parent-release
+ok   gcc json-null-parent-asan
+ok   gcc float-syntax-default
+ok   gcc net-fd-range-default
+ok   gcc float-syntax-release
+ok   gcc net-fd-range-release
+ok   gcc float-syntax-asan
+ok   gcc net-fd-range-asan
+ok   gcc json-unicode-default
+ok   gcc json-unicode-release
+ok   gcc json-unicode-asan
+ok   gcc nul_paths-default
+ok   gcc nul_paths-release
+ok   gcc nul_paths-asan
+ok   gcc atomic_write-default
+ok   gcc atomic_write-release
+ok   gcc atomic_write-asan
+ok   gcc json_depth-default
+ok   gcc json_depth-release
+ok   gcc json_depth-asan
+ok   gcc tls_pools-default
+ok   gcc tls_pools-release
+ok   gcc tls_pools-asan
+ok   clang deep-release 300000
+ok   clang deep-default -O2 300000
+ok   clang deep-asan 40000
+ok   clang cycle-release-asan
+ok   clang json-null-default
+ok   clang json-null-release
+ok   clang json-null-asan
+ok   clang json-null-parent-default
+ok   clang json-null-parent-release
+ok   clang json-null-parent-asan
+ok   clang float-syntax-default
+ok   clang net-fd-range-default
+ok   clang float-syntax-release
+ok   clang net-fd-range-release
+ok   clang float-syntax-asan
+ok   clang net-fd-range-asan
+ok   clang json-unicode-default
+ok   clang json-unicode-release
+ok   clang json-unicode-asan
+ok   clang nul_paths-default
+ok   clang nul_paths-release
+ok   clang nul_paths-asan
+ok   clang atomic_write-default
+ok   clang atomic_write-release
+ok   clang atomic_write-asan
+ok   clang json_depth-default
+ok   clang json_depth-release
+ok   clang json_depth-asan
+ok   clang tls_pools-default
+ok   clang tls_pools-release
+ok   clang tls_pools-asan
+ok   clang tsan rt_thread_join_tsan
+ok   clang tsan rt_refcount_tsan
+PASS security runtime (RT-01..RT-03)
+== nonblocking net primitives (poll/try_send, sanitizers)
+== quill test tests/net_poll_test.quill
+ok   tests/net_poll_test.quill (4 tests)
+
+1 passed, 0 failed
+ok   quill net_poll_test
+== gcc -O2 runtime_net_poll
+ok   gcc runtime_net_poll
+== clang -O2 runtime_net_poll
+ok   clang runtime_net_poll
+== gcc ASan+UBSan runtime_net_poll
+ok   gcc sanitizer runtime_net_poll
+PASS nonblocking net primitives (poll/try_send, sanitizers)
+== security SSG (SSG-01..SSG-03)
+== SSG-01 POSIX backslash confinement ==
+ok - SSG-01 basic backslash dir builds without traversal (rc=0)
+ok - SSG-01 output stays lexically inside dist
+ok - SSG-01 no escaped output outside site root
+ok - SSG-01 no index.html outside dist (basic)
+ok - SSG-01 nested backslash/.. builds confined (rc=0)
+ok - SSG-01 no write to site/escaped3
+ok - SSG-01 no write to parent/escaped4
+ok - SSG-01 no index.html outside dist (nested)
+== SSG-02 output and ancestor symlink refusal ==
+ok - SSG-02 build refuses symlinked output_dir (rc=2)
+ok - SSG-02 output symlink message
+ok - SSG-02 no outside write through output symlink
+ok - SSG-02 no outside static copy through output symlink
+ok - SSG-02 output symlink not deleted
+ok - SSG-02 build refuses symlinked output ancestor (rc=2)
+ok - SSG-02 ancestor symlink message
+ok - SSG-02 no outside write through ancestor
+ok - SSG-02 --out refuses symlinked ancestor (rc=2)
+ok - SSG-02 --out ancestor wrote nothing
+ok - SSG-02 clean refuses symlinked output root (rc=2)
+ok - SSG-02 clean preserved target file
+ok - SSG-02 clean preserved output symlink
+ok - SSG-02 clean refuses symlinked output ancestor (rc=2)
+ok - SSG-02 clean ancestor preserved target
+ok - SSG-02 setup valid build (rc=0)
+ok - SSG-02 clean refuses output tree containing symlink (rc=2)
+ok - SSG-02 clean nested preserved target
+ok - SSG-02 clean nested preserved symlink
+ok - SSG-02 clean nested did not delete dist output
+ok - SSG-02 setup valid build for destination test (rc=0)
+ok - SSG-02 build refuses destination file symlink (rc=2)
+ok - SSG-02 destination unchanged
+ok - SSG-02 destination symlink preserved
+== SSG-03 template/partial symlinks and fatal abort ==
+ok - SSG-03 build refuses symlinked template directory (rc=1)
+ok - SSG-03 template message
+ok - SSG-03 no output written for template dir symlink
+ok - SSG-03 no index written for template dir symlink
+ok - SSG-03 build refuses symlinked template file (rc=1)
+ok - SSG-03 template file message
+ok - SSG-03 no output written for template file symlink
+ok - SSG-03 no index written for template file symlink
+ok - SSG-03 build refuses symlinked partial directory (rc=1)
+ok - SSG-03 partial directory message
+ok - SSG-03 no output written for partial dir symlink
+ok - SSG-03 build refuses symlinked partial file (rc=1)
+ok - SSG-03 partial file message
+ok - SSG-03 no output written for partial file symlink
+ok - SSG-03 fatal error aborts before writes (jobs=1) (rc=1)
+ok - SSG-03 reports missing template (jobs=1)
+ok - SSG-03 no good page written on fatal error (jobs=1)
+ok - SSG-03 no index written on fatal error (jobs=1)
+ok - SSG-03 no static copied on fatal error (jobs=1)
+ok - SSG-03 no cache written on fatal error (jobs=1)
+ok - SSG-03 fatal error aborts before writes (jobs=2) (rc=1)
+ok - SSG-03 reports missing template (jobs=2)
+ok - SSG-03 no good page written on fatal error (jobs=2)
+ok - SSG-03 no index written on fatal error (jobs=2)
+ok - SSG-03 no static copied on fatal error (jobs=2)
+ok - SSG-03 no cache written on fatal error (jobs=2)
+ok - SSG-03 fatal error aborts before writes (jobs=4) (rc=1)
+ok - SSG-03 reports missing template (jobs=4)
+ok - SSG-03 no good page written on fatal error (jobs=4)
+ok - SSG-03 no index written on fatal error (jobs=4)
+ok - SSG-03 no static copied on fatal error (jobs=4)
+ok - SSG-03 no cache written on fatal error (jobs=4)
+ok - SSG-03 markdown error aborts before writes (jobs=2) (rc=1)
+ok - SSG-03 no good page written on markdown error
+ok - SSG-03 no static copied on markdown error
+ok - SSG-03 static symlink is fatal (rc=1)
+ok - SSG-03 static message
+ok - SSG-03 no output written for static symlink
+ok - SSG-03 static symlink not copied
+== SSG-04 ancestor symlink of configured source directories ==
+ok - SSG-04 build refuses content ancestor symlink (rc=2)
+ok - SSG-04 content message
+ok - SSG-04 content no dist index written
+ok - SSG-04 check refuses content ancestor symlink (rc=2)
+ok - SSG-04 check content message
+ok - SSG-04 content secret not published
+ok - SSG-04 build refuses templates ancestor symlink (rc=2)
+ok - SSG-04 templates message
+ok - SSG-04 templates no dist index written
+ok - SSG-04 check refuses templates ancestor symlink (rc=2)
+ok - SSG-04 check templates message
+ok - SSG-04 build refuses static ancestor symlink (rc=2)
+ok - SSG-04 static message
+ok - SSG-04 static no dist index written
+ok - SSG-04 check refuses static ancestor symlink (rc=2)
+ok - SSG-04 check static message
+ok - SSG-04 static secret not published
+ok - SSG-04 build refuses nested content ancestor symlink (rc=2)
+ok - SSG-04 nested content message
+ok - SSG-04 nested content no dist index written
+ok - SSG-04 check refuses nested content ancestor symlink (rc=2)
+ok - SSG-04 check nested content message
+ok - SSG-04 nested secret not published
+== SSG-05: incremental workdir symlinks cannot inject worker jobs/results ==
+ok - SSG-05 build refuses nested workdir symlink (rc=1)
+ok - SSG-05 workdir symlink message
+ok - SSG-05 no dist index written
+ok - SSG-05 outside secret not published
+ok - SSG-05 build refuses symlinked worker results file (rc=1)
+ok - SSG-05 results symlink message
+ok - SSG-05 results symlink produced no index
+== SSG-06: check refuses symlinked template files and does not echo external content ==
+ok - SSG-06 check refuses symlinked template file (rc=1)
+ok - SSG-06 template symlink message
+ok - SSG-06 check did not echo external template content
+ok - SSG-06 build also refuses symlinked template file (rc=1)
+ok - SSG-06 build template symlink message
+ok - SSG-06 no output written after template symlink refusal
+== SSG-07: symlinked config path is refused (check and build, leaf and ancestor) ==
+ok - SSG-07 check refuses symlinked config file (rc=2)
+ok - SSG-07 check config symlink message
+ok - SSG-07 check did not echo external config content
+ok - SSG-07 build refuses symlinked config file (rc=2)
+ok - SSG-07 build config symlink message
+ok - SSG-07 build wrote no output
+ok - SSG-07 clean refuses symlinked config file (rc=2)
+ok - SSG-07 build refuses symlinked config ancestor via --config (rc=2)
+ok - SSG-07 ancestor config symlink message
+ok - SSG-07 ancestor config wrote no output
+ok - SSG-07 explicit --config symlink refused from parent cwd (rc=2)
+ok - SSG-07 explicit config symlink message
+ok - SSG-07 real config build succeeds (rc=0)
+ok - SSG-07 real config wrote index
+ok - SSG-07 parent cwd --config site/site.json succeeds (rc=0)
+ok - SSG-07 parent cwd --config site/site.json check succeeds (rc=0)
+== Positive: valid builds still succeed ==
+ok - valid build with jobs=2 succeeds (rc=0)
+ok - valid build index written
+ok - valid build page written
+ok - valid build second page written
+ok - valid build static copied
+ok - valid build renders content
+ok - valid build index links pages
+ok - valid incremental rebuild succeeds (rc=0)
+ok - valid clean succeeds (rc=0)
+ok - valid clean removed dist
+
+RESULTS: 133 passed, 0 failed
+SECURITY SSG REGRESSION OK
+PASS security SSG (SSG-01..SSG-03)
+== security build cache (BUILD-01/BUILD2-01)
+== Valid builds still succeed (default and release) ==
+ok - default build succeeds (rc=0)
+ok - default binary runs (rc=0)
+ok - default binary output is legit
+ok - embedded runtime source written
+ok - embedded runtime header written
+ok - no cached runtime object left in .quill
+ok - no private runtime temp dir left in .quill
+ok - release build succeeds (rc=0)
+ok - release binary runs (rc=0)
+ok - release binary output is legit
+ok - no cached runtime object left after release build
+ok - no private runtime temp dir after release build
+ok - no private build temp dir left in system temp after release build
+== BUILD-01 planted runtime objects are never linked ==
+ok - setup build for poison test (rc=0)
+ok - build with planted cached objects succeeds (rc=0)
+ok - binary from build with planted objects runs (rc=0)
+ok - binary output is legit (not poisoned)
+ok - planted constructor did not execute
+ok - no private temp dir left after poisoned cache build
+ok - release build with planted cached objects succeeds (rc=0)
+ok - release binary from build with planted objects runs (rc=0)
+ok - release planted constructor did not execute
+== Tampered runtime source is rewritten, never trusted ==
+ok - setup build for runtime source test (rc=0)
+ok - build with tampered runtime source succeeds (rc=0)
+ok - binary from tampered runtime source runs (rc=0)
+ok - tampered runtime binary output is legit
+ok - tampered runtime source constructor did not execute
+ok - tampered runtime source restored from embedded copy
+== BUILD2-01 planted cache headers/C are never used for compilation ==
+ok - fresh build with planted .quill/stdio.h succeeds (rc=0)
+ok - binary with planted .quill/stdio.h runs (rc=0)
+ok - binary with planted .quill/stdio.h output is legit
+ok - planted .quill/stdio.h constructor did not execute
+ok - no build temp dir left after planted .quill/stdio.h build
+ok - fresh build with planted .quill/string.h succeeds (rc=0)
+ok - binary with planted .quill/string.h runs (rc=0)
+ok - binary with planted .quill/string.h output is legit
+ok - planted .quill/string.h constructor did not execute
+ok - no build temp dir left after planted .quill/string.h build
+ok - fresh build with planted .quill/errno.h succeeds (rc=0)
+ok - binary with planted .quill/errno.h runs (rc=0)
+ok - binary with planted .quill/errno.h output is legit
+ok - planted .quill/errno.h constructor did not execute
+ok - no build temp dir left after planted .quill/errno.h build
+ok - fresh build with planted .quill/quill_rt.h succeeds (rc=0)
+ok - binary with planted .quill/quill_rt.h runs (rc=0)
+ok - binary with planted .quill/quill_rt.h output is legit
+ok - planted .quill/quill_rt.h constructor did not execute
+ok - planted .quill/quill_rt.h replaced from embedded copy
+ok - build with planted .quill/main.c succeeds (rc=0)
+ok - binary from planted .quill/main.c build runs (rc=0)
+ok - binary from planted .quill/main.c build output is legit
+ok - default build removes generated C cache file
+ok - build --emit-c with planted cache succeeds (rc=0)
+ok - --emit-c keeps generated C in .quill
+ok - --emit-c generated C is legit
+ok - build fails when compiler cannot run (rc=1)
+ok - no temp dir left after failed compiler run
+== Exported C symbol collision probe ==
+ok - exported symbol probe rejects header collision (rc=1)
+ok - exported symbol collision reports E032
+ok - exported symbol collision names the probe
+ok - legitimate exported symbol still builds (rc=0)
+ok - legitimate exported symbol binary runs (rc=0)
+ok - legitimate exported symbol output is correct
+ok - exported symbol probe rejects runtime-internal POSIX symbol (rc=1)
+ok - runtime-internal symbol collision reports E032
+ok - exported POSIX/glibc symbol accept4 rejected with E032
+ok - exported POSIX/glibc symbol clock_gettime rejected with E032
+ok - exported POSIX/glibc symbol closedir rejected with E032
+ok - exported POSIX/glibc symbol fchmod rejected with E032
+ok - exported POSIX/glibc symbol fchown rejected with E032
+ok - exported POSIX/glibc symbol freeaddrinfo rejected with E032
+ok - exported POSIX/glibc symbol getaddrinfo rejected with E032
+ok - exported POSIX/glibc symbol lstat rejected with E032
+ok - exported POSIX/glibc symbol nanosleep rejected with E032
+ok - exported POSIX/glibc symbol opendir rejected with E032
+ok - exported POSIX/glibc symbol readdir rejected with E032
+ok - exported POSIX/glibc symbol signal rejected with E032
+ok - exported POSIX/glibc symbol strdup rejected with E032
+ok - exported POSIX/glibc symbol usleep rejected with E032
+ok - exported POSIX/glibc symbol kill rejected with E032
+ok - exported POSIX/glibc symbol utime rejected with E032
+ok - exported POSIX/glibc symbol waitpid rejected with E032
+ok - exported POSIX/glibc symbol epoll_create rejected with E032
+ok - exported POSIX/glibc symbol epoll_wait rejected with E032
+ok - exported runtime ABI symbol is rejected (rc=1)
+ok - ABI symbol collision reports E032
+ok - ABI symbol collision names the symbol
+ok - exported MinGW stat64i32 alias is rejected (rc=1)
+ok - MinGW alias collision reports E032
+ok - MinGW alias collision names the symbol
+ok - legitimate exported symbol still cross-compiles (rc=0)
+== Symlink hardening of cache, lock and runtime sources ==
+ok - setup build for symlink runtime c test (rc=0)
+ok - build refuses symlinked quill_rt.c (rc=1)
+ok - symlinked quill_rt.c error mentions symlink
+ok - symlinked quill_rt.c target unchanged
+ok - no temp dir after symlink refusal (c)
+ok - setup build for symlink runtime h test (rc=0)
+ok - build refuses symlinked quill_rt.h (rc=1)
+ok - symlinked quill_rt.h error mentions symlink
+ok - symlinked quill_rt.h target unchanged
+ok - setup build for symlink lock test (rc=0)
+ok - build refuses symlinked build.lock (rc=1)
+ok - symlinked build.lock error mentions symlink
+ok - symlinked build.lock target unchanged
+ok - build refuses symlinked .quill directory (rc=1)
+ok - symlinked .quill error mentions symlink
+ok - no files written through symlinked .quill
+ok - no runtime source written through symlinked .quill
+== Hard-linked and FIFO cache/source hardening ==
+ok - setup build for hardlink runtime c test (rc=0)
+ok - build refuses hard-linked quill_rt.c (rc=1)
+ok - hard-linked quill_rt.c error mentions hard-linked
+ok - hard-linked quill_rt.c target unchanged
+ok - setup build for FIFO runtime c test (rc=0)
+ok - build refuses FIFO quill_rt.c without blocking (rc=1)
+ok - FIFO quill_rt.c error mentions unsafe runtime source
+ok - fmt refuses hard-linked target (rc=1)
+ok - fmt hard-linked external file unchanged
+ok - fmt refuses FIFO target without blocking (rc=1)
+== Build modes preserve runtime flags ==
+ok - build with logging cc wrapper succeeds (default) (rc=0)
+ok - default runtime compile uses -O2 -flto
+ok - compiler include path does not use project .quill
+ok - private include dir is mode 0700
+ok - compiler source files come from private temp dir
+ok - private source files are mode 0600
+ok - build with logging cc wrapper succeeds (release) (rc=0)
+ok - release runtime compile uses -O3
+ok - release runtime compile uses -DNDEBUG
+ok - release runtime compile uses -flto
+== quill test temp files are exclusive and cleaned up ==
+ok - quill test passes (rc=0)
+ok - quill test reports success
+ok - no quill test temp file left behind
+== BUILD3-01: quill test never trusts .quill/tests ==
+ok - quill test with symlinked .quill/tests succeeds (rc=0)
+ok - BUILD3-01 outside same-stem file preserved
+ok - BUILD3-01 outside file unchanged
+ok - quill test read-only source fallback succeeds (rc=0)
+ok - BUILD3-01 .quill/tests symlink preserved
+ok - BUILD3-01 fallback wrote nothing through .quill/tests symlink
+== Cycle 7: symlinked tests dir is refused and never receives build cache ==
+ok - symlinked tests dir is refused (rc=1)
+ok - symlinked tests dir refusal message
+ok - symlinked tests dir did not echo external source
+ok - symlinked tests source preserved
+ok - no cache written through symlinked tests dir
+ok - nested symlinked test dir is refused (rc=1)
+ok - nested symlinked test dir refusal message
+ok - nested symlink receives no cache
+ok - symlink test left no private temp
+== quill test refuses unsafe test sources ==
+ok - hard-linked test source refused (rc=1)
+ok - hard-linked test source message
+ok - hard-linked test source target unchanged
+ok - FIFO test source refused without blocking (rc=1)
+ok - FIFO test source message
+ok - oversized test source refused (rc=1)
+ok - oversized test source message
+== BUILD3-02: writable non-sticky temp parent is refused ==
+ok - build refuses non-sticky world-writable TMPDIR (rc=1)
+ok - BUILD3-02 refusal mentions non-sticky
+ok - BUILD3-02 nothing created in refused TMPDIR
+ok - BUILD3-02 no binary built from refused TMPDIR
+ok - build accepts sticky world-writable TMPDIR (rc=0)
+== BUILD3-02: TMPDIR under a writable non-sticky ancestor is refused ==
+ok - build refuses TMPDIR with non-sticky writable ancestor (rc=1)
+ok - BUILD3-02 ancestor refusal mentions non-sticky
+ok - BUILD3-02 nothing created through unsafe ancestor
+ok - build refuses private TMPDIR under writable parent (rc=1)
+== HIR JSON missing-key guard ==
+ok - HIR json.get missing key builds (rc=0)
+ok - HIR json.get missing key aborts with controlled panic (rc=134)
+ok - HIR json.get missing key diagnostic
+ok - HIR json.get missing key did not crash with SIGSEGV
+== Cycle 6: source-entry symlink confinement (FMT3-01/BUILD3-03/BUILD3-04) ==
+ok - FMT3-01 fmt refuses symlinked entry (rc=1)
+ok - FMT3-01 fmt entry refusal message
+ok - FMT3-01 external file unchanged
+ok - FMT3-01 entry symlink preserved
+ok - FMT3-01 fmt refuses symlinked src dir (no args) (rc=1)
+ok - FMT3-01 symlinked src dir refusal
+ok - FMT3-01 fmt refuses symlinked src dir (explicit entry) (rc=1)
+ok - FMT3-01 explicit symlinked src refusal
+ok - FMT3-01 symlinked src target unchanged
+ok - fmt legitimate project succeeds (rc=0)
+ok - fmt normalizes indentation
+ok - BUILD3-03 build refuses explicit path through symlinked src (rc=1)
+ok - BUILD3-03 build refusal message
+ok - BUILD3-03 no .quill written into outside target
+ok - BUILD3-03 run refuses explicit path through symlinked src (rc=1)
+ok - BUILD3-03 run wrote no .quill into outside target
+ok - BUILD3-03 build from outside cwd refuses nested project symlink (rc=1)
+ok - BUILD3-03 outside-cwd wrote no .quill outside project
+ok - BUILD3-03 explicit build via top-level project alias succeeds (rc=0)
+ok - BUILD3-03 alias build lands in target project
+ok - BUILD3-04 build refuses symlinked source entry (rc=1)
+ok - BUILD3-04 build refusal message
+ok - BUILD3-04 build does not echo external source content
+ok - BUILD3-04 run refuses symlinked source entry (rc=1)
+ok - BUILD3-04 run refusal message
+ok - BUILD3-04 run does not echo external source content
+ok - BUILD3-04 check refuses symlinked source entry (rc=1)
+ok - BUILD3-04 check refusal message
+ok - BUILD3-04 check does not echo external source content
+ok - BUILD3-04 verify refuses symlinked source entry (rc=1)
+ok - BUILD3-04 verify refusal message
+ok - BUILD3-04 verify does not echo external source content
+ok - BUILD3-04 symbols refuses symlinked source entry (rc=1)
+ok - BUILD3-04 symbols refusal message
+ok - BUILD3-04 symbols does not echo external source content
+ok - BUILD3-04 ast refuses symlinked source entry (rc=1)
+ok - BUILD3-04 ast refusal message
+ok - BUILD3-04 ast does not echo external source content
+ok - source-entry legitimate build succeeds (rc=0)
+ok - source-entry legitimate check succeeds (rc=0)
+ok - source-entry legitimate program runs
+== Cycle 7: OS-order symlink resolution for source paths (BUILD3-05) ==
+ok - BUILD3-05 fmt refuses symlink+dotdot escape (rc=1)
+ok - BUILD3-05 fmt refusal message
+ok - BUILD3-05 fmt left outside file unchanged
+ok - BUILD3-05 build refuses symlink+dotdot escape (rc=1)
+ok - BUILD3-05 build wrote no .quill outside project
+ok - BUILD3-05 run refuses symlink+dotdot escape (rc=1)
+ok - BUILD3-05 fmt directory arg refuses symlink+dotdot escape (rc=1)
+ok - BUILD3-05 directory fmt left outside file unchanged
+ok - BUILD3-05 build refuses symlink+dotdot escape (rc=1)
+ok - BUILD3-05 build did not echo external source
+ok - BUILD3-05 run refuses symlink+dotdot escape (rc=1)
+ok - BUILD3-05 run did not echo external source
+ok - BUILD3-05 check refuses symlink+dotdot escape (rc=1)
+ok - BUILD3-05 check did not echo external source
+ok - BUILD3-05 verify refuses symlink+dotdot escape (rc=1)
+ok - BUILD3-05 verify did not echo external source
+ok - BUILD3-05 ast refuses symlink+dotdot escape (rc=1)
+ok - BUILD3-05 ast did not echo external source
+ok - BUILD3-05 symbols refuses symlink+dotdot escape (rc=1)
+ok - BUILD3-05 symbols did not echo external source
+ok - BUILD3-05 deep symlinked ancestor refused (rc=1)
+ok - BUILD3-05 deep refusal message
+ok - BUILD3-05 deep outside file unchanged
+ok - BUILD3-05 no-project symlinked ancestor refused (rc=1)
+ok - BUILD3-05 no-project refusal message
+ok - BUILD3-05 no-project outside file unchanged
+ok - BUILD3-05 explicit symlinked test file refused (rc=1)
+ok - BUILD3-05 test symlink refusal message
+ok - BUILD3-05 external test did not run
+ok - BUILD3-06 context refuses symlink into manifest-bearing dir (rc=1)
+ok - BUILD3-06 fmt refuses symlink into manifest-bearing dir (rc=1)
+ok - BUILD3-06 build refuses symlink into manifest-bearing dir (rc=1)
+ok - BUILD3-06 test refuses symlinked test dir with manifest (rc=1)
+ok - BUILD3-06 symlink+dotdot into manifest-bearing dir refused (rc=1)
+ok - BUILD3-06 anchor refusal message
+ok - BUILD3-06 outside file unchanged
+ok - BUILD3-06 external manifest metadata not leaked
+ok - BUILD3-06 refusal path is workspace-relative
+ok - BUILD3-06 symlinked manifest is not read (rc=0)
+ok - BUILD3-06 symlinked manifest metadata not leaked
+ok - BUILD3-06 FIFO manifest does not block (rc=0)
+== Original BUILD-01 PoC is blocked ==
+ok - original BUILD-01 PoC not reproduced (rc=2)
+== Aggregated private temp cleanup ==
+ok - no private temp dirs left in system temp
+ok - no private temp dirs left in any project .quill
+
+RESULTS: 251 passed, 0 failed
+SECURITY BUILD REGRESSION OK
+PASS security build cache (BUILD-01/BUILD2-01)
+== incremental build cache (hits, invalidation, cleanup)
+ok   cold build succeeds (exit 0)
+ok   cold build has no cache hits (0 4)
+ok   cold binary (output 1)
+ok   warm build succeeds (exit 0)
+ok   warm build reuses every object (4 4)
+ok   warm binary (output 1)
+ok   helper edit build succeeds (exit 0)
+ok   editing helper recompiles only helper (3 4)
+ok   helper edit binary (output 2)
+ok   root edit build succeeds (exit 0)
+ok   editing root recompiles only root (3 4)
+ok   root edit binary (output 12)
+ok   rebuild after both edits is fully cached (4 4)
+ok   --release invalidates cached objects (0 4)
+ok   release binary (output 12)
+ok   --release warm build hits (4 4)
+ok   new --cc wrapper misses (0 4)
+ok   same --cc wrapper hits (4 4)
+ok   different --cc wrapper misses (0 4)
+ok   wrapper binary (output 12)
+ok   --debug build succeeds (exit 0)
+ok   --debug uses the single-unit path
+ok   debug binary (output 12)
+ok   --emit-c leaves .quill/main.c
+ok   default build removes .quill/main.c
+ok   default build after --emit-c (4 4)
+ok   no objects or temp dirs in .quill
+ok   no temp build dirs left in TMPDIR
+ok   cache directories are 0700
+ok   cache entries are 0600 (18 objects)
+ok   no cache temporary files
+ok   quota fixture filled cache (512 entries, under byte cap)
+ok   quota miss build binary runs
+ok   quota enforced after miss (entries=4, bytes=261328)
+ok   quota pruning evicted oldest large entry
+ok   quota test left no temporary cache files
+ok   8 concurrent cache-miss builds succeed
+ok   concurrent cache writes keep strict quota (entries=512)
+ok   concurrent cache writes leave no temporary files
+ok   truncated 3 non-empty cached objects by one byte
+ok   truncated cache entries rebuilt correctly
+ok   truncated entries count as cache misses (0 3)
+ok   rebuilt cache entries are non-empty
+
+PASS build cache tests (43 checks)
+PASS incremental build cache (hits, invalidation, cleanup)
+== security import confinement (CMP2-03)
+== Absolute imports are refused ==
+ok - absolute import build is refused (rc=1)
+ok - absolute import diagnostic mentions project root
+ok - absolute import is not a panic
+ok - quill run with absolute import is refused (rc=1)
+ok - quill run absolute import is not a panic
+== Traversal imports escaping the root are refused ==
+ok - parent traversal import build is refused (rc=1)
+ok - parent traversal diagnostic mentions project root
+ok - parent traversal is not a panic
+ok - quill run with traversal import is refused (rc=1)
+== Symlink import escaping the root is refused ==
+ok - escaping symlink import build is refused (rc=1)
+ok - escaping symlink diagnostic mentions project root
+ok - escaping symlink is not a panic
+== Windows-style absolute import syntax is refused ==
+ok - Windows drive-path import build is refused (rc=1)
+ok - Windows drive-path import is not a panic
+== Legitimate relative imports still work ==
+ok - legitimate imports build succeeds (rc=0)
+ok - legitimate imports binary runs (rc=0)
+ok - legitimate imports output is correct
+ok - legitimate imports are not a panic
+== Hard-linked and FIFO imports are refused without blocking ==
+ok - hard-linked import build is refused (rc=1)
+ok - hard-linked import diagnostic mentions project root
+ok - hard-linked import diagnostic names the import
+ok - hard-linked import is not a panic
+ok - hard-linked import run is refused (rc=1)
+ok - hard-linked import does not leak external source
+ok - hard-linked import run is not a panic
+ok - hard-linked source entry build is refused (rc=1)
+ok - hard-linked source entry diagnostic mentions hard-linked
+ok - hard-linked source entry is not a panic
+ok - FIFO import is refused without blocking (rc=1)
+ok - FIFO import diagnostic rejects the import
+ok - FIFO import is not a panic
+ok - FIFO import run is refused without blocking (rc=1)
+ok - FIFO import does not leak external source
+ok - FIFO import run is not a panic
+== CMP2-03 PoC is blocked ==
+ok - CMP2-03 PoC not reproduced (rc=1)
+
+RESULTS: 35 passed, 0 failed
+SECURITY IMPORT REGRESSION OK
+PASS security import confinement (CMP2-03)
+== apps functional + security (Quill)
+[quill] 40 passed, 0 failed
+TOTAL checks=40 passed=40 failed=0
+ALL APP SECURITY TESTS PASSED
+[quill] 343 passed, 0 failed
+TOTAL checks=343 passed=343 failed=0
+ALL SHARED TESTS PASSED
+PASS apps functional + security (Quill)
+== SSG functional + fuzzer
+== build binary ==
+ok - compiled ssg/src/main.quill
+== unit self-tests (Quill) ==
+ok - selftest (rc=0)
+ok - selftest reports 11 tests
+== basic fixture ==
+ok - basic build (rc=0)
+ok - basic summary
+ok - basic output index.html
+ok - basic output about/index.html
+ok - basic output blog/index.html
+ok - basic output blog/first-post/index.html
+ok - basic output blog/second-post/index.html
+ok - basic output docs/index.html
+ok - basic output docs/guide/index.html
+ok - basic output notes/index.html
+ok - basic output notes/note-one/index.html
+ok - basic output notes/note-two/index.html
+ok - basic output robots.txt
+ok - basic output style.css
+ok - draft not published
+ok - nav automatic
+ok - section_titles override
+ok - index lists child pages
+ok - markdown strong
+ok - markdown table
+ok - markdown fence language
+ok - unicode preserved
+ok - fenced code escaped
+ok - tags rendered
+ok - inline html escaped
+ok - raw html block passthrough
+ok - blockquote
+ok - link title attr
+ok - autolink
+ok - ordered list
+ok - check on basic (rc=0)
+ok - check does not create dist
+== determinism jobs=1 vs jobs=4 ==
+ok - build jobs=1 (rc=0)
+ok - build jobs=4 (rc=0)
+ok - jobs=1 and jobs=4 outputs identical
+ok - no-incremental does not write cache
+ok - work dir cleaned up
+ok - incremental rebuild on fresh copy (rc=0)
+ok - incremental rebuild again (rc=0)
+ok - second rebuild has 0 pages and 6 unchanged
+ok - incremental output identical to full build
+ok - concurrent reference build (rc=0)
+ok - concurrent builds both succeed (rc=0,0)
+ok - build lock cleaned up
+ok - concurrent build work dir cleaned up
+ok - concurrent build output identical to single build
+== incremental / drafts / templates / cache ==
+ok - initial build (rc=0)
+ok - drafts build (rc=0)
+ok - drafts summary
+ok - draft published with --drafts
+ok - draft listed in blog index
+ok - build without drafts removes draft (rc=0)
+ok - draft removal counted
+ok - draft output removed
+ok - empty draft dir pruned
+ok - unchanged rebuild (rc=0)
+ok - unchanged counts
+ok - edit one doc (rc=0)
+ok - only edited doc rebuilt
+ok - edited content present
+ok - unchanged after edit (rc=0)
+ok - rebuild after edit unchanged
+ok - template change invalidates all (rc=0)
+ok - all pages rebuilt on template change
+ok - template output changed
+ok - config change invalidates all (rc=0)
+ok - all pages rebuilt on config change
+ok - new title in output
+ok - corrupt cache builds (rc=0)
+ok - corrupt cache warning W202
+ok - corrupt cache strict fails (rc=1)
+ok - strict fails on W202
+ok - rebuild repairs cache (rc=0)
+ok - clean rebuild after repair (rc=0)
+ok - quiet build (rc=0)
+ok - quiet keeps summary
+ok - build keeps unknown stray file (rc=0)
+ok - stray kept without --clean
+ok - build --clean removes stray (rc=0)
+ok - stray gone after --clean
+== problem fixture diagnostics ==
+ok - problems check fails (rc=1)
+ok - check reports E201
+ok - check reports E202
+ok - check reports E204
+ok - check reports E205
+ok - check reports E206
+ok - check reports E208
+ok - check reports E209
+ok - diagnostic file:line format
+ok - check summary counts errors
+ok - problems build fails (rc=1)
+ok - build reports E201
+ok - build reports E202
+ok - build reports E204
+ok - build reports E205
+ok - build reports E206
+ok - build reports E208
+ok - build reports E209
+ok - build summary counts errors
+ok - no output written when build has errors (good)
+ok - no output written when build has errors (tagged)
+ok - no output written when build has errors (same)
+ok - no root index written when build has errors
+ok - bad draft not generated
+ok - bad slug not generated
+ok - unclosed frontmatter not generated
+ok - template error doc not generated
+ok - missing template doc not generated
+ok - unclosed fence doc not generated
+ok - cache not written when build fails (rc=1)
+ok - no cache after failed build
+ok - problems strict fails (rc=1)
+== CLI / config safety ==
+ok - version (rc=0)
+ok - version string
+ok - --version (rc=0)
+ok - --version string
+ok - help (rc=0)
+ok - help usage
+ok - no args shows help (rc=0)
+ok - no args usage
+ok - unknown command (rc=2)
+ok - unknown flag (rc=2)
+ok - jobs 0 (rc=2)
+ok - jobs 9 (rc=2)
+ok - jobs non numeric (rc=2)
+ok - missing value --config (rc=2)
+ok - missing config file (rc=2)
+ok - out traversal (rc=2)
+ok - out overlaps content (rc=2)
+ok - out overlaps templates (rc=2)
+ok - out overlaps static (rc=2)
+ok - out dot (rc=2)
+ok - out absolute (rc=2)
+ok - clean refuses dot (rc=2)
+ok - clean refuses traversal (rc=2)
+ok - clean refuses absolute (rc=2)
+ok - content intact after refusals
+ok - config intact after refusals
+ok - malformed config JSON (rc=2)
+ok - config missing title (rc=2)
+ok - config jobs out of range (rc=2)
+ok - config output overlaps content (rc=2)
+ok - config default_template traversal (rc=2)
+ok - config default_template traversal message
+ok - config index_template traversal (rc=2)
+ok - config index_template traversal message
+ok - config index_template absolute (rc=2)
+ok - config default_template backslash (rc=2)
+ok - default config path (rc=0)
+ok - default build output
+ok - build --out alt (rc=0)
+ok - alt output
+ok - original dist still exists
+ok - clean --out alt (rc=0)
+ok - alt dir removed
+ok - original dist untouched by clean --out
+ok - clean default (rc=0)
+ok - dist removed by clean
+ok - clean when already clean (rc=0)
+ok - clean symlinked output refused (rc=2)
+ok - clean symlinked output message
+ok - symlink target preserved by clean
+ok - symlinked output link itself not deleted
+ok - empty site builds with warning (rc=0)
+ok - empty site W201
+ok - empty site strict fails (rc=1)
+ok - empty site strict W201
+== foreign cwd and work root ==
+ok - build from foreign cwd with absolute --config (rc=0)
+ok - foreign cwd build output
+ok - foreign cwd build page
+ok - no output dir in foreign cwd
+ok - no work dir in foreign cwd
+ok - no work lock in foreign cwd
+ok - no work dir left in project
+ok - no work lock left in project
+== symlink rejection ==
+ok - symlink file in content rejected (rc=1)
+ok - symlink file in content message
+ok - symlink file in content not rendered
+ok - symlink file in content target not read
+ok - symlink dir in content rejected (rc=1)
+ok - symlink dir in content message
+ok - symlink dir content not rendered
+ok - symlink dir in content target not read
+ok - symlinked content root rejected (rc=2)
+ok - symlinked content root message
+ok - symlinked content root target not read
+ok - symlink in templates rejected (rc=1)
+ok - symlink in templates message
+ok - symlink in templates target not read
+ok - symlink in static rejected (rc=1)
+ok - symlink in static message
+ok - symlink static not copied
+ok - symlink in static target not read
+== limits ==
+ok - deep nesting rejected (rc=1)
+ok - deep nesting message
+ok - huge document builds (rc=0)
+ok - huge output exists
+ok - huge content rendered
+ok - huge long line rendered
+ok - many documents build (rc=0)
+ok - many documents: 60 outputs
+ok - many documents index lists pages
+ok - many documents deterministic jobs=1 (rc=0)
+ok - many documents jobs=4 vs jobs=1 identical
+== fuzzer ==
+ok - deterministic fuzzer (500 iters, seed 12345) (rc=0)
+
+RESULTS: 208 passed, 0 failed
+INTEGRATION OK
+PASS SSG functional + fuzzer
+== portable overflow fallbacks
+ok   fallback: builtin and portable agree (5819 cases, 621 expected panics)
+PASS portable overflow fallbacks (CC=cc)
+PASS portable overflow fallbacks
+== Windows cross-compile (zig cc, Wine when available)
+ok   windows cross-compile (x86_64-windows-gnu)
+ok   windows smoke under Wine (x86_64-windows-gnu)
+ok   windows cross-compile cycle rt02 (x86_64-windows-gnu)
+ok   windows cycle rt02 under Wine (x86_64-windows-gnu)
+ok   windows cross-compile (x86-windows-gnu)
+ok   windows smoke under Wine (x86-windows-gnu)
+ok   windows cross-compile cycle rt02 (x86-windows-gnu)
+ok   windows cycle rt02 under Wine (x86-windows-gnu)
+PASS Windows cross-compile (zig cc, Wine when available)
+== M5 main Result contract probe
+PASS M5 main Result contract probe
+== benchmark harness self-check (stats, order, gate)
+PASS benchmark harness self-check
+PASS benchmark harness self-check (stats, order, gate)
+== agent evaluation harness self-check
+selftest: ok (4 tasks, 9 fixture files)
+PASS agent evaluation harness self-check
+== real-model evaluation harness self-check (offline)
+PASS bench/llm selftest: happy path, 429 retry, budget stop, escape rejection, missing key, redaction
+PASS real-model evaluation harness self-check (offline)
+== tooling tests (verify, lsp, dwarf, ffi)
+ok   verify reports W001/W002/W003 with exit 0
+ok   verify --json emits warning diagnostics
+ok   verify --deny-warnings exits 1
+ok   verify clean file reports ok
+ok   verify rejects syntax errors
+ok   diagnostic columns count characters, not UTF-8 bytes
+ok   formatter preserves space before string literal
+ok   lsp: diagnostics, overlay changes, hover, completion, shutdown
+ok   lsp: import navigation, workspace confinement, overlay cleanup
+ok   lsp: contextual completion and workspace/symbol
+ok   lsp: transport rejects oversized/malformed frames promptly
+ok   lsp: module reads reject FIFO, external symlink and >16 MiB files
+ok   lsp: scope-aware navigation and safe rename (UTF-16, overlay)
+ok   lsp: imported diagnostics published under real URI and cleared
+ok   DWARF: --debug maps .quill lines and emits debug info
+ok   DWARF: only real .quill source lines are mapped
+ok   default build unchanged (no #line, no debug sections)
+ok   --native builds a working host-tuned binary
+ok   FFI: extern fn prototypes + --link run correctly
+ok   FFI declarations verify cleanly
+ok   concurrent builds serialize and produce a working binary
+ok   verify lint hints are English
+ok   fmt rejects non-.quill files
+ok   fmt validates syntax and reports NDJSON without writing
+ok   unsupported per-command flag exits 2
+ok   new rejects empty project name
+ok   explicit subdirectory entry resolves project root imports
+ok   context uses project-relative paths for subdirectory entry
+ok   explicit entry builds into project-root .quill
+ok   clean removes project-root .quill
+ok   context symlink diagnostic stays project-relative
+ok   test symlink diagnostic stays project-relative
+ok   run forwards program arguments after --
+ok   fmt --json reports unreadable files as E000 on stdout
+ok   ast --json reports unreadable files as E000 on stdout
+ok   ast --json keeps the OS cause for unreadable files
+ok   skills language embeds the language reference
+ok   skills list includes the language reference
+ok   skills --json reports unknown references as JSON
+ok   skills --json reports unknown flags as JSON
+ok   test --json failure message carries the first diagnostic and real path
+ok   test imports src/<module>.quill and leaves no temp file
+ok   check agrees with test on resolvable src/ imports
+ok   check and test both reject a missing import
+ok   test --json missing target reports the path in JSON
+ok   fmt reports ok when the file is already formatted
+ok   test --json top-level tests counts test_* functions
+PASS tooling tests
+PASS tooling tests (verify, lsp, dwarf, ffi)
+== phase-2 feature tests (macros, generics, traits, closures, threads, net)
+ok   macros (basic + nested)
+ok   generics (fn/struct/enum, explicit + inferred)
+ok   traits and generic bounds
+ok   closures (capture + passed to fn)
+ok   thread.spawn + thread.join
+ok   TCP client/server (listen/accept/connect/send/recv)
+ok   TCP shared listener (tcp_listen_shared across threads)
+ok   TCP timeout, half-close and connect timeout
+ok   TCP try_recv (data, EOF, timeout, error, recovery)
+ok   mangled type names do not collide (user name vs array/generic)
+ok   inference: array methods, generic struct/enum, concrete trait dispatch
+ok   module call result captured by closure
+ok   json module result captured by closure
+ok   macro expansion is bounded by a node budget (E260, reported once)
+ok   recursive macro reports depth error once (E260)
+ok   missing trait impl/bound (E270)
+ok   capture in thread.spawn (E267)
+ok   untyped lambda parameter (E266)
+ok   nested closure (E269)
+PASS phase-2 feature tests (macros, generics, traits, closures, threads, net)
+== phase-18 LSP completion and workspace symbols
+ok   initialize advertises workspaceSymbolProvider and completion triggers
+ok   global completion fallback retains keywords, types and top-level symbols
+ok   member completion resolves struct fields/methods for param, local, inferred and self receivers
+ok   member completion follows field and method-call chains
+ok   member completion filters by case-sensitive prefix and is deterministic
+ok   builtin module and builtin value method completion (str/array/Map/Json/int/float/bool/Option/Result)
+ok   imported module completion resolves disk modules and unsaved overlay modules with prefix filtering
+ok   multi-file overlay changes drive imported completion and didClose restores disk content
+ok   import completion resolves mod.quill directories, unaliased imports and root src/ modules
+ok   import path completion uses bounded workspace-relative module names, valid textEdits and excludes symlinks/special dirs
+ok   completion positions use UTF-16 code units with non-BMP chars before the cursor
+ok   member completion works on incomplete/unparseable documents
+ok   existing definition, references and rename behavior still works
+ok   workspace/symbol filters case-insensitively, is deterministic, confined and overlay-aware
+ok   5000-line document completion succeeds without panic (0.002s)
+ok   workspace scans and import completions are bounded to 500 files
+PASS phase18 LSP tests
+PASS phase-18 LSP completion and workspace symbols
+== validation script meta-tests
+ok   memory rejects failing CC (exit 1)
+ok   arith panics rejects failing CC (exit 1)
+ok   fallback rejects failing CC (exit 1)
+ok   memory SKIPs missing CC (exit 77)
+ok   arith panics SKIPs missing CC (exit 77)
+ok   arith panics reports timeout (exit 124)
+ok   arith panics labels timeout
+ok   memory reports timeout (exit 124)
+ok   mutation check rejects timeout as detection (exit 1)
+ok   mutation timeout not counted as detected
+ok   memory detects UBSan diagnostic with exit 0 (exit 1)
+ok   memory labels sanitizer diagnostic
+ok   fuzz rejects unexecuted frontend test (exit 1)
+ok   fuzz labels unexecuted frontend test
+ok   fuzz rejects incomplete runtime run (exit 1)
+ok   fuzz labels incomplete runtime run
+ok   arith panics requires compile-error exit 1 (exit 1)
+ok   arith panics rejects wrong compile-error exit code
+ok   validate --fast skips benchmarks (exit 77)
+ok   validate --fast does not invoke bench/run.sh
+PASS validation script meta-tests (20 checks)
+PASS validation script meta-tests
+== fuzzing
+== frontend fuzz (cargo test)
+warning: variable does not need to be mutable
+    --> src/transform.rs:1511:13
+     |
+1511 |         let mut out_fns = Vec::new();
+     |             ----^^^^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+    --> src/transform.rs:2162:21
+     |
+2162 |                 let mut args: Vec<Expr> =
+     |                     ----^^^^
+     |                     |
+     |                     help: remove this `mut`
+
+warning: field `span` is never read
+   --> src/ast.rs:269:9
+    |
+265 | pub struct TraitMethod {
+    |            ----------- field in this struct
+...
+269 |     pub span: Span,
+    |         ^^^^
+    |
+    = note: `TraitMethod` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `lambda_counts` is never read
+    --> src/transform.rs:3255:5
+     |
+3250 | struct ClosureConv<'a> {
+     |        ----------- field in this struct
+...
+3255 |     lambda_counts: HashMap<String, usize>,
+     |     ^^^^^^^^^^^^^
+
+warning: method `is_global` is never used
+    --> src/transform.rs:3343:8
+     |
+3263 | impl<'a> ClosureConv<'a> {
+     | ------------------------ method in this implementation
+...
+3343 |     fn is_global(&self, n: &str) -> bool {
+     |        ^^^^^^^^^
+
+warning: `quill` (bin "quill" test) generated 5 warnings (run `cargo fix --bin "quill" -p quill --tests` to apply 2 suggestions)
+    Finished `release` profile [optimized] target(s) in 0.00s
+     Running unittests src/main.rs (target/release/deps/quill-2a1b458141575874)
+
+running 1 test
+fuzz_frontend: 20000 cases, 498 parsed, 496 accepted
+test fuzz_tests::fuzz_frontend_never_panics ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 197 filtered out; finished in 0.03s
+
+ok   frontend fuzz (fuzz_tests::fuzz_frontend_never_panics ran and passed)
+== runtime fuzz (100000 iterations, seed 12345)
+fuzz ok: 100000 iterations, seed end 9559742871101338165
+ok   runtime fuzz (100000 iterations completed)
+PASS fuzzing
+== mutation testing
+ok   dropped str release (must trip LSan): detected (exit 1; signature /LeakSanitizer|detected memory leaks/)
+ok   broken string equality (must fail asserts): detected (exit 1; signature /quill panic/)
+ok   broken string concat (must fail asserts): detected (exit 1; signature /quill panic/)
+ok   portable mul negative branch (a<0, b<0) misses overflow: detected (exit 1; signature /FAIL fallback:/)
+ok   portable mul positive branch (a>0, b>0) misses overflow: detected (exit 1; signature /FAIL fallback:/)
+ok   portable add upper-bound comparison is off by one: detected (exit 1; signature /FAIL fallback:/)
+ok   portable sub lower-bound comparison is off by one: detected (exit 1; signature /FAIL fallback:/)
+ok   M5 Result.is_ok polarity flipped (must fail asserts): detected (exit 1; signature /quill panic/)
+ok   M5 Option.is_none polarity flipped (must fail asserts): detected (exit 1; signature /quill panic/)
+ok   M5 Result-returning main error prefix corrupted: detected (exit 1; signature /FAIL err_/)
+ok   M6 Option success tag flipped (must fail asserts): detected (exit 1; signature /quill panic/)
+ok   M6 ? failure branch drops temp release (must trip LSan): detected (exit 1; signature /LeakSanitizer|detected memory leaks/)
+ok   H-4 array-repeat value not materialized (must fail asserts): detected (exit 1; signature /quill panic/)
+ok   H-4 eval_args drops argument materialization (must fail asserts): detected (exit 1; signature /quill panic/)
+ok   H-2 index read drops base snapshot (must fail asserts): detected (exit 1; signature /quill panic/)
+ok   H-3 ensures hoist downgraded to inert zero (must fail asserts/crash): detected (exit 1; signature /FAIL tests/memory/remediation_h3_contract_zero\.quill$|quill panic|runtime error|AddressSanitizer|Segmentation/)
+ok   H-3 valid-zero Str becomes NULL (must fail/UB): detected (exit 1; signature /FAIL tests/memory/remediation_h3_contract_zero\.quill$|quill panic|runtime error|AddressSanitizer|Segmentation/)
+PASS mutation testing
+== benchmarks
+--- Quill (C -O3)
+599999994 5702887
+real	0m0,080s
+599999994 5702887
+real	0m0,077s
+599999994 5702887
+real	0m0,079s
+--- C (gcc -O3)
+599999994 5702887
+real	0m0,170s
+599999994 5702887
+real	0m0,171s
+599999994 5702887
+real	0m0,171s
+--- Rust (rustc -O)
+599999994 5702887
+real	0m0,175s
+599999994 5702887
+real	0m0,179s
+599999994 5702887
+real	0m0,176s
+== mem bench (3M push/pop of shared strings)
+--- Quill (refcount)
+8
+real	0m0,007s
+8
+real	0m0,006s
+8
+real	0m0,006s
+--- C (strdup/free)
+8
+real	0m0,013s
+8
+real	0m0,013s
+8
+real	0m0,014s
+--- Rust (Rc)
+8
+real	0m0,006s
+8
+real	0m0,006s
+8
+real	0m0,006s
+== map ops profile
+insert new (3M): 700 ms
+  len=3000000
+insert new (3M, reserved): 144 ms
+  len=3000000
+update existing (3M): 68 ms
+hit has+get (3M): 50 ms
+  acc=4500001500000
+hit get_or (3M): 50 ms
+miss has (3M): 29 ms
+  misses=3000000
+keys(): 272 ms
+  keys=3000000
+remove (3M): 136 ms
+  len=0
+clear: 1 ms
+insert new (3M): 154 ms
+  len=3000000
+update existing (3M): 161 ms
+hit has+get (3M): 265 ms
+  acc=4500001500000
+hit get_or (3M): 184 ms
+miss has (3M): 67 ms
+  misses=3000000
+keys(): 11 ms
+  keys=3000000
+remove (3M): 151 ms
+  len=0
+clear: 0 ms
+== containers bench (2M iterations)
+warning: field `y` is never read
+ --> bench/containers.rs:5:5
+  |
+3 | struct P {
+  |        - field in this struct
+4 |     x: i64,
+5 |     y: i64,
+  |     ^
+  |
+  = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: variants `B` and `C` are never constructed
+  --> bench/containers.rs:10:5
+   |
+ 8 | enum E {
+   |      - variants in this enum
+ 9 |     A(i64),
+10 |     B { s: String },
+   |     ^
+11 |     C,
+   |     ^
+
+warning: 2 warnings emitted
+
+--- Quill
+3999999999879 60 16 1000 2000001
+real	0m0,017s
+3999999999879 60 16 1000 2000001
+real	0m0,016s
+3999999999879 60 16 1000 2000001
+real	0m0,017s
+--- C (gcc -O3)
+3999999999879 60 16 1000 2000001
+real	0m0,009s
+3999999999879 60 16 1000 2000001
+real	0m0,009s
+3999999999879 60 16 1000 2000001
+real	0m0,009s
+--- Rust (rustc -O)
+3999999999879 60 16 1000 2000001
+real	0m0,042s
+3999999999879 60 16 1000 2000001
+real	0m0,040s
+3999999999879 60 16 1000 2000001
+real	0m0,039s
+PASS benchmarks
+
+VALIDATION OK
+exit_code: 0
+binary_sha256: 0bccc0d5759dbb13bbbce1e1c7bc9a57663639032dbf9953ef64ce4b42cb4868

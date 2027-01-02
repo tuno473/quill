@@ -2633,7 +2633,9 @@ benchmarks; `cargo test --release` 197 passed/1 ignored and `quill test tests/`
 `docs/evidence/validation_442d99b.log` with a SHA-256 sidecar. The 5-language
 comparison matrix was re-measured on a clean tree at `a6007af`
 (`bench/suite/results/phase19.json`); the Blood/Rattle/Zero matrix remains
-the phase-18 run at `e3c7398`.
+the phase-18 run at `e3c7398`. See §19.9–§19.10 for the later `1091664`
+re-measurements (and `docs/evidence/validation_1091664.log` for the full
+validation on the candidate code commit).
 
 Limits: single noisy host without `taskset` or cooling pauses; ThinLTO
 applies to Clang only (GCC release keeps runtime-only `-flto`), and the
@@ -2667,3 +2669,32 @@ on the clean tree at `5707b5f` (`bench/blood/results/phase19.json`,
 `startup`, `json_rt`, `scalar_neg_div` and `scalar_branch` (Quill RSS
 lowest-or-equal on 5/10), Rattle wins `startup`, `mem_rc`, `containers` and
 `str_ops` (Rattle RSS lower on 10/10). Zero remains a workflow probe only.
+
+### 19.10 Candidate validation and clean-tree re-measurement at `1091664`
+
+Full `scripts/validate.sh` was run on the clean tree at `1091664`
+(`109166488a3c7d1acaad00919232c2e373882fca`, release binary SHA-256
+`0bccc0d5759dbb13bbbce1e1c7bc9a57663639032dbf9953ef64ce4b42cb4868`): 35 PASS,
+0 SKIP, exit 0 (`VALIDATION OK`), `cargo test --release` 197 passed/1 ignored,
+`quill test tests/` 36 passed/3 skipped. The sanitized log with commit, tree,
+toolchains and binary hash is archived at
+`docs/evidence/validation_1091664.log` with a SHA-256 sidecar.
+
+Benchmarks were then re-measured on the clean tree at `1091664` with 15
+rounds, 3 warmups and a cooling pause below 80 °C between workloads (the
+earlier phase-18/19 runs used no cooling pause; the first attempt without it
+aborted at the 95 °C thermal gate after validation):
+
+- 5-language suite (`bench/suite/results/phase20.json`): Quill lowest median
+  on **6/10** (`startup`, `scalar`, `str_ops`, `json_rt`, `scalar_mod_var`,
+  `scalar_neg_div`), losses `mem_rc`, `containers`, `scalar_mul_mod`,
+  `scalar_branch`; lowest-or-equal peak RSS on **10/10**.
+- Blood 0.0.30 (`bench/blood/results/phase20.json`): Quill **6/10**; Blood
+  wins `scalar`, `json_rt`, `scalar_neg_div`, `scalar_branch`; Quill RSS
+  lowest-or-equal on 5/10.
+- Rattle 0.1.0-preview.4 (`bench/rattle/results/phase20.json`): Quill **7/10**;
+  Rattle wins `startup`, `mem_rc`, `containers`; Rattle RSS lower on 10/10.
+- Scripted agent evaluation (`bench/agent/results/phase20.json`): 4/4 tasks,
+  17 tool calls, 0 unsafe mutations, clean tree at `1091664`. This is a
+  deterministic scripted solver, not a real LLM; real-model evidence remains
+  the single-sample smoke run recorded in §18.6.
