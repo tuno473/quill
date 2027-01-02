@@ -254,8 +254,10 @@ toolchain and binary hash is archived at
 `docs/evidence/validation_1091664.log` with a SHA-256 sidecar.
 The 5-language matrix, Blood and Rattle comparisons and the scripted agent
 evaluation were re-measured on the clean tree at `1091664`
-(`bench/*/results/phase20.json`). Zero remains a workflow probe only (see
-`docs/PERFORMANCE_REPORT.md` §19).
+(`bench/*/results/phase20.json`); application benchmarks were re-measured on
+the clean docs commit `766ccee` (same code,
+`apps/bench/results/bench_phase20.json`). Zero remains a workflow probe only
+(see `docs/PERFORMANCE_REPORT.md` §19).
 
 ## Repository layout
 

@@ -2698,3 +2698,8 @@ aborted at the 95 °C thermal gate after validation):
   17 tool calls, 0 unsafe mutations, clean tree at `1091664`. This is a
   deterministic scripted solver, not a real LLM; real-model evidence remains
   the single-sample smoke run recorded in §18.6.
+- Application benchmarks (`apps/bench/results/bench_phase20.json`, clean tree
+  at docs/evidence commit `766ccee`, code identical to `1091664`, `--profile
+  medium`, 346 s, stdout/digest parity true; run with `--max-temp-c 100`
+  because the host touched 96 °C at the default 95 °C gate). The earlier
+  phase-17 app numbers in §18.5 remain historical.
