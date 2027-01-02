@@ -317,8 +317,9 @@ blocker was found.
   partial full validation only in the one run recorded in section 2.5.
 - Historical Spanish docs remain; some contain stale milestone notes (marked
   historical/validity notes).
-- Full validation log path and raw benchmark JSON are machine-local
-  (`/tmp/quill/...`); the scripts reproduce them.
+- The full validation log is archived sanitized at
+  `docs/evidence/validation_442d99b.log` (SHA-256 sidecar); benchmark JSON
+  lives under `bench/*/results/` and the scripts reproduce both.
 
 ## 8. Assumptions
 

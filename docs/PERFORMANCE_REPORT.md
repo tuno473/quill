@@ -2602,8 +2602,9 @@ to misread). Follow-up (phase 19, after the measured tree): `quill test
 path (exit 2); `quill test` builds against the project root so tests can
 import `src/<module>.quill` and `quill check` / `quill test` agree on missing
 imports (`E020`); `quill fmt` prints `ok <file>` when nothing changes.
-Still open: `check` takes one file, `fmt` only indents newlines, and
-`test --json` counts files not test functions.
+Still open: `check` takes one file and `fmt` only indents newlines. An additive
+top-level `tests` field in `quill-test/1` now counts parsed `test_*` functions
+(the legacy `passed`/`failed`/`skipped` keys still count files).
 
 A second blind subagent (new context, same rubric) evaluated `fad43e1`:
 first run 5/5 (`quill new` 1 ms, `quill run` 147 ms), error actionability
@@ -2614,9 +2615,10 @@ commands; task B (`src/lib.quill` + imported test) passed in 4 commands
 the OS cause for unreadable files, `skills --json` reports unknown
 references/flags as JSON (`ok:false`), and the bundled `cli`/`testing`/
 `language` references were corrected. Remaining friction: `check`/`fmt` take
-one file, `fmt` only indents newlines, `context` omits modules unreachable
-from the entry, and `test --json` counts files. No claim of agent superiority
-is made beyond these single evaluations.
+one file, `fmt` only indents newlines and `context` omits modules unreachable
+from the entry. Top-level `quill-test/1` now carries an additive `tests` count
+of test functions. No claim of agent superiority is made beyond these single
+evaluations.
 
 ### 19.8 Validation and limits
 
@@ -2627,8 +2629,11 @@ On the final tree: `cargo test --release` 197 passed (1 ignored);
 follow-up commit `442d99b` passed everything with `VALIDATION OK` (exit 0):
 ASan/UBSan/LSan, TSan, security suites, apps/SSG, fuzzing, mutation testing and
 benchmarks; `cargo test --release` 197 passed/1 ignored and `quill test tests/`
-36 passed/3 skipped. The comparison benchmark matrix remains the clean-tree
-phase-18 run at `e3c7398`.
+36 passed/3 skipped. The full validation log is archived (sanitized) at
+`docs/evidence/validation_442d99b.log` with a SHA-256 sidecar. The 5-language
+comparison matrix was re-measured on a clean tree at `a6007af`
+(`bench/suite/results/phase19.json`); the Blood/Rattle/Zero matrix remains
+the phase-18 run at `e3c7398`.
 
 Limits: single noisy host without `taskset` or cooling pauses; ThinLTO
 applies to Clang only (GCC release keeps runtime-only `-flto`), and the
@@ -2642,3 +2647,19 @@ PIE like a C dynamic binary (~0.32 ms vs ~0.32 ms), while Rattle ships a
 JSON/agent numbers are one sample each; no formal
 safety proof; RC model unchanged (atomic refcounts, no GC/`Weak`). No
 general superiority claim is made.
+
+### 19.9 Clean-tree re-measurement at `a6007af`
+
+`bench/suite/results/phase19.json` re-runs the 5-language suite (Quill, C,
+C++, Rust, Go) on a clean tree at `a6007af` (`worktree_dirty=false`,
+`dirty_paths=0`; release compiler SHA-256
+`4f35ca98cdc9dea9dda793963fdc464d67c35500f028969cc3fbaef54676a290`), same
+host/toolchains and 15 rounds/3 warmups as §19.1. Quill had the lowest median
+on **6/10** workloads (`startup`, `scalar`, `str_ops`, `json_rt`,
+`scalar_mod_var`, `scalar_neg_div`), lost `mem_rc` (Go 2.797 ms vs Quill
+6.209 ms, Rust 6.042 ms), `containers` (C 7.614 ms vs 15.923 ms),
+`scalar_mul_mod` (Go 65.703 ms vs 66.067 ms) and `scalar_branch` (Rust
+220.564 ms vs 230.587 ms), and had lowest-or-equal peak RSS on **10/10**.
+The same-commit scripted agent evaluation (`bench/agent/results/phase19.json`)
+passed 4/4 tasks with zero unsafe mutations. Blood, Rattle and Zero were not
+re-measured; their phase-18 numbers still characterize `e3c7398`.

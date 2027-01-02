@@ -195,6 +195,10 @@ summarized in [docs/PERFORMANCE_REPORT.md](docs/PERFORMANCE_REPORT.md) §19:
 
 - **Versus C/C++/Rust/Go**: Quill had the lowest median on **6/10** workloads
   and lowest-or-equal peak RSS on **10/10**.
+- **Re-measured at `a6007af`** (clean tree): `bench/suite/results/phase19.json`
+  again shows 6/10 lowest medians and 10/10 lowest-or-equal RSS versus
+  C/C++/Rust/Go; losses are `mem_rc`, `containers`, `scalar_mul_mod` and
+  `scalar_branch`.
 - **Versus Blood 0.0.30**: Quill won **5/10** workloads (`scalar` was a tie),
   had lower RSS on 4/10, compiled faster on 9/10 and produced smaller
   binaries.
@@ -232,8 +236,11 @@ validated environment, full `scripts/validate.sh` passed on `442d99b` with
 `VALIDATION OK` (exit 0), including ASan/UBSan/LSan, TSan, security suites,
 apps/SSG, fuzzing, mutation testing and benchmarks; `cargo test --release`
 reported 197 passed/1 ignored and `quill test tests/` 36 passed/3 skipped.
-The comparison benchmark matrix itself still comes from the clean-tree
-phase-18 measurement at `e3c7398` (see `docs/PERFORMANCE_REPORT.md` §19).
+The sanitized log is archived at `docs/evidence/validation_442d99b.log` with a
+SHA-256 sidecar. The 5-language matrix was re-measured on the clean tree at
+`a6007af` (`bench/suite/results/phase19.json`); the Blood/Rattle/Zero
+comparisons still come from the clean-tree phase-18 measurement at `e3c7398`
+(see `docs/PERFORMANCE_REPORT.md` §19).
 
 ## Repository layout
 

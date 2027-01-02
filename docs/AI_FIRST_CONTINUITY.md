@@ -512,3 +512,8 @@ claims of a fix.
   default-blocking vs nonblocking helpers and stale accepted-limit docs are
   synchronized. Full `scripts/validate.sh` passed with `VALIDATION OK`
   (exit 0), including fuzzing, mutation testing and benchmarks.
+- [x] `quill-test/1` adds a top-level `tests` count of parsed `test_*`
+  functions; `match` exhaustiveness docs now say static `E187`; validation log
+  archived at `docs/evidence/validation_442d99b.log`; 5-language matrix
+  re-measured on clean `a6007af` (`bench/suite/results/phase19.json`) and
+  scripted agent eval re-run (`bench/agent/results/phase19.json`, 4/4).
