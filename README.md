@@ -48,6 +48,17 @@ and aarch64 (QEMU smoke) have partial validation only. See
 verified evidence and accepted limitations.
 
 Quill is young: expect rough edges and do not assume production readiness.
+Stability policy: exit codes (`0`/`1`/`2`), diagnostic codes and JSON schema
+names are stable and additive; fields and tools may be added, never renamed or
+removed. Source-level compatibility is not yet promised across versions
+(SemVer `0.x`). Known limits: RC cycles leak by design (no GC/`Weak`), there is
+no `Send`/`Sync` checker and concurrent mutation of shared values is
+unsupported, contracts are runtime-checked only, `quill fmt` normalizes
+indentation/blank lines (single file, does not reflow minified input), and
+`quill check`/`verify`/`fmt` take one file per invocation. Real-model agent
+evidence is one single-sample smoke run (4 fixtures, one model, commit
+`30b3e84`); no general agent-superiority claim is made. MITNC-1.0 is
+source-available, not an OSI-approved license.
 
 ## Quick start
 
@@ -201,18 +212,23 @@ summarized in [docs/PERFORMANCE_REPORT.md](docs/PERFORMANCE_REPORT.md) §19:
   `scalar_branch`.
 - **Versus Blood 0.0.30**: Quill won **5/10** workloads (`scalar` was a tie),
   had lower RSS on 4/10, compiled faster on 9/10 and produced smaller
-  binaries.
+  binaries. Re-measured at `5707b5f` (`bench/blood/results/phase19.json`):
+  Quill wins **6/10**; Blood wins `startup`, `json_rt`, `scalar_neg_div` and
+  `scalar_branch`; Quill RSS is lowest-or-equal on 5/10.
 - **Versus Rattle 0.1.0-preview.4**: Quill won **6/10** workloads; Rattle won
   `startup`, `mem_rc`, `containers` and narrowly `str_ops`, and had lower RSS
   on all 10. The `startup` gap is mainly linking: Rattle ships a `static-pie`
   binary while Quill is a dynamic PIE like a typical C binary; `mem_rc`
-  reflects ownership drops versus Quill's atomic RC.
+  reflects ownership drops versus Quill's atomic RC. Re-measured at
+  `5707b5f` (`bench/rattle/results/phase19.json`): Quill wins **6/10**, Rattle
+  keeps the same four wins and lower RSS on 10/10.
 - **Zero 0.21.2**: only a flow probe was measured (`test`, `verify`, `audit`
   and MCP tool count), not the full performance suite.
 
 These are per-host measurements, not a general superiority claim. Open
-performance gaps include `json_rt`, `scalar_neg_div` and `scalar_branch` versus
-Blood, and `startup`, `mem_rc`, `containers` and `str_ops` versus Rattle.
+performance gaps include `startup`, `json_rt`, `scalar_neg_div` and
+`scalar_branch` versus Blood, and `startup`, `mem_rc`, `containers` and
+`str_ops` versus Rattle.
 
 ## Testing and validation
 
@@ -237,10 +253,10 @@ validated environment, full `scripts/validate.sh` passed on `442d99b` with
 apps/SSG, fuzzing, mutation testing and benchmarks; `cargo test --release`
 reported 197 passed/1 ignored and `quill test tests/` 36 passed/3 skipped.
 The sanitized log is archived at `docs/evidence/validation_442d99b.log` with a
-SHA-256 sidecar. The 5-language matrix was re-measured on the clean tree at
-`a6007af` (`bench/suite/results/phase19.json`); the Blood/Rattle/Zero
-comparisons still come from the clean-tree phase-18 measurement at `e3c7398`
-(see `docs/PERFORMANCE_REPORT.md` §19).
+SHA-256 sidecar. The 5-language matrix was re-measured at `a6007af`;
+Blood/Rattle were re-measured on the clean tree at `5707b5f`
+(`bench/{blood,rattle}/results/phase19.json`). Zero remains a workflow probe
+only (see `docs/PERFORMANCE_REPORT.md` §19).
 
 ## Repository layout
 

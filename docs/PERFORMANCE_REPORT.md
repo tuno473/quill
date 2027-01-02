@@ -2661,5 +2661,9 @@ on **6/10** workloads (`startup`, `scalar`, `str_ops`, `json_rt`,
 `scalar_mul_mod` (Go 65.703 ms vs 66.067 ms) and `scalar_branch` (Rust
 220.564 ms vs 230.587 ms), and had lowest-or-equal peak RSS on **10/10**.
 The same-commit scripted agent evaluation (`bench/agent/results/phase19.json`)
-passed 4/4 tasks with zero unsafe mutations. Blood, Rattle and Zero were not
-re-measured; their phase-18 numbers still characterize `e3c7398`.
+passed 4/4 tasks with zero unsafe mutations. Blood and Rattle were re-measured
+on the clean tree at `5707b5f` (`bench/blood/results/phase19.json`,
+`bench/rattle/results/phase19.json`): Quill wins 6/10 versus each; Blood wins
+`startup`, `json_rt`, `scalar_neg_div` and `scalar_branch` (Quill RSS
+lowest-or-equal on 5/10), Rattle wins `startup`, `mem_rc`, `containers` and
+`str_ops` (Rattle RSS lower on 10/10). Zero remains a workflow probe only.

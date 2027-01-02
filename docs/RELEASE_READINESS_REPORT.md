@@ -1,5 +1,12 @@
 # Quill Release Readiness Report — v0.1.0 Experimental Release
 
+> Historical snapshot (2026-12-27, RC commit `1a14a3f`). Numbers below (157
+> Rust / 34 Quill tests, phase-15 platform checks) describe that snapshot;
+> current validation and evidence live in `docs/PERFORMANCE_REPORT.md` §19,
+> `docs/evidence/`, and `bench/*/results/phase19.json`. Later changes include
+> `quill help <command>`, nonblocking `net` helpers, the additive
+> `quill-test/1` `tests` field, and static `E187` match exhaustiveness checks.
+
 Date: 2026-12-27. Repository: `/path/to/quill`, branch
 `exp/concurrency-runtime`. Base commit: `5e60c68` (final persistent-security
 mission report). Release-candidate commits: `bba8b2d`, `27ca663`, `dc31919`,

@@ -32,9 +32,11 @@ Validation was performed on:
 | QEMU (cross-architecture smoke only) | qemu-aarch64 11.1.3 |
 | Go (benchmarks and Go app ports) | 1.27.4 |
 
-On this host, the full validation gate was run for the phase-15 tree (before
-the results/docs commit; 29 PASS stages, exit 0): build, Rust tests (162
-passed) and Quill tests (35 passed, 3 skipped), GCC and Clang
+On this host, this snapshot's full validation gate was run for the phase-15
+tree (before the results/docs commit; 29 PASS stages, exit 0); later full
+validation on the current line passed on `442d99b` (log in
+`docs/evidence/validation_442d99b.log`). Phase-15 numbers: build, Rust tests
+(162 passed at that time) and Quill tests (35 passed, 3 skipped); GCC and Clang
 ASan+UBSan+LSan memory suites, concurrency/TSan, arithmetic/security
 regressions (including direct and opt-in indirect array/`Map` cycle guards),
 security SSG/build-cache/import-confinement regressions, incremental build

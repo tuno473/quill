@@ -114,9 +114,11 @@ would be needed. `--json` prints:
 only when the file was actually rewritten; it is always false with `--check`.
 Without `--check` and `--json`, human mode prints `formatted <file>` when the
 file changed and `ok <file>` when it was already formatted.
-Only `.quill` files are formatted. Source is parsed before formatting; a parse
+Only `.quill` files are formatted and one file per invocation. Source is parsed before formatting; a parse
 failure exits 1 and, with `--json`, emits NDJSON diagnostics. Exit 1 on
-read/parse/format/write failure, 2 on usage.
+read/parse/format/write failure, 2 on usage. Scope: leading indentation and
+blank-line normalization only; it does not split or join lines or reflow
+inline spacing, so single-line/minified input may be reported unchanged.
 
 ### 4.5 `quill test [file|dir] [--json]`
 

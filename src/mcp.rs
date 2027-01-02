@@ -815,7 +815,7 @@ fn tools_json() -> String {
         ),
         tool_def(
             "quill_format",
-            "Preview canonical formatting (quill-fmt/1). Never writes files: written is always false and formatted holds the formatted source.",
+            "Preview indentation formatting (quill-fmt/1). Never writes files: written is always false and formatted holds the indentation-normalized source.",
             file_prop,
         ),
         tool_def(

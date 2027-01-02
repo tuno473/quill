@@ -1,6 +1,6 @@
-/// Canonical formatter for Quill source: deterministic indentation based on braces,
-/// normalized spacing and a single trailing newline. It is token-agnostic and never
-/// changes the meaning of the program.
+/// Indentation formatter for Quill source: normalizes leading indentation based
+/// on braces and blank lines. It does not split/join lines or reflow inline
+/// spacing, so minified input can stay unchanged.
 pub fn format_source(src: &str) -> String {
     let mut out = String::new();
     let mut indent: i32 = 0;
