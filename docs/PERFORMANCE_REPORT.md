@@ -2392,12 +2392,13 @@ were closed with fixes covered by those tests.
   concurrent mutation of a shared object is unsupported; Go's JSON parser is
   not strict.
 - **Accepted security residuals.** `q_write_file_atomic` creates its sibling
-  temp with default `0666 & ~umask` before restoring destination ownership
-  and mode; runtime `stat` helpers follow symlinks by design; `QStr` paths are
-  NUL-terminated at the FFI boundary; `fmt` can rename over a file owned by
-  another user in a group-writable directory; non-Linux confinement has a
-  documented pre-check window; build cache directory pinning has a minimal
-  check-to-use window; `fmt` does not verify ancestor-directory substitutions.
+  temp as `0600` and restores destination ownership and mode before rename
+  (it now fails rather than silently changing uid/gid if the restore cannot
+  be verified); runtime `stat` helpers follow symlinks by design; `QStr`
+  paths are NUL-terminated at the FFI boundary; `fmt` uses dirfd-relative
+  open/rename and verifies the opened device/inode; non-Linux confinement and
+  the generic non-Unix atomic writer have a documented pre-check window; the
+  build cache directory pinning still has a minimal check-to-use window.
   These are documented limits, not claims of absolute security.
 - **Deferred work.** Path-based module identity (semantic E021 change),
   packages/dependency lockfile, structured lint fixes, MCP search, a hard

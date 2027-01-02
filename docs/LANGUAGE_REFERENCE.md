@@ -475,7 +475,8 @@ See the [README](../README.md#cli) and `quill --help`. Notable points:
 - Reference cycle collection / `Weak[T]` is not implemented (see Memory model).
 - No static/formal contract verification.
 - `thread.spawn` cannot capture variables or accept nested closures; no
-  channels; `net` is blocking.
+  channels; `net` is blocking by default (use the nonblocking helpers in
+  section 11 for event loops).
 - Nested enum patterns unsupported; `match` exhaustiveness is a runtime panic.
 - String indexing is bytes; `upper`/`lower` fold full Unicode (Unicode 16
   tables); grapheme clusters unsupported.

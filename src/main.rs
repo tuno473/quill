@@ -1757,7 +1757,7 @@ fn write_atomic_dirfd(
             return Err(format!("cannot create {}: {}", tmp_name, e));
         }
         let mut f = unsafe { fs::File::from_raw_fd(fd) };
-        if let Err(e) = f.write_all(bytes) {
+        if let Err(e) = f.write_all(bytes).and_then(|_| f.sync_all()) {
             drop(f);
             unsafe { atomic_ffi::unlinkat(dirfd, ctmp.as_ptr(), 0) };
             return Err(format!("cannot write {}: {}", tmp_name, e));

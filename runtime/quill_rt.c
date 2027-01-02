@@ -5748,8 +5748,12 @@ QUILL_EXPORT bool q_write_file_atomic(QStr path, QStr data) {
     /* Apply ownership/mode after the write: write() clears setuid/setgid on
        unprivileged writes and fchown() may clear them as well. */
     if (ok && have_stat) {
-        (void)fchown(fd, st.st_uid, st.st_gid);
-        if (fchmod(fd, st.st_mode & 07777) != 0) ok = false;
+        if (fchown(fd, st.st_uid, st.st_gid) != 0) {
+            struct stat now;
+            if (fstat(fd, &now) != 0 || now.st_uid != st.st_uid || now.st_gid != st.st_gid)
+                ok = false;
+        }
+        if (ok && fchmod(fd, st.st_mode & 07777) != 0) ok = false;
     } else if (ok) {
         unsigned um = 0;
         bool have_um = false;
