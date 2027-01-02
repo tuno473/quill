@@ -2623,11 +2623,12 @@ is made beyond these single evaluations.
 On the final tree: `cargo test --release` 197 passed (1 ignored);
 `quill test tests/` 36 passed/3 skipped; `scripts/test_tooling.sh`,
 `test_net_poll.sh`, `test_lsp_phase18.sh`, `test_security_runtime.sh` and
-`test_build_cache.sh` all PASS. On the phase-19 follow-up commit `3422502`,
-`scripts/validate.sh --fast` passed all stages with the 3 expected skips
-(fuzz/mutation/benchmarks, exit 77); `cargo test --release` 197 passed and
-`quill test tests/` 36 passed/3 skipped. The full `scripts/validate.sh`
-(including fuzzing, mutation testing and benchmarks) was not re-run.
+`test_build_cache.sh` all PASS. Full `scripts/validate.sh` on the security
+follow-up commit `442d99b` passed everything with `VALIDATION OK` (exit 0):
+ASan/UBSan/LSan, TSan, security suites, apps/SSG, fuzzing, mutation testing and
+benchmarks; `cargo test --release` 197 passed/1 ignored and `quill test tests/`
+36 passed/3 skipped. The comparison benchmark matrix remains the clean-tree
+phase-18 run at `e3c7398`.
 
 Limits: single noisy host without `taskset` or cooling pauses; ThinLTO
 applies to Clang only (GCC release keeps runtime-only `-flto`), and the

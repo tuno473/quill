@@ -228,12 +228,12 @@ Quill tests, sanitizer/security suites, apps/SSG tests, cross-compile, tooling
 and feature tests, then fuzzing, mutation testing and benchmarks. It exits `77`
 with `VALIDATION INCOMPLETE` when any prerequisite is skipped (for example
 `validate.sh --fast` skips fuzzing/mutation/benchmarks). On the primary
-validated environment, phase-16 full validation passed with exit 0 (30 PASS
-stages); the phase-19 follow-up (`3422502`) passed `scripts/validate.sh --fast`
-with the three expected skips (exit 77), `cargo test --release` 197 passed/1
-ignored, and `quill test tests/` 36 passed/3 skipped. The full validation and
-fuzzing/mutation/benchmark suites were not re-run after the latest phase-19
-follow-up.
+validated environment, full `scripts/validate.sh` passed on `442d99b` with
+`VALIDATION OK` (exit 0), including ASan/UBSan/LSan, TSan, security suites,
+apps/SSG, fuzzing, mutation testing and benchmarks; `cargo test --release`
+reported 197 passed/1 ignored and `quill test tests/` 36 passed/3 skipped.
+The comparison benchmark matrix itself still comes from the clean-tree
+phase-18 measurement at `e3c7398` (see `docs/PERFORMANCE_REPORT.md` §19).
 
 ## Repository layout
 

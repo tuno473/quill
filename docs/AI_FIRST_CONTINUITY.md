@@ -506,3 +506,9 @@ claims of a fix.
   with the 3 expected skips (exit 77). Remaining: `check` takes one file,
   `fmt` takes one file and only indents newlines, `context` omits modules
   unreachable from the entry, `test --json` counts files not test functions.
+- [x] Memory/security follow-up on `442d99b`: `q_write_file_atomic` verifies
+  destination uid/gid after `fchown` instead of silently accepting a changed
+  owner; the Rust dirfd atomic writer fsyncs its temp before rename; `net`
+  default-blocking vs nonblocking helpers and stale accepted-limit docs are
+  synchronized. Full `scripts/validate.sh` passed with `VALIDATION OK`
+  (exit 0), including fuzzing, mutation testing and benchmarks.
