@@ -2703,3 +2703,43 @@ aborted at the 95 °C thermal gate after validation):
   medium`, 346 s, stdout/digest parity true; run with `--max-temp-c 100`
   because the host touched 96 °C at the default 95 °C gate). The earlier
   phase-17 app numbers in §18.5 remain historical.
+
+### 19.11 Validation and clean-tree re-measurement at `6d86eca`
+
+`6d86eca` fixes the audit blockers: `fmt` scope now states that runs of
+spaces/tabs outside strings/comments are collapsed (plus indentation and
+blank-line normalization); release help and agent docs state Clang ThinLTO
+across runtime and user modules with GCC runtime-only `-flto` (AGENTS.md
+reconciled); README links current §19 evidence and labels the release report
+historical; the empty `docs/evidence/phase20.json.sha256` placeholder was
+removed.
+
+Full `scripts/validate.sh` passed on the clean tree at `6d86eca`
+(`6d86ecaa44825a56545d60352f54e77866870740`, release binary SHA-256
+`51539fff174a3d0ac059cd7df25c28c2d12cea66d1d5a6008cee3d9edf783467`):
+35 PASS, 0 SKIP, exit 0 (`VALIDATION OK`); `cargo test --release` 197
+passed/1 ignored, `quill test tests/` 36 passed/3 skipped. Sanitized log:
+`docs/evidence/validation_6d86eca.log` with sidecar.
+
+Clean-tree measurements at `6d86eca` (15 rounds, 3 warmups; suite with
+`--cool-below 80`; Blood/Rattle/apps with `--cool-below 80 --max-temp-c 100`
+because the host hit 96 °C at the default 95 °C gate):
+
+- 5-language suite (`bench/suite/results/phase21.json`): Quill lowest median
+  on **6/10** (`startup`, `scalar`, `str_ops`, `json_rt`, `scalar_mod_var`,
+  `scalar_neg_div`), losses `mem_rc`, `containers`, `scalar_mul_mod`,
+  `scalar_branch`; lowest-or-equal peak RSS on **10/10**.
+- Blood 0.0.30 (`bench/blood/results/phase21.json`): Quill **5/10**; Blood
+  wins `startup`, `scalar`, `json_rt`, `scalar_neg_div`, `scalar_branch`.
+- Rattle 0.1.0-preview.4 (`bench/rattle/results/phase21.json`): Quill **6/10**;
+  Rattle wins `startup`, `mem_rc`, `containers`, `str_ops`; Rattle RSS lower
+  on 10/10.
+- Scripted agent evaluation (`bench/agent/results/phase21.json`): 4/4 tasks,
+  pass@1 1.0, 0 unsafe mutations. Deterministic scripted solver, not a real
+  LLM (real-model evidence remains the single-sample smoke run in §18.6).
+- Application benchmarks (`apps/bench/results/bench_phase21.json`,
+  `--profile medium`, `--max-temp-c 100`): completed clean-tree with
+  stdout/digest parity; phase-17 app numbers in §18.5 remain historical.
+
+Zero remains a workflow probe only; no formal safety proof; RC model unchanged
+(atomic refcounts, no GC/`Weak`, indirect cycles leak by design).
