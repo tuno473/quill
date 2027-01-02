@@ -303,8 +303,8 @@ blocker was found.
   cannot capture variables or accept nested closures; no channels; `net` is
   blocking; mutating a shared `Json` graph concurrently is unsupported.
 - Contracts: `requires`/`ensures` are runtime checks only (no formal verifier).
-- Language shortcuts: no nested enum patterns; `match` exhaustiveness is a
-  runtime panic; strings byte-indexed with Unicode-aware case functions; `float`
+- Language shortcuts: no nested enum patterns; enum `match` coverage is static
+  (`E187`); strings byte-indexed with Unicode-aware case functions; `float`
   not allowed as `Map` key.
 - CLI: no per-subcommand `--help`; no `quill.toml` search rules documented in
   `--help`; `QUILL_BACKEND=legacy` lacks Option/Result/`?`.

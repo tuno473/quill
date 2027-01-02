@@ -146,8 +146,8 @@ fn area(s: Shape) -> float {
 - Enum variants: unit (`Shape.Dot`), tuple (`Op.Add(a, b)`) or named fields
   (`Shape.Rect { w, h }`); construct as `Shape.Circle(2.0)`.
 - `match` supports literal patterns (`int`, `str`, `bool`), `_`, `if` guards,
-  and enum/variant patterns. It is checked exhaustively **at runtime** (panic
-  if no arm matches).
+  and enum/variant patterns. Enum/variant coverage is checked statically
+  (`E187`, non-exhaustive match); include all variants or a `_` arm.
 - Nested enum patterns such as `Some(Some(x))` are not supported; bind the
   field and `match` again.
 - Generic structs/enums: `struct Box[T] { value: T }`,
@@ -477,7 +477,7 @@ See the [README](../README.md#cli) and `quill --help`. Notable points:
 - `thread.spawn` cannot capture variables or accept nested closures; no
   channels; `net` is blocking by default (use the nonblocking helpers in
   section 11 for event loops).
-- Nested enum patterns unsupported; `match` exhaustiveness is a runtime panic.
+- Nested enum patterns unsupported; enum `match` coverage is static (`E187`).
 - String indexing is bytes; `upper`/`lower` fold full Unicode (Unicode 16
   tables); grapheme clusters unsupported.
 - Native Windows and macOS are not validated (Windows is cross-compiled from

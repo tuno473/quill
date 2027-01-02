@@ -128,12 +128,15 @@ an error to stderr and exits 2:
 
 ```text
 {"schema":"quill-test/1","passed":N,"failed":N,"skipped":N,
+ "tests":N,
  "results":[{"file":"tests/basic_test.quill","status":"pass","tests":N,"message":"..."}]}
 ```
 
 - Old top-level keys `passed`, `failed`, `skipped` are preserved alongside
   `schema` and `results`; they count files by status (each pass/fail/skip row
   adds one), not individual test functions.
+- Top-level `tests` is additive and counts parsed `test_*` functions across
+  pass/fail rows (0 for skip/unreadable rows).
 - `results[]`: relative `file`, `status` `pass|fail|skip`, `tests` (parsed
   count of `test_*` functions for pass/fail rows; 0 for skip and unreadable
   rows), optional `message` for fail/skip.

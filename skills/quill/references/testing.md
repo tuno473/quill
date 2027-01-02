@@ -56,6 +56,7 @@ Only zero-argument, non-`export`ed `test_*` functions are discovered; a
   "passed": 2,
   "failed": 0,
   "skipped": 1,
+  "tests": 2,
   "results": [
     {"file": "tests/basic_test.quill", "status": "pass", "tests": 2},
     {"file": "tests/helper.quill", "status": "skip", "tests": 0, "message": "no main or test_* functions"}
@@ -65,6 +66,7 @@ Only zero-argument, non-`export`ed `test_*` functions are discovered; a
 
 - Top-level `passed`, `failed`, `skipped` are preserved alongside `schema` and
   `results`; they count files by status, not individual test functions.
+- Top-level `tests` counts parsed `test_*` functions across pass/fail rows.
 - `results[]` entries have `file` (relative path), `status`
   (`pass`|`fail`|`skip`), `tests` (parsed `test_*` count for pass/fail rows; 0
   for skip/unreadable rows) and an optional `message` for `fail`/`skip`.

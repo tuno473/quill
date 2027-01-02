@@ -1343,6 +1343,21 @@ if [ $rc -eq 0 ] && [ "$out" = "ok tests/count_even_test.quill" ]; then
 else
     bad "fmt unchanged message (rc=$rc): $out"
 fi
+cat > testimport/tests/two_funcs_test.quill <<'QEOF'
+fn test_one() {
+    assert(1 == 1);
+}
+fn test_two() {
+    assert(2 == 2);
+}
+QEOF
+out="$(cd testimport && run_bounded "$Q" test --json tests/two_funcs_test.quill 2>/dev/null)"; rc=$?
+if [ $rc -eq 0 ] && printf '%s' "$out" | grep -q '"passed":1' \
+    && printf '%s' "$out" | grep -q '"tests":2'; then
+    pass "test --json top-level tests counts test_* functions"
+else
+    bad "test --json function count (rc=$rc): $out"
+fi
 
 if [ $fail -ne 0 ]; then
     echo "FAIL tooling tests"

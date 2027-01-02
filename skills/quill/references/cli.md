@@ -159,13 +159,14 @@ the missing target or empty directory, and exits 2; without `--json` it prints
 an error to stderr and exits 2:
 
 ```json
-{"schema":"quill-test/1","passed":2,"failed":0,"skipped":0,
+{"schema":"quill-test/1","passed":2,"failed":0,"skipped":0,"tests":3,
  "results":[{"file":"tests/basic_test.quill","status":"pass","tests":2}]}
 ```
 
 - Top-level `passed`, `failed`, `skipped` are preserved and additionally
   accompanied by `schema` and `results`; they count files by status, not
   individual test functions.
+- Top-level `tests` counts parsed `test_*` functions across pass/fail rows.
 - `results[]`: `file` (relative path), `status` `pass`|`fail`|`skip`, `tests`
   (parsed `test_*` function count for pass/fail rows; 0 for skip/unreadable
   rows), optional `message` for fail/skip.

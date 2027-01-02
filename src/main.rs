@@ -106,7 +106,7 @@ fn command_help(name: &str) -> Option<&'static str> {
         "run" => "quill run [file] [-- program-args]\n\nCompile and run a program (default: ./src/main.quill).\nFlags: --release --debug --native --emit-c --cc <compiler> --link <lib>.\nExit codes: program exit code, 1 build error, 2 usage.\n",
         "build" => "quill build [file]\n\nCompile to .quill/<name>.\nFlags: --release --debug --native --emit-c --cc <compiler> --link <lib>.\nExit codes: 0 ok, 1 error, 2 usage.\n",
         "check" => "quill check [file] [--json]\n\nTypecheck only (fast, no C compiler).\n--json emits one diagnostic object per line (NDJSON) on stdout.\nExit codes: 0 ok, 1 diagnostics, 2 usage.\n",
-        "test" => "quill test [file|dir] [--json] [--cc <compiler>] [--link <lib>]\n\nRun tests (test_* functions or files under tests/).\n--json prints one JSON object (schema quill-test/1) with passed,\nfailed, skipped and per-file results.\nExit codes: 0 all passed, 1 failure, 2 usage.\n",
+        "test" => "quill test [file|dir] [--json] [--cc <compiler>] [--link <lib>]\n\nRun tests (test_* functions or files under tests/).\n--json prints one JSON object (schema quill-test/1) with passed,\nfailed, skipped, tests (test_* functions) and per-file results.\nExit codes: 0 all passed, 1 failure, 2 usage.\n",
         "fmt" => "quill fmt [file] [--check] [--json]\n\nFormat source in place. --check is a dry run: never writes and exits 1\nwhen the file would change. --json uses schema quill-fmt/1.\nExit codes: 0 ok, 1 write/check failure or --check would change, 2 usage.\n",
         "ast" => "quill ast [file] [--full]\n\nPrint the single-file AST as JSON (syntax only, imports not loaded).\n--full adds spans and function bodies (schema quill-ast/1).\nExit codes: 0 ok, 1 parse error, 2 usage.\n",
         "symbols" => "quill symbols [file] [--json]\n\nPrint the project symbol index as JSON (schema quill-symbols/1).\nFile paths are project-relative.\nExit codes: 0 ok, 1 load error, 2 usage.\n",
@@ -2947,7 +2947,7 @@ fn cmd_test(args: &[String]) -> i32 {
             let file = target_ref.map(|t| t.to_string_lossy().to_string()).unwrap_or_else(|| "tests".to_string());
             let row = test_result_json(&file, "fail", 0, Some(&msg));
             println!(
-                "{{\"schema\":\"quill-test/1\",\"passed\":0,\"failed\":1,\"skipped\":0,\"results\":[{}]}}",
+                "{{\"schema\":\"quill-test/1\",\"passed\":0,\"failed\":1,\"skipped\":0,\"tests\":0,\"results\":[{}]}}",
                 row
             );
         } else {
@@ -2959,6 +2959,7 @@ fn cmd_test(args: &[String]) -> i32 {
     let mut passed = 0usize;
     let mut failed = 0usize;
     let mut skipped = 0usize;
+    let mut total_tests = 0usize;
     let mut results: Vec<String> = Vec::new();
     for f in &files {
         let rel = relative_path(&root, &f.to_string_lossy());
@@ -3035,6 +3036,7 @@ fn cmd_test(args: &[String]) -> i32 {
                 "unsupported test_* return type for {}; use () or Result[(), str]",
                 unsupported.join(", ")
             );
+            total_tests += count;
             results.push(test_result_json(&rel, "fail", count, Some(&msg)));
             if !flags.json {
                 println!("FAIL {}: {}", rel, msg);
@@ -3101,6 +3103,7 @@ fn cmd_test(args: &[String]) -> i32 {
                 match out {
                     Ok(o) if o.status.success() => {
                         passed += 1;
+                        total_tests += test_count;
                         results.push(test_result_json(&rel, "pass", test_count, None));
                         if !flags.json {
                             match test_info {
@@ -3119,6 +3122,7 @@ fn cmd_test(args: &[String]) -> i32 {
                         let stderr = String::from_utf8_lossy(&o.stderr);
                         let first = stderr.lines().next().unwrap_or("test binary failed").trim();
                         let msg = format!("tests failed (exit {}): {}", o.status.code().unwrap_or(-1), first);
+                        total_tests += test_count;
                         results.push(test_result_json(&rel, "fail", test_count, Some(&msg)));
                         if !flags.json {
                             println!("FAIL {}", rel);
@@ -3130,6 +3134,7 @@ fn cmd_test(args: &[String]) -> i32 {
                     Err(e) => {
                         failed += 1;
                         let msg = format!("cannot run test binary: {}", e);
+                        total_tests += test_count;
                         results.push(test_result_json(&rel, "fail", test_count, Some(&msg)));
                         if !flags.json {
                             println!("FAIL {} ({})", rel, msg);
@@ -3143,6 +3148,7 @@ fn cmd_test(args: &[String]) -> i32 {
                     Some(first) => format!("build failed: {}", first),
                     None => format!("build failed (code {})", code),
                 };
+                total_tests += test_count;
                 results.push(test_result_json(&rel, "fail", test_count, Some(&msg)));
                 if !flags.json {
                     println!("FAIL {} ({})", rel, msg);
@@ -3156,10 +3162,11 @@ fn cmd_test(args: &[String]) -> i32 {
     }
     if flags.json {
         println!(
-            "{{\"schema\":\"quill-test/1\",\"passed\":{},\"failed\":{},\"skipped\":{},\"results\":[{}]}}",
+            "{{\"schema\":\"quill-test/1\",\"passed\":{},\"failed\":{},\"skipped\":{},\"tests\":{},\"results\":[{}]}}",
             passed,
             failed,
             skipped,
+            total_tests,
             results.join(",")
         );
     } else if skipped > 0 {
