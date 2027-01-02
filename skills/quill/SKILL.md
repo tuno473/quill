@@ -80,8 +80,9 @@ errors. Mutating or executing commands (`fmt` write, `build`, `run`, `test`,
 
 ## Performance and evidence
 
-- `quill build --release` is the portable release mode: `-O3 -DNDEBUG` with
-  runtime-only LTO; checked integer arithmetic stays active.
+- `quill build --release` is the portable release mode: `-O3 -DNDEBUG`
+  (Clang adds `-flto=thin` across runtime and user modules; GCC keeps
+  runtime-only `-flto`); checked integer arithmetic stays active.
 - `--native` (`-march=native`) is tuned for the host and is not portable. Do
   not use it for published benchmark claims.
 - Memory is managed by atomic reference counts; there is no GC and no

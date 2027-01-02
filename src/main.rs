@@ -147,7 +147,7 @@ OPTIONS:
     --json                  machine-readable diagnostics / reports
     --full                  complete AST with `quill ast`
     --check                 dry-run `quill fmt` (exit 1 if changes are needed)
-    --release               optimize harder (-O3, runtime-only LTO)
+    --release               optimize harder (-O3; ThinLTO with clang, runtime-only LTO with gcc)
     --native                tune generated code for this CPU (-march=native; not portable)
     --debug                 emit DWARF debug info (-g) with #line mapping to .quill
     --deny-warnings         make `quill verify` exit 1 when lints are reported

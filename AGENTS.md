@@ -33,8 +33,9 @@ reference-counted runtime; the compiler is zero-dependency Rust.
 - Memory model is frozen: atomic reference counts, no GC, no `Weak`, no cycle
   collector. Do not add tracing, GC or `Weak` semantics.
 - Portable release is the default claim: `quill build --release` uses
-  `-O3 -DNDEBUG` with runtime-only LTO and no `--native`. Never make
-  `--native` the default; never publish `--native` results as portable.
+  `-O3 -DNDEBUG` and no `--native`; Clang adds `-flto=thin` across runtime and
+  user modules, GCC keeps runtime-only `-flto`. Never make `--native` the
+  default; never publish `--native` results as portable.
 - The compiler stays zero-dependency Rust (no new crates) emitting C11 and
   linking the runtime in `runtime/`. Keep generated C portable C11.
 - JSON/schema discipline is additive: never rename, remove or repurpose

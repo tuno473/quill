@@ -2,8 +2,9 @@
 
 > Historical snapshot (2026-12-27, RC commit `1a14a3f`). Numbers below (157
 > Rust / 34 Quill tests, phase-15 platform checks) describe that snapshot;
-> current validation and evidence live in `docs/PERFORMANCE_REPORT.md` §19,
-> `docs/evidence/`, and `bench/*/results/phase19.json`. Later changes include
+> current validation and evidence live in `docs/PERFORMANCE_REPORT.md` §19.10
+> (including `docs/evidence/validation_1091664.log`), `docs/evidence/`, and
+> `bench/*/results/phase20.json`. Later changes include
 > `quill help <command>`, nonblocking `net` helpers, the additive
 > `quill-test/1` `tests` field, and static `E187` match exhaustiveness checks.
 

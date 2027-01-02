@@ -43,9 +43,11 @@ Linux and Arch-based distributions on x86_64** (validated on CachyOS Linux
 x86_64). Other Linux distributions, macOS and Windows have not received
 equivalent native validation; Alpine/musl, cross-compiled Windows (Wine smoke)
 and aarch64 (QEMU smoke) have partial validation only. See
-[docs/PLATFORM_SUPPORT.md](docs/PLATFORM_SUPPORT.md) for exact scope and
-[docs/RELEASE_READINESS_REPORT.md](docs/RELEASE_READINESS_REPORT.md) for the
-verified evidence and accepted limitations.
+[docs/PLATFORM_SUPPORT.md](docs/PLATFORM_SUPPORT.md) for exact scope,
+[docs/PERFORMANCE_REPORT.md](docs/PERFORMANCE_REPORT.md) §19.10 for the current
+validated evidence and accepted limitations
+(`docs/evidence/validation_1091664.log`), and the historical 2026-12-27
+snapshot [docs/RELEASE_READINESS_REPORT.md](docs/RELEASE_READINESS_REPORT.md).
 
 Quill is young: expect rough edges and do not assume production readiness.
 Stability policy: exit codes (`0`/`1`/`2`), diagnostic codes and JSON schema
@@ -54,7 +56,9 @@ removed. Source-level compatibility is not yet promised across versions
 (SemVer `0.x`). Known limits: RC cycles leak by design (no GC/`Weak`), there is
 no `Send`/`Sync` checker and concurrent mutation of shared values is
 unsupported, contracts are runtime-checked only, `quill fmt` normalizes
-indentation/blank lines (single file, does not reflow minified input), and
+indentation/blank lines and collapses runs of inline spaces/tabs outside
+strings/comments (single file, does not split/join lines, so minified input can
+stay unchanged), and
 `quill check`/`verify`/`fmt` take one file per invocation. Real-model agent
 evidence is one single-sample smoke run (4 fixtures, one model, commit
 `30b3e84`); no general agent-superiority claim is made. MITNC-1.0 is

@@ -448,9 +448,11 @@ See the [README](../README.md#cli) and `quill --help`. Notable points:
 - Commands: `new`, `run`, `build`, `check`, `test`, `fmt`, `ast`, `symbols`,
   `verify`, `lsp`, `clean`.
 - `run [file] -- args...` passes arguments to the program.
-- `--release` = `-O3 -DNDEBUG -flto`; default is `-O2 -flto` (LTO is skipped
-  by default when cross-compiling to Windows). Checked arithmetic and runtime
-  assertions stay active in both modes (`NDEBUG` only affects C-level asserts).
+- `--release` = `-O3 -DNDEBUG` (clang adds `-flto=thin` across runtime and user
+  modules; gcc keeps runtime-only `-flto`); default is `-O2 -flto` (LTO is
+  skipped by default when cross-compiling to Windows). Checked arithmetic and
+  runtime assertions stay active in both modes (`NDEBUG` only affects C-level
+  asserts).
 - `--native` adds `-march=native` to both runtime and generated code; the
   resulting binary is tuned for the build host and is not portable.
 - `--debug` emits DWARF with `#line` mapping to `.quill`.

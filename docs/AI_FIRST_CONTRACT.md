@@ -117,8 +117,9 @@ file changed and `ok <file>` when it was already formatted.
 Only `.quill` files are formatted and one file per invocation. Source is parsed before formatting; a parse
 failure exits 1 and, with `--json`, emits NDJSON diagnostics. Exit 1 on
 read/parse/format/write failure, 2 on usage. Scope: leading indentation and
-blank-line normalization only; it does not split or join lines or reflow
-inline spacing, so single-line/minified input may be reported unchanged.
+blank-line normalization, plus collapsing runs of spaces/tabs outside string
+literals and comments; it does not split or join lines, so single-line/minified
+input may be reported unchanged.
 
 ### 4.5 `quill test [file|dir] [--json]`
 

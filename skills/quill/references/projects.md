@@ -50,8 +50,9 @@ opt = 2
 
 - Build outputs go to `.quill/<entry-stem>` (default `.quill/main`, `.exe` on
   Windows); generated C with `--emit-c` goes to `.quill/<entry-stem>.c`.
-- Use `quill build --release` for portable optimized builds (`-O3 -DNDEBUG`,
-  runtime-only LTO). `--native` is host-specific and not portable.
+- Use `quill build --release` for portable optimized builds (`-O3 -DNDEBUG`;
+  clang ThinLTO across runtime and user modules, gcc runtime-only `-flto`).
+  `--native` is host-specific and not portable.
 - `.quill/` also holds intermediate runtime/module objects and test build
   artifacts. Never commit it, never edit it, and never rely on its layout.
 - `quill clean` removes `.quill/`.

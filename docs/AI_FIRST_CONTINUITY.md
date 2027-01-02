@@ -45,8 +45,9 @@ Acceptance bar from the user:
   project 16x24 Q 303.5 ms / 0.589 s / 191,272 B / 105,008 kB / checksum
   `405181561243`.
 - Baseline constraints: RC memory model unchanged (atomic refcounts, no GC, no
-  `Weak`), portable `--release` (`-O3 -DNDEBUG`, runtime-only LTO, no
-  `--native`), compiler remains zero-dependency Rust, generated runtime is C11,
+  `Weak`), portable `--release` (`-O3 -DNDEBUG`, clang ThinLTO across runtime
+  and user modules, gcc runtime-only `-flto`, no `--native`), compiler remains
+  zero-dependency Rust, generated runtime is C11,
   no new third-party dependencies, public evidence must be sanitized (no
   hostname/boot_id/uptime/personal absolute paths, no binaries/pycache).
 - Host/tooling limits: Arch/CachyOS x86_64, power-saver governor, no CPU

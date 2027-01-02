@@ -146,8 +146,9 @@ when the file is already formatted, or 1 when formatting would change it.
 is true only when the file was actually rewritten, so it is always false with
 `--check`. Only `.quill` files are formatted, one file per invocation. Source is parsed before
 formatting; a parse failure exits 1 and, with `--json`, emits NDJSON
-diagnostics on stdout. Scope: leading indentation and blank-line normalization
-only; single-line/minified input is not split or reflowed and may be reported
+diagnostics on stdout. Scope: leading indentation and blank-line normalization,
+plus collapsing runs of spaces/tabs outside string literals and comments; it
+does not split or join lines, so single-line/minified input may be reported
 unchanged. Exit 1 on read/parse/format/write failure; 2 when no
 source file is found.
 
@@ -227,7 +228,7 @@ exiting with the program's exit code. Build errors exit 1; usage errors exit
 
 | Flag | Effect |
 |---|---|
-| `--release` | portable release: `-O3 -DNDEBUG`, runtime-only LTO; checked arithmetic semantics unchanged |
+| `--release` | portable release: `-O3 -DNDEBUG` (clang ThinLTO across runtime and user modules, gcc runtime-only `-flto`); checked arithmetic semantics unchanged |
 | `--native` | enable `-march=native` for this host; not portable, not for published claims |
 | `--debug` | DWARF debug info with `#line` mapping to `.quill` (`-g`) |
 | `--emit-c` | keep the generated C file at `.quill/<entry-stem>.c` |
